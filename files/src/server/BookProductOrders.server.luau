@@ -114,15 +114,15 @@ local function getCartonSpawnFrame(player, plot, land, template, cartonNumber)
 		return nil
 	end
 
-	-- The first carton sits road-side of the owned plot's entrance. Extra cartons
-	-- form neat rows from the entrance into the plot without overlapping.
+	-- Keep the cartons on the road-facing edge of the owned plot, just inside
+	-- its front boundary. Extra rows extend farther into the plot.
 	local cartonsPerRow = 8
 	local spacing = 2.5
 	local cartonIndex = cartonNumber - 1
 	local row = math.floor(cartonIndex / cartonsPerRow)
 	local column = cartonIndex % cartonsPerRow
 	local cartonSize = template:GetExtentsSize()
-	local roadSideX = landOrigin.X + gateFrontX - plotXSign * (cartonSize.X / 2 + 0.15)
+	local roadSideX = landOrigin.X + gateFrontX + plotXSign * (cartonSize.X / 2 + 0.15)
 	local plotCenterX = tonumber(plot:GetAttribute("PlotCenterX"))
 	local plotWidth = tonumber(plot:GetAttribute("PlotWidth"))
 	if not plotCenterX or not plotWidth then
@@ -179,7 +179,7 @@ local function createDeliveryCarton(player, plot, land, template, assets, carton
 			end
 		end
 		book.Anchored = true
-		book.CanCollide = false
+		book.CanCollide = true
 		book.CanTouch = false
 		book.CanQuery = true
 		book.Massless = true

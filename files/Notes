@@ -30,6 +30,13 @@ For Computer UI:
 - place to the right top header container of computer UI.
 - place far from the X button
 
+Computer Page Names:
+1. Categories ex. Periodical
+2. Book Types ex. Magazine / Newspaper
+3. Products (this is where are the thumbnails & ook titles displayed)
+4. Product Details
+5. Cart
+
 Cart Button if players tap it
 - shows new page of the main screen
 - it should be the products list added to cart.
@@ -87,3 +94,7 @@ Still lock the other button. Players can only click what tutorial says.
 
 Next arrow:
 - Delivered books at the front of the plot.
+
+
+BUGS: if fixed = $
+- in computer ui when i am in the product details page then select the back button only 1 book thumbnail is showing which is i just clicked 

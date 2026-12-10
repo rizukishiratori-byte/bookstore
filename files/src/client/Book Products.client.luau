@@ -469,7 +469,7 @@ title.Position = UDim2.fromOffset(16, 5)
 title.Size = UDim2.new(1, -180, 0, 25)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
-title.Text = "Book Products Categories"
+title.Text = "Book Products"
 title.TextColor3 = Color3.new(1, 1, 1)
 title.TextSize = 18
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -534,7 +534,7 @@ backButton.Size = UDim2.fromOffset(160, 26)
 backButton.BackgroundColor3 = Color3.fromRGB(242, 224, 218)
 backButton.BorderSizePixel = 0
 backButton.Font = Enum.Font.GothamBold
-backButton.Text = "‹  Categories"
+backButton.Text = "←  Categories"
 backButton.TextColor3 = PLUM
 backButton.TextSize = 14
 backButton.Visible = false
@@ -581,9 +581,12 @@ local formatYen
 local showCartPage
 local showFullBookDetailsPage
 local cartItems = {}
-local function showBookOrderPage(item, category)
+local currentPageName = "Categories"
+local cartReturnPageName = "Categories"
+local currentPageRenderAction
+local function showBookOrderPage(item, category, parentProduct)
 	if showFullBookDetailsPage then
-		showFullBookDetailsPage(item, category)
+		showFullBookDetailsPage(item, category, parentProduct)
 		return
 	end
 	for _, child in ipairs(orderPanel:GetChildren()) do
@@ -758,8 +761,33 @@ formatYen = function(amount)
 	return YEN_SYMBOL .. tostring(math.floor(amount))
 end
 
-showFullBookDetailsPage = function(item, category)
+showFullBookDetailsPage = function(item, category, parentProduct)
+	local returnProduct = parentProduct
+	if category and type(category.Products) == "table" then
+		for _, categoryProduct in ipairs(category.Products) do
+			if categoryProduct == parentProduct or categoryProduct.Name == (parentProduct and parentProduct.Name)
+				or categoryProduct.Name == item.Name then
+				returnProduct = categoryProduct
+				break
+			end
+			for _, relatedProduct in ipairs(categoryProduct.AdditionalProducts or {}) do
+				if relatedProduct.Name == item.Name then
+					returnProduct = categoryProduct
+					break
+				end
+			end
+			if returnProduct == categoryProduct then
+				break
+			end
+		end
+	end
+	returnProduct = returnProduct or item
 	orderPanel.Visible = false
+	title.Text = "Book Products"
+	currentPageName = "Product Details"
+	currentPageRenderAction = function()
+		showFullBookDetailsPage(item, category, parentProduct)
+	end
 	clearCategoryList()
 	list.CanvasPosition = Vector2.zero
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -767,10 +795,10 @@ showFullBookDetailsPage = function(item, category)
 	list.Size = UDim2.new(1, -36, 1, -120)
 	activeCategory = category
 	backButton.Visible = true
-	backButton.Text = "Back to Products"
-	subtitle.Text = "Product Details"
+	backButton.Text = "←  Back to Products"
+	subtitle.Text = "Product Details · " .. (item.DisplayName or item.Name)
 	backAction = function()
-		showProductDetails(item, category)
+		showProductDetails(returnProduct, category)
 	end
 
 	local unitPrice = bookPrices[item.Name] or tonumber(item.Price) or 0
@@ -1093,7 +1121,7 @@ showFullBookDetailsPage = function(item, category)
 		bookProductUISoundEvent:Fire("AddToCart")
 		showCartFeedback("Added to cart: " .. item.Name)
 		subtitle.Text = item.Name .. " added to cart."
-		showFullBookDetailsPage(item, category)
+		showFullBookDetailsPage(item, category, parentProduct)
 	end)
 	applyTutorialInputLock()
 end
@@ -1101,13 +1129,15 @@ end
 local cartReturnAction
 local function renderCartPage()
 	orderPanel.Visible = false
+	title.Text = "Book Products"
+	currentPageName = "Cart"
 	clearCategoryList()
 	list.CanvasPosition = Vector2.zero
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	activeCategory = nil
 	backButton.Visible = true
-	backButton.Text = "Back"
-	subtitle.Text = "Your Cart"
+	backButton.Text = "←  Back to " .. cartReturnPageName
+	subtitle.Text = "Cart"
 	list.Position = UDim2.fromOffset(18, 102)
 	list.Size = UDim2.new(1, -36, 1, -120)
 	backAction = function()
@@ -1373,7 +1403,8 @@ cartButton.Activated:Connect(function()
 	if player:GetAttribute("TutorialComputerCatalog") == true then
 		return
 	end
-	cartReturnAction = backAction
+	cartReturnAction = currentPageRenderAction
+	cartReturnPageName = currentPageName
 	showCartPage()
 end)
 
@@ -1746,6 +1777,9 @@ end
 
 showCategories = function()
 	orderPanel.Visible = false
+	title.Text = "Book Products"
+	currentPageName = "Categories"
+	currentPageRenderAction = showCategories
 	clearCategoryList()
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	activeCategory = nil
@@ -1753,7 +1787,7 @@ showCategories = function()
 	backButton.Visible = false
 	list.Position = UDim2.fromOffset(18, 68)
 	list.Size = UDim2.new(1, -36, 1, -86)
-	subtitle.Text = "Browse the bookstore catalog"
+	subtitle.Text = "Categories"
 	for index, category in ipairs(categories) do
 		makeCategoryButton(category, index)
 	end
@@ -1762,6 +1796,11 @@ end
 
 showProducts = function(category)
 	orderPanel.Visible = false
+	title.Text = "Book Products"
+	currentPageName = "Book Types"
+	currentPageRenderAction = function()
+		showProducts(category)
+	end
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	if not unlockedCategories[category.Title] then
 		subtitle.Text = "Unlock this category before browsing its books."
@@ -1773,8 +1812,8 @@ showProducts = function(category)
 	backButton.Visible = true
 	list.Position = UDim2.fromOffset(18, 102)
 	list.Size = UDim2.new(1, -36, 1, -120)
-	backButton.Text = "Back to Categories"
-	subtitle.Text = category.Title
+	backButton.Text = "←  Back to Categories"
+	subtitle.Text = "Book Types · " .. category.Title
 	for index, product in ipairs(category.Products) do
 		makeProductButton(product, index)
 	end
@@ -1783,6 +1822,11 @@ end
 
 showProductDetails = function(product, category)
 	orderPanel.Visible = false
+	title.Text = "Book Products"
+	currentPageName = "Products"
+	currentPageRenderAction = function()
+		showProductDetails(product, category)
+	end
 	clearCategoryList()
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	activeCategory = category
@@ -1790,8 +1834,8 @@ showProductDetails = function(product, category)
 		showProducts(category)
 	end
 	backButton.Visible = true
-	backButton.Text = "Back to Products"
-	subtitle.Text = product.DisplayName or product.Name
+	backButton.Text = "←  Back to Book Types"
+	subtitle.Text = "Products · " .. (product.DisplayName or product.Name)
 
 	local detailPage = Instance.new("Frame")
 	detailPage.Name = "ProductDetailPage"
@@ -1823,9 +1867,27 @@ showProductDetails = function(product, category)
 	detailLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	detailLayout.Parent = detailPage
 
-	local thumbnailItems = {product}
-	for _, relatedProduct in ipairs(product.AdditionalProducts or {}) do
-		table.insert(thumbnailItems, relatedProduct)
+	local thumbnailItems = {}
+	local seenThumbnailNames = {}
+	local function addThumbnail(item)
+		if item and type(item.Name) == "string" and not seenThumbnailNames[item.Name] then
+			seenThumbnailNames[item.Name] = true
+			table.insert(thumbnailItems, item)
+		end
+	end
+	if category and type(category.Products) == "table" then
+		for _, categoryProduct in ipairs(category.Products) do
+			addThumbnail(categoryProduct)
+			for _, relatedProduct in ipairs(categoryProduct.AdditionalProducts or {}) do
+				addThumbnail(relatedProduct)
+			end
+		end
+	end
+	if #thumbnailItems == 0 then
+		addThumbnail(product)
+		for _, relatedProduct in ipairs(product.AdditionalProducts or {}) do
+			addThumbnail(relatedProduct)
+		end
 	end
 
 	local thumbnailGrid = Instance.new("Frame")
@@ -1993,7 +2055,7 @@ showProductDetails = function(product, category)
 					and endPosition.Y >= cardPosition.Y
 					and endPosition.Y <= cardPosition.Y + cardSize.Y
 				if largestMovement <= 12 and endedInsideCard then
-					showBookOrderPage(item, category)
+					showBookOrderPage(item, category, product)
 				end
 			end)
 		end)

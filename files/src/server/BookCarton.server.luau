@@ -169,7 +169,7 @@ local function placeBookInCarton(player, carton, hitPosition)
 	local placedBook = source:Clone()
 	placedBook.Name = "CartonBook_" .. tostring(cell)
 	placedBook.Anchored = true
-	placedBook.CanCollide = false
+	placedBook.CanCollide = isDeliveryCarton
 	placedBook.CanTouch = false
 	placedBook.CanQuery = true
 	placedBook.Massless = true
