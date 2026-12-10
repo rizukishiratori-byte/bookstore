@@ -1,0 +1,89 @@
+Bookshelf
+
+if players has a book in hand then tap shelves , book will be placed inside the tapped shelf grid this is still not implemented:
+
+if players has an equip book then tries to tap another item/book :
+- display red texts "You are holding an item!" no background
+- place it at the top of the screen but not very top.
+- add warning sound effect with a balanced volume.
+
+fix the japanese design of the carton because it has a blank design.
+add sound effects for picking and putting in a book to the shelf. use a real life book thud sound
+copy the placing and taking/putting books of players to the shelf and do it also to the carton
+
+Sound Effects Volume
+Book pickup warning = 0.23
+Object placed = 0.55
+Space break = 0.40
+Book thud = 0.35
+	
+Create computer object at the entrance of the product area near the Product Area Sign
+
+Computer Main Screen UI:
+- Computer UI screen size ratio: 4.5 wide and 3 tall
+- make the book title in each thumbnail smaller for smaller player's screen device
+- don't make the computer ui too sensitive if players just sliding their device screens
+
+For Computer UI:
+- add yellow button named "Cart"
+- add cart icon in it
+- place to the right top header container of computer UI.
+- place far from the X button
+
+Cart Button if players tap it
+- shows new page of the main screen
+- it should be the products list added to cart.
+- Product , Qty. , Price , (Total Price Below)
+- Order Button yellow , Delete Button red (place this in each product in right side behind the Price column)
+- Order All yellow button (Place to the bottom)
+
+For Product Details Page , if players tap a book thumbnails in the computer UI:
+- display another page to the main screen remove the smaller screen use for this.
+it should have:
+- thumbnail of the book (to the left side)
+- plus and minus sign for quantity (right side)
+- the center of the plus and minus signs should be "Qty: number" 
+- display also the book title above the page
+- lastly a "Add to Cart" yellow button with basket icon at the bottom.
+- Below of the page is display of the Cart details with no buttons.
+- make the qty can be order a 12,24,36 and so on only. 
+- add 12 pcs sign to the thumbnail of the book products.
+- total prices should automatically calculated with the plus and minus qty.
+
+Successful message prompt
+- add a message for every successfull order, add to cart and  delete with green check icon . place this at the center of the screen for 2.5sec. make the ui translucent black
+- add sound effects . place the code to the sound effects file. 
+Add to Cart = real add to cart sound
+Delete = real throwing trash sound
+Order / Order All = real money payment sound
+
+Place the red texts "Inventory is full!" and "This shelf is full" , add text size
+
+For the book product thumbnail display:
+- Japan Life — Weekly Magazine — ¥2,400 12 pcs (250 selling price)
+- Morning Sun Newspaper — ¥2,400 12 pcs (250 selling price)
+- Tokyo Times — ¥3,000 12 pcs (300 selling price)
+- Mainichi News — ¥4,200 12 pcs (350 selling price)
+- make the thumbnail book displays 3 columns
+
+If players tap the Order/Order All button:
+- deliver the books with the carton place this at the front of the player's plot owned (place it at the central road).
+- with correct book and quantity and the books should follow the placement of the grid cells inside the carton
+- allow different book to share 1 carton
+
+Delivery Script
+- allow the delivery to deliver many cartons as much as the qty of books needed it
+
+
+For Tutorial Script:
+
+copy the same style of the arrow, next arrow to be clicked:
+- Morning Sun
+- Add to Cart
+- Cart button
+- Order All 
+
+Still lock the other button. Players can only click what tutorial says. 
+
+Next arrow:
+- Delivered books at the front of the plot.

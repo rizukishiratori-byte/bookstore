@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <g fill="#050505">
+    <circle cx="256" cy="256" r="31"/>
+    <g id="ray">
+      <path d="M241 218
+        C236 190 209 178 197 156
+        C184 132 190 102 209 76
+        C210 105 229 119 248 132
+        C269 146 281 164 276 184
+        C290 172 294 154 286 137
+        C309 155 318 178 307 199
+        C297 219 278 229 257 229
+        C269 212 271 198 263 188
+        C258 207 251 216 241 218Z"/>
+      <path d="M247 195
+        C235 177 224 164 218 147
+        C237 158 251 170 256 188
+        C262 171 273 159 290 149
+        C285 169 275 184 261 198Z"/>
+      <circle cx="217" cy="114" r="5"/>
+    </g>
+    <use href="#ray" transform="rotate(45 256 256)"/>
+    <use href="#ray" transform="rotate(90 256 256)"/>
+    <use href="#ray" transform="rotate(135 256 256)"/>
+    <use href="#ray" transform="rotate(180 256 256)"/>
+    <use href="#ray" transform="rotate(225 256 256)"/>
+    <use href="#ray" transform="rotate(270 256 256)"/>
+    <use href="#ray" transform="rotate(315 256 256)"/>
+  </g>
+</svg>
