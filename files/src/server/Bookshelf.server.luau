@@ -21,6 +21,7 @@ if not bookInteractionSoundEvent then
 	bookInteractionSoundEvent.Name = "BookInteractionSound"
 	bookInteractionSoundEvent.Parent = ReplicatedStorage
 end
+local advanceTutorialStageFunction = ReplicatedStorage:WaitForChild("AdvanceCleaningTutorialStageServer")
 
 local function getCanonicalShelfName(name)
 	if type(name) ~= "string" then
@@ -180,6 +181,10 @@ local function placeBookOnShelf(player, shelf, hitPosition)
 	end
 	bookInteractionSoundEvent:FireClient(player)
 	tool:Destroy()
+	if plot and sourceName == "Newspaper"
+		and player:GetAttribute("CleaningTutorialStage") == "BookCollected" then
+		advanceTutorialStageFunction:Invoke(player, "Completed")
+	end
 	if plot then
 		local savePlotFunction = ReplicatedStorage:FindFirstChild("SavePlotBuildForShelfEdit")
 		if savePlotFunction and savePlotFunction:IsA("BindableFunction") then

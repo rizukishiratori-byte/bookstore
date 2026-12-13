@@ -85,16 +85,48 @@ Delivery Script
 For Tutorial Script:
 
 copy the same style of the arrow, next arrow to be clicked:
-- Morning Sun
+- Morning Sun (can't see the arrow to this book)
 - Add to Cart
 - Cart button
 - Order All 
+- X button
+Next arrow:
+- Delivered books at the front of the plot.
+- if players get the book from the carton show next arrow = shelf
+- After players put book to a shelf the tutorial is completed. Display UI text with confetti and a happy sound effects "Congratulations! You have completed the tutorial." copy the style/font//color and UI resolutions from the other UI text.
 
 Still lock the other button. Players can only click what tutorial says. 
 
-Next arrow:
-- Delivered books at the front of the plot.
+BUGS: $ = if fixed 
+- Players can only interact to the computer if the computer already has an arrow pointing at it in Tutorial Mode = $
+- for the arrows in build mode in tutorials make the arrow longer and bigger
+- now when i click the Newspaper in Book Types page i am not going to the next page
 
+Computer catalog
+1. Periodicals
+  1.1 Magazine page
+  - Japan Life
+  1.2 Newspaper page
+  - Morning Sun 
+  - Tokyo Times 
+  - Mainichi News
 
-BUGS: if fixed = $
-- in computer ui when i am in the product details page then select the back button only 1 book thumbnail is showing which is i just clicked 
+2. Age-Specific & Format Categories
+  1.1 Children’s Books & Picture Books
+  1.2 Illustrated Encyclopedias
+  1.3 Study Guides & Textbooks
+  1.4 Pocket Paperbacks
+
+3. Fiction & Literature Categories
+  1.1 Manga
+  1.2 Novels / Fiction
+  1.3 Light Novels
+  1.4 Historical Fiction
+  1.5 Classical Literature
+
+4. Non-Fiction & Practical Categories
+  1.1 Practical / How-To Books
+  1.2 Business & Self-Help
+  1.3 History & Humanities
+  1.4 Science & Technology
+  1.5 Art & Photography

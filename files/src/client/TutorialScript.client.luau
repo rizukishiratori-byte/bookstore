@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -13,15 +14,27 @@ local tutorialGeneration = 0
 local activeTutorialBarrier
 local activeTutorialMessage
 local playerControls
+local activeTutorialPlot
 local buttonInputStates
 local promptEnabledStates = setmetatable({}, { __mode = "k" })
 local tutorialPromptAllowlist = setmetatable({}, { __mode = "k" })
+
+local function isTutorialPromptAllowed(prompt)
+	if tutorialPromptAllowlist[prompt] then
+		return true
+	end
+	if prompt.Name == "BookProductsUsePrompt" then
+		local computer = prompt:FindFirstAncestor("Computer Table")
+		return computer ~= nil and computer:FindFirstChild("TutorialComputerArrow", true) ~= nil
+	end
+	return false
+end
 
 local function updateTutorialPromptVisibility()
 	local tutorialActive = localPlayer:GetAttribute("CleaningTutorialActive") == true
 	for _, descendant in ipairs(Workspace:GetDescendants()) do
 		if descendant:IsA("ProximityPrompt") then
-			if tutorialActive and not tutorialPromptAllowlist[descendant] then
+			if tutorialActive and not isTutorialPromptAllowed(descendant) then
 				if promptEnabledStates[descendant] == nil then
 					promptEnabledStates[descendant] = descendant.Enabled
 				end
@@ -35,15 +48,109 @@ local function updateTutorialPromptVisibility()
 end
 
 Workspace.DescendantAdded:Connect(function(descendant)
-	if descendant:IsA("ProximityPrompt") then
+	if descendant:IsA("ProximityPrompt") or descendant.Name == "TutorialComputerArrow" then
+		task.defer(updateTutorialPromptVisibility)
+	end
+end)
+Workspace.DescendantRemoving:Connect(function(descendant)
+	if descendant.Name == "TutorialComputerArrow" then
 		task.defer(updateTutorialPromptVisibility)
 	end
 end)
 localPlayer:GetAttributeChangedSignal("CleaningTutorialActive"):Connect(updateTutorialPromptVisibility)
 
+local function showTutorialCompletion()
+	if localPlayer:GetAttribute("CleaningTutorialCompleted") ~= true then
+		return
+	end
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+	if not playerGui or playerGui:FindFirstChild("TutorialCompletionGui") then
+		return
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "TutorialCompletionGui"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 100
+	gui.Parent = playerGui
+
+	local message = Instance.new("TextLabel")
+	message.Name = "CompletionMessage"
+	message.AnchorPoint = Vector2.new(0.5, 0.5)
+	message.Position = UDim2.fromScale(0.5, 0.5)
+	message.Size = UDim2.new(0.9, 0, 0, 52)
+	message.BackgroundTransparency = 1
+	message.BorderSizePixel = 0
+	message.Text = "Congratulations! You have completed the tutorial."
+	message.TextColor3 = Color3.fromRGB(255, 255, 255)
+	message.TextSize = 32
+	message.TextScaled = false
+	message.TextWrapped = true
+	message.Font = Enum.Font.GothamBold
+	message.TextStrokeTransparency = 0
+	message.TextStrokeColor3 = Color3.fromRGB(126, 34, 76)
+	message.ZIndex = 2
+	message.Parent = gui
+
+	local colors = {
+		Color3.fromRGB(255, 105, 160),
+		Color3.fromRGB(255, 215, 95),
+		Color3.fromRGB(173, 113, 255),
+		Color3.fromRGB(110, 220, 190),
+		Color3.fromRGB(255, 255, 255),
+	}
+	for _ = 1, 48 do
+		local startX = 0.5 + math.random(-18, 18) / 100
+		local piece = Instance.new("Frame")
+		piece.Name = "ConfettiPiece"
+		piece.AnchorPoint = Vector2.new(0.5, 0.5)
+		piece.Position = UDim2.fromScale(startX, 0.16)
+		piece.Size = UDim2.fromOffset(math.random(5, 10), math.random(8, 15))
+		piece.BackgroundColor3 = colors[math.random(1, #colors)]
+		piece.BorderSizePixel = 0
+		piece.Rotation = math.random(0, 360)
+		piece.ZIndex = 1
+		piece.Parent = gui
+		local endX = math.clamp(startX + math.random(-35, 35) / 100, 0.02, 0.98)
+		local tween = TweenService:Create(piece,
+			TweenInfo.new(math.random(18, 30) / 10, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				Position = UDim2.fromScale(endX, 1.12),
+				Rotation = piece.Rotation + math.random(-540, 540),
+				BackgroundTransparency = 0.2,
+			})
+		tween.Completed:Connect(function()
+			piece:Destroy()
+		end)
+		tween:Play()
+	end
+
+	local sound = Instance.new("Sound")
+	sound.Name = "TutorialCompletionSound"
+	sound.SoundId = "rbxassetid://12221990"
+	sound.Volume = 0.65
+	sound.Parent = SoundService
+	sound.Ended:Connect(function()
+		sound:Destroy()
+	end)
+	sound:Play()
+	task.delay(6, function()
+		if gui.Parent then
+			gui:Destroy()
+		end
+	end)
+end
+
+localPlayer:GetAttributeChangedSignal("CleaningTutorialCompleted"):Connect(showTutorialCompletion)
+
 local function allowOnlyTutorialButton(targetButton)
 	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
 	if not playerGui then
+		return
+	end
+	if localPlayer:GetAttribute("TutorialComputerCatalog") == true then
+		targetButton:SetAttribute("TutorialAllowedButton", true)
+		localPlayer:SetAttribute("TutorialCurrentButtonName", targetButton.Name)
 		return
 	end
 	if not buttonInputStates then
@@ -62,15 +169,15 @@ local function allowOnlyTutorialButton(targetButton)
 end
 
 local function restoreButtonInputs()
-	if not buttonInputStates then
-		return
-	end
-	for button, originalActive in pairs(buttonInputStates) do
-		if button.Parent then
-			button.Active = originalActive
+	if buttonInputStates then
+		for button, originalActive in pairs(buttonInputStates) do
+			if button.Parent then
+				button.Active = originalActive
+			end
 		end
 	end
 	buttonInputStates = nil
+	localPlayer:SetAttribute("TutorialCurrentButtonName", nil)
 end
 
 local function setPlayerMovementEnabled(isEnabled)
@@ -111,6 +218,7 @@ local function resetTutorialState()
 	tutorialGeneration += 1
 	tutorialHasStarted = false
 	buildModeTutorialStarted = false
+	activeTutorialPlot = nil
 	localPlayer:SetAttribute("CleaningTutorialActive", false)
 	localPlayer:SetAttribute("CleaningTutorialStage", "NotStarted")
 	localPlayer:SetAttribute("CleaningTutorialCompleted", false)
@@ -131,7 +239,8 @@ local function resetTutorialState()
 	end
 	for _, instance in ipairs(Workspace:GetDescendants()) do
 		if instance.Name == "FirstClaimCleanupArrow" or instance.Name == "TutorialComputerArrow"
-			or instance.Name == "TutorialButtonArrow" then
+			or instance.Name == "TutorialButtonArrow" or instance.Name == "TutorialDeliveryCartonArrow"
+			or instance.Name == "TutorialBookShelfArrow" then
 			instance:Destroy()
 		end
 	end
@@ -247,6 +356,89 @@ local function addComputerWorldArrow(plot)
 	pulse:Play()
 end
 
+local function clearPostOrderTutorialArrows()
+	for _, instance in ipairs(Workspace:GetDescendants()) do
+		if instance.Name == "TutorialDeliveryCartonArrow" or instance.Name == "TutorialBookShelfArrow" then
+			instance:Destroy()
+		end
+	end
+end
+
+local function addPostOrderArrow(target, arrowName)
+	local adornee = if target:IsA("Model")
+		then (target.PrimaryPart or target:FindFirstChildWhichIsA("BasePart", true)) else target
+	if not adornee or adornee:FindFirstChild(arrowName) then
+		return
+	end
+	local boundsSize
+	if target:IsA("Model") then
+		local _, modelSize = target:GetBoundingBox()
+		boundsSize = modelSize
+	else
+		boundsSize = target.Size
+	end
+	local arrow = Instance.new("BillboardGui")
+	arrow.Name = arrowName
+	arrow.Adornee = adornee
+	arrow.Size = UDim2.fromOffset(60, 60)
+	arrow.StudsOffset = Vector3.new(0, boundsSize.Y / 2 + 1.5, 0)
+	arrow.AlwaysOnTop = true
+	arrow.LightInfluence = 0
+	arrow.MaxDistance = 300
+	arrow.Parent = adornee
+	local label = Instance.new("TextLabel")
+	label.Name = "Arrow"
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBlack
+	label.Text = utf8.char(8595)
+	label.TextColor3 = Color3.fromRGB(255, 220, 74)
+	label.TextScaled = true
+	label.TextStrokeColor3 = Color3.fromRGB(74, 46, 23)
+	label.TextStrokeTransparency = 0.1
+	label.Parent = arrow
+	TweenService:Create(label, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+		TextTransparency = 0.4,
+	}):Play()
+end
+
+local function updatePostOrderTutorialArrows(plot)
+	clearPostOrderTutorialArrows()
+	if not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= localPlayer.UserId then
+		return
+	end
+	local stage = localPlayer:GetAttribute("CleaningTutorialStage")
+	if stage == "BooksDelivered" then
+		for _, descendant in ipairs(plot:GetDescendants()) do
+			if descendant:IsA("Model") and descendant:GetAttribute("IsDeliveryCarton") == true
+				and tonumber(descendant:GetAttribute("DeliveryOwnerUserId")) == localPlayer.UserId then
+				for _, book in ipairs(descendant:GetChildren()) do
+					if book:IsA("BasePart") and book:GetAttribute("IsDeliveryCartonBook") == true
+						and book:GetAttribute("ShelfBookSource") == "Newspaper" then
+						addPostOrderArrow(descendant, "TutorialDeliveryCartonArrow")
+						return
+					end
+				end
+			end
+		end
+	elseif stage == "BookCollected" then
+		local placedFurniture = plot:FindFirstChild("PlacedFurniture")
+		if not placedFurniture then
+			return
+		end
+		for _, descendant in ipairs(placedFurniture:GetDescendants()) do
+			if descendant:IsA("Model") and (descendant.Name == "Single Wooden Shelf"
+				or descendant.Name == "Double Wooden Shelf") then
+				addPostOrderArrow(descendant, "TutorialBookShelfArrow")
+				return
+			end
+		end
+	end
+end
+
+localPlayer:GetAttributeChangedSignal("CleaningTutorialStage"):Connect(function()
+	updatePostOrderTutorialArrows(activeTutorialPlot)
+end)
 
 local function isFloorOneCleanupItem(item)
 	if not item:IsA("Model") then
@@ -321,6 +513,24 @@ local function waitForVisibleButton(name, searchRoot)
 	return nil
 end
 
+local function waitForVisibleButtonAny(names)
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	local generation = tutorialGeneration
+	while localPlayer.Parent and generation == tutorialGeneration do
+		for _, descendant in ipairs(playerGui:GetDescendants()) do
+			if descendant:IsA("GuiButton") and isButtonVisible(descendant) then
+				for _, name in ipairs(names) do
+					if descendant.Name == name then
+						return descendant
+					end
+				end
+			end
+		end
+		task.wait(0.05)
+	end
+	return nil
+end
+
 local showButtonSpotlight
 
 local function guideButtonSequence(buttonNames, index, onComplete)
@@ -343,6 +553,51 @@ local function guideButtonSequence(buttonNames, index, onComplete)
 	end, true)
 end
 
+local function startComputerCatalogTutorial()
+	if localPlayer:GetAttribute("TutorialComputerCatalog") ~= true then
+		return
+	end
+	local categoryButton = waitForVisibleButtonAny({"FreeUnlockButton", "OpenCategoryActionButton"})
+	if not categoryButton then
+		return
+	end
+	local function guideCatalogSteps()
+		guideButtonSequence({
+			"MorningSunBookButton",
+			"AddBookToCartButton",
+			"CartButton",
+			"OrderAllButton",
+			"BookProductsCloseButton",
+		}, 1, function()
+			restoreButtonInputs()
+		end)
+	end
+	local function openNewspapersPage()
+		local newspapersButton = waitForVisibleButton("NewspapersPageButton")
+		if newspapersButton then
+			showButtonSpotlight(newspapersButton, guideCatalogSteps, true)
+		end
+	end
+	if categoryButton.Name == "FreeUnlockButton" then
+		showButtonSpotlight(categoryButton, function()
+			local openCategoryButton = waitForVisibleButton("OpenCategoryActionButton")
+			if openCategoryButton then
+				showButtonSpotlight(openCategoryButton, openNewspapersPage, true)
+			end
+		end, true)
+	else
+		showButtonSpotlight(categoryButton, openNewspapersPage, true)
+	end
+end
+
+localPlayer:GetAttributeChangedSignal("TutorialComputerCatalog"):Connect(function()
+	if localPlayer:GetAttribute("TutorialComputerCatalog") == true then
+		task.defer(startComputerCatalogTutorial)
+	else
+		restoreButtonInputs()
+	end
+end)
+
 showButtonSpotlight = function(button, onActivated, showArrow)
 	local screenGui = button and button:FindFirstAncestorOfClass("ScreenGui")
 	if not screenGui then
@@ -351,18 +606,23 @@ showButtonSpotlight = function(button, onActivated, showArrow)
 	allowOnlyTutorialButton(button)
 
 	local arrow
-	if showArrow then
+	if showArrow and button.Name ~= "MorningSunBookButton" then
 		local pointsDown = button.Name == "PlaceShelfButton"
+			or button.Name == "MorningSunBookButton"
+		local buildModeArrow = button.Name == "BuildModeButton"
+			or button:FindFirstAncestor("BuildModePanel") ~= nil
 		arrow = Instance.new("TextLabel")
 		arrow.Name = "TutorialButtonArrow"
 		arrow.AnchorPoint = pointsDown and Vector2.new(0.5, 1) or Vector2.new(1, 0.5)
 		arrow.Position = UDim2.new()
-		arrow.Size = pointsDown and UDim2.fromOffset(56, 64) or UDim2.fromOffset(64, 56)
+		arrow.Size = if pointsDown then UDim2.fromOffset(80, 88)
+			elseif buildModeArrow then UDim2.fromOffset(96, 78)
+			else UDim2.fromOffset(64, 56)
 		arrow.BackgroundTransparency = 1
 		arrow.Font = Enum.Font.GothamBlack
 		arrow.Text = utf8.char(pointsDown and 8595 or 8594)
 		arrow.TextColor3 = Color3.fromRGB(255, 255, 255)
-		arrow.TextSize = 52
+		arrow.TextSize = if buildModeArrow then 72 else 52
 		arrow.TextScaled = false
 		arrow.TextStrokeColor3 = Color3.fromRGB(255, 105, 180)
 		arrow.TextStrokeTransparency = 0
@@ -383,7 +643,7 @@ showButtonSpotlight = function(button, onActivated, showArrow)
 		end
 		local relativePosition = button.AbsolutePosition - screenGui.AbsolutePosition
 		if arrow and arrow.Parent then
-			if button.Name == "PlaceShelfButton" then
+			if pointsDown then
 				arrow.Position = UDim2.fromOffset(relativePosition.X + button.AbsoluteSize.X / 2, relativePosition.Y + 10)
 			else
 				arrow.Position = UDim2.fromOffset(relativePosition.X + 12, relativePosition.Y + button.AbsoluteSize.Y / 2)
@@ -422,6 +682,9 @@ showButtonSpotlight = function(button, onActivated, showArrow)
 	local generation = tutorialGeneration
 	activatedConnection = button.Activated:Connect(function()
 		clearSpotlight()
+		if localPlayer:GetAttribute("TutorialComputerCatalog") == true then
+			localPlayer:SetAttribute("TutorialCurrentButtonName", "__TutorialTransition__")
+		end
 		if onActivated and generation == tutorialGeneration then
 			task.spawn(onActivated)
 		end
@@ -543,10 +806,15 @@ local function startFloorOneTutorial(plot)
 		or tonumber(plot:GetAttribute("OwnerUserId")) ~= localPlayer.UserId then
 		return
 	end
+	activeTutorialPlot = plot
 	local savedStage = localPlayer:GetAttribute("CleaningTutorialStage")
 	if savedStage == "ComputerReached" then
 		tutorialHasStarted = true
 		addComputerWorldArrow(plot)
+		return
+	elseif savedStage == "BooksDelivered" or savedStage == "BookCollected" or savedStage == "Completed" then
+		tutorialHasStarted = true
+		updatePostOrderTutorialArrows(plot)
 		return
 	end
 	local resumeBuildMode = savedStage == "BuildMode"

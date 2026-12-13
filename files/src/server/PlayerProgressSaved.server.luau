@@ -30,7 +30,9 @@ local tutorialStageOrder = {
 	Cleanup3 = 4,
 	BuildMode = 5,
 	ComputerReached = 6,
-	Completed = 7,
+	BooksDelivered = 7,
+	BookCollected = 8,
+	Completed = 9,
 }
 
 local setTutorialStageEvent = ReplicatedStorage:FindFirstChild("SetCleaningTutorialStage")
@@ -40,14 +42,14 @@ if not setTutorialStageEvent then
 	setTutorialStageEvent.Parent = ReplicatedStorage
 end
 
-setTutorialStageEvent.OnServerEvent:Connect(function(player, completed)
+local function advanceTutorialStage(player, completed)
 	if type(completed) ~= "string" or tutorialStageOrder[completed] == nil
 		or player:GetAttribute("Land1ProgressReady") ~= true then
-		return
+		return false
 	end
 	local currentStage = player:GetAttribute("CleaningTutorialStage")
 	if (tutorialStageOrder[currentStage] or 0) >= tutorialStageOrder[completed] then
-		return
+		return false
 	end
 	local allowedPreviousStages = {
 		Cleaning = {NotStarted = true},
@@ -55,13 +57,16 @@ setTutorialStageEvent.OnServerEvent:Connect(function(player, completed)
 		Cleanup2 = {Cleanup1 = true},
 		Cleanup3 = {Cleanup2 = true},
 		BuildMode = {Cleanup1 = true, Cleanup2 = true, Cleanup3 = true},
+		BooksDelivered = {ComputerReached = true},
+		BookCollected = {BooksDelivered = true},
+		Completed = {BookCollected = true},
 	}
 	if allowedPreviousStages[completed] and not allowedPreviousStages[completed][currentStage] then
-		return
+		return false
 	end
 	if completed == "ComputerReached" then
 		if currentStage ~= "BuildMode" then
-			return
+			return false
 		end
 		local land = Workspace:FindFirstChild("LandLayout")
 		local claimedPlotNumber = player:GetAttribute("ClaimedPlot")
@@ -70,14 +75,72 @@ setTutorialStageEvent.OnServerEvent:Connect(function(player, completed)
 		local placedFurniture = plot and plot:FindFirstChild("PlacedFurniture")
 		if not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId
 			or not placedFurniture or not placedFurniture:FindFirstChild("Computer Table") then
-			return
+			return false
 		end
-	elseif completed == "Completed" and currentStage ~= "ComputerReached" then
-		return
+	elseif completed == "BooksDelivered" then
+		local land = Workspace:FindFirstChild("LandLayout")
+		local claimedPlotNumber = player:GetAttribute("ClaimedPlot")
+		local plot = land and claimedPlotNumber ~= nil
+			and land:FindFirstChild("Land1Plot" .. tostring(claimedPlotNumber))
+		local hasNewspaperDelivery = false
+		if plot and tonumber(plot:GetAttribute("OwnerUserId")) == player.UserId then
+			for _, descendant in ipairs(plot:GetDescendants()) do
+				if descendant:IsA("Model") and descendant:GetAttribute("IsDeliveryCarton") == true
+					and tonumber(descendant:GetAttribute("DeliveryOwnerUserId")) == player.UserId then
+					for _, book in ipairs(descendant:GetChildren()) do
+						if book:IsA("BasePart") and book:GetAttribute("IsDeliveryCartonBook") == true
+							and book:GetAttribute("ShelfBookSource") == "Newspaper" then
+							hasNewspaperDelivery = true
+							break
+						end
+					end
+				end
+				if hasNewspaperDelivery then break end
+			end
+		end
+		if not hasNewspaperDelivery then
+			return false
+		end
+	elseif completed == "BookCollected" then
+		local hasTutorialBook = false
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		for _, container in pairs({player.Character, backpack}) do
+			if container then
+				for _, tool in ipairs(container:GetChildren()) do
+					if tool:IsA("Tool") and tool:GetAttribute("IsBook") == true
+						and tool:GetAttribute("BookSourcePart") == "Newspaper" then
+						hasTutorialBook = true
+						break
+					end
+				end
+			end
+		end
+		if not hasTutorialBook then
+			return false
+		end
+	elseif completed == "Completed" then
+		local land = Workspace:FindFirstChild("LandLayout")
+		local claimedPlotNumber = player:GetAttribute("ClaimedPlot")
+		local plot = land and claimedPlotNumber ~= nil
+			and land:FindFirstChild("Land1Plot" .. tostring(claimedPlotNumber))
+		local placedFurniture = plot and plot:FindFirstChild("PlacedFurniture")
+		local hasPlacedTutorialBook = false
+		if placedFurniture then
+			for _, descendant in ipairs(placedFurniture:GetDescendants()) do
+				if descendant:GetAttribute("IsPlacedShelfBook") == true
+					and descendant:GetAttribute("ShelfBookSource") == "Newspaper" then
+					hasPlacedTutorialBook = true
+					break
+				end
+			end
+		end
+		if not hasPlacedTutorialBook then
+			return false
+		end
 	end
 	player:SetAttribute("CleaningTutorialStage", completed)
 	player:SetAttribute("CleaningTutorialCompleted", completed == "Completed")
-	if completed == "ComputerReached" or completed == "Completed" then
+	if tutorialStageOrder[completed] >= tutorialStageOrder.ComputerReached then
 		local ok, err = pcall(function()
 			tutorialStore:UpdateAsync(tostring(player.UserId), function(savedStage)
 				local savedOrder = tutorialStageOrder[savedStage] or 0
@@ -91,6 +154,16 @@ setTutorialStageEvent.OnServerEvent:Connect(function(player, completed)
 			warn("Could not save tutorial checkpoint for " .. player.Name .. ":", err)
 		end
 	end
+ 	return true
+end
+
+local advanceTutorialStageFunction = Instance.new("BindableFunction")
+advanceTutorialStageFunction.Name = "AdvanceCleaningTutorialStageServer"
+advanceTutorialStageFunction.OnInvoke = advanceTutorialStage
+advanceTutorialStageFunction.Parent = ReplicatedStorage
+
+setTutorialStageEvent.OnServerEvent:Connect(function(player, completed)
+	advanceTutorialStage(player, completed)
 end)
 
 local resetTutorialProgressFunction = Instance.new("BindableFunction")
@@ -420,8 +493,9 @@ local function loadPlayerProgress(player)
 		end
 	end
 	player:SetAttribute("Land1SpaceProgress", normalizeProgress(savedProgress))
-	local tutorialStage = if savedTutorialStage == "Completed" then "Completed"
-		elseif savedTutorialStage == "ComputerReached" then "ComputerReached" else "NotStarted"
+	local tutorialStage = if tutorialStageOrder[savedTutorialStage] ~= nil
+		and tutorialStageOrder[savedTutorialStage] >= tutorialStageOrder.ComputerReached
+		then savedTutorialStage else "NotStarted"
 	player:SetAttribute("CleaningTutorialStage", tutorialStage)
 	player:SetAttribute("CleaningTutorialCompleted", tutorialStage == "Completed")
 	player:SetAttribute("Yen", yenBalance)

@@ -86,7 +86,7 @@ local categories = {
 						ImageAssetId = "rbxassetid://111973439578008",
 					},
 				},
-				CatalogTitle = "<b>Morning Sun Newspaper</b><br/>朝日新聞 (Asahi Shimbun)",
+				CatalogTitle = "<b>Choose Books!</b><br/>朝日新聞 (Asahi Shimbun)",
 				Title = "<b>Newspapers</b> (新聞 / <i>Shinbun</i>)",
 				Description = "Large, folded black-and-white newsprint sheets printed daily with current events, weather, sports scores, and business news.",
 			},
@@ -292,7 +292,9 @@ local function applyTutorialInputLock()
 				descendant:SetAttribute("TutorialSavedSelectable", descendant.Selectable)
 				descendant:SetAttribute("TutorialSavedAutoButtonColor", descendant.AutoButtonColor)
 			end
+			local currentButtonName = player:GetAttribute("TutorialCurrentButtonName")
 			local isAllowed = descendant:GetAttribute("TutorialAllowedButton") == true
+				and (currentButtonName == nil or descendant.Name == currentButtonName)
 			descendant.Active = isAllowed
 			descendant.Interactable = isAllowed
 			descendant.Selectable = isAllowed
@@ -318,9 +320,17 @@ player:GetAttributeChangedSignal("TutorialComputerCatalog"):Connect(function()
 				descendant:SetAttribute("TutorialAllowedButton", false)
 			end
 		end
+	else
+		for _, descendant in ipairs(gui:GetDescendants()) do
+			if descendant.Name == "MorningSunTutorialArrow" then
+				descendant:Destroy()
+			end
+		end
 	end
 	applyTutorialInputLock()
 end)
+
+player:GetAttributeChangedSignal("TutorialCurrentButtonName"):Connect(applyTutorialInputLock)
 
 local dimmer = Instance.new("Frame")
 dimmer.Name = "ScreenDimmer"
@@ -469,7 +479,7 @@ title.Position = UDim2.fromOffset(16, 5)
 title.Size = UDim2.new(1, -180, 0, 25)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
-title.Text = "Book Products"
+title.Text = "Categories"
 title.TextColor3 = Color3.new(1, 1, 1)
 title.TextSize = 18
 title.TextXAlignment = Enum.TextXAlignment.Left
@@ -491,7 +501,7 @@ subtitle.TextYAlignment = Enum.TextYAlignment.Center
 subtitle.Parent = topBar
 
 local closeButton = Instance.new("TextButton")
-closeButton.Name = "CloseButton"
+closeButton.Name = "BookProductsCloseButton"
 closeButton.AnchorPoint = Vector2.new(1, 0.5)
 closeButton.Position = UDim2.new(1, -13, 0.5, 0)
 closeButton.Size = UDim2.fromOffset(34, 34)
@@ -534,11 +544,41 @@ backButton.Size = UDim2.fromOffset(160, 26)
 backButton.BackgroundColor3 = Color3.fromRGB(242, 224, 218)
 backButton.BorderSizePixel = 0
 backButton.Font = Enum.Font.GothamBold
-backButton.Text = "←  Categories"
+backButton.Text = ""
 backButton.TextColor3 = PLUM
 backButton.TextSize = 14
+backButton.TextXAlignment = Enum.TextXAlignment.Left
 backButton.Visible = false
 backButton.Parent = inner
+
+local function addBackButtonIcon(button)
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(0, 36)
+	padding.PaddingRight = UDim.new(0, 8)
+	padding.Parent = button
+	local icon = Instance.new("TextLabel")
+	icon.Name = "BackIcon"
+	icon.Position = UDim2.fromOffset(7, 0)
+	icon.Size = UDim2.new(0, 18, 1, 0)
+	icon.BackgroundTransparency = 1
+	icon.Font = Enum.Font.GothamBold
+	icon.Text = utf8.char(8592)
+	icon.TextColor3 = button.TextColor3
+	icon.TextSize = 19
+	icon.TextXAlignment = Enum.TextXAlignment.Center
+	icon.ZIndex = button.ZIndex + 1
+	icon.Parent = button
+end
+
+addBackButtonIcon(backButton)
+
+local function setBackButtonDestination(destinationPageName)
+	local instanceName = string.gsub(destinationPageName, "[^%w]", "")
+	backButton.Name = "BackTo" .. instanceName .. "Button"
+	backButton.Text = ""
+end
+
+setBackButtonDestination("Categories")
 
 local backCorner = Instance.new("UICorner")
 backCorner.CornerRadius = UDim.new(0, 8)
@@ -573,6 +613,50 @@ local function clearCategoryList()
 			child:Destroy()
 		end
 	end
+end
+
+local function addMorningSunTutorialArrow(button)
+	local screenGui = button:FindFirstAncestorOfClass("ScreenGui")
+	if not screenGui or screenGui:FindFirstChild("MorningSunTutorialArrow") then
+		return
+	end
+	local arrow = Instance.new("TextLabel")
+	arrow.Name = "MorningSunTutorialArrow"
+	arrow.AnchorPoint = Vector2.new(0.5, 1)
+	arrow.Size = UDim2.fromOffset(64, 72)
+	arrow.BackgroundTransparency = 1
+	arrow.Font = Enum.Font.GothamBlack
+	arrow.Text = utf8.char(8595)
+	arrow.TextColor3 = Color3.fromRGB(255, 255, 255)
+	arrow.TextSize = 58
+	arrow.TextStrokeColor3 = Color3.fromRGB(255, 105, 180)
+	arrow.TextStrokeTransparency = 0
+	arrow.ZIndex = 101
+	arrow:SetAttribute("IgnoreResolutionTextScale", true)
+	arrow:SetAttribute("IgnoreResolutionScale", true)
+	arrow.Parent = screenGui
+	local function updateArrow()
+		if button.Parent and arrow.Parent then
+			local relativePosition = button.AbsolutePosition - screenGui.AbsolutePosition
+			arrow.Position = UDim2.fromOffset(
+				relativePosition.X + button.AbsoluteSize.X / 2,
+				relativePosition.Y + 8
+			)
+		end
+	end
+	updateArrow()
+	local positionConnection = button:GetPropertyChangedSignal("AbsolutePosition"):Connect(updateArrow)
+	local sizeConnection = button:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateArrow)
+	button.Destroying:Connect(function()
+		positionConnection:Disconnect()
+		sizeConnection:Disconnect()
+		if arrow.Parent then
+			arrow:Destroy()
+		end
+	end)
+	TweenService:Create(arrow, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+		TextTransparency = 0.45,
+	}):Play()
 end
 
 local showProducts
@@ -649,10 +733,12 @@ local function showBookOrderPage(item, category, parentProduct)
 	backOrderButton.Size = UDim2.new(0.46, -8, 0, 32)
 	backOrderButton.BackgroundColor3 = Color3.fromRGB(73, 80, 99)
 	backOrderButton.Font = Enum.Font.GothamBold
-	backOrderButton.Text = "Back"
+	backOrderButton.Text = ""
 	backOrderButton.TextColor3 = Color3.new(1, 1, 1)
 	backOrderButton.TextSize = 10
+	backOrderButton.TextXAlignment = Enum.TextXAlignment.Left
 	backOrderButton.Parent = page
+	addBackButtonIcon(backOrderButton)
 	local backOrderCorner = Instance.new("UICorner")
 	backOrderCorner.CornerRadius = UDim.new(0, 6)
 	backOrderCorner.Parent = backOrderButton
@@ -709,6 +795,8 @@ local function showBookOrderPage(item, category, parentProduct)
 	makeQuantityButton("+", 40, 1)
 	local orderButton = Instance.new("TextButton")
 	orderButton.Name = "AddBookToCartButton"
+	orderButton:SetAttribute("TutorialAllowedButton", player:GetAttribute("TutorialComputerCatalog") == true
+		and item.Name == "Morning Sun Newspaper")
 	orderButton.Position = UDim2.new(0.54, 2, 0, 184)
 	orderButton.Size = UDim2.new(0.46, -8, 0, 32)
 	orderButton.BackgroundColor3 = Color3.fromRGB(255, 215, 67)
@@ -783,7 +871,7 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 	end
 	returnProduct = returnProduct or item
 	orderPanel.Visible = false
-	title.Text = "Book Products"
+	title.Text = "Product Details"
 	currentPageName = "Product Details"
 	currentPageRenderAction = function()
 		showFullBookDetailsPage(item, category, parentProduct)
@@ -795,8 +883,8 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 	list.Size = UDim2.new(1, -36, 1, -120)
 	activeCategory = category
 	backButton.Visible = true
-	backButton.Text = "←  Back to Products"
-	subtitle.Text = "Product Details · " .. (item.DisplayName or item.Name)
+	setBackButtonDestination("Products")
+	subtitle.Text = item.DisplayName or item.Name
 	backAction = function()
 		showProductDetails(returnProduct, category)
 	end
@@ -968,6 +1056,8 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 
 	local addButton = Instance.new("TextButton")
 	addButton.Name = "AddBookToCartButton"
+	addButton:SetAttribute("TutorialAllowedButton", player:GetAttribute("TutorialComputerCatalog") == true
+		and item.Name == "Morning Sun Newspaper")
 	addButton:SetAttribute("UseResolutionScale", true)
 	addButton.LayoutOrder = 3
 	addButton.Size = UDim2.new(0.92, 0, 0, 46)
@@ -1121,7 +1211,11 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 		bookProductUISoundEvent:Fire("AddToCart")
 		showCartFeedback("Added to cart: " .. item.Name)
 		subtitle.Text = item.Name .. " added to cart."
-		showFullBookDetailsPage(item, category, parentProduct)
+		if player:GetAttribute("TutorialComputerCatalog") == true then
+			task.defer(showFullBookDetailsPage, item, category, parentProduct)
+		else
+			showFullBookDetailsPage(item, category, parentProduct)
+		end
 	end)
 	applyTutorialInputLock()
 end
@@ -1129,15 +1223,15 @@ end
 local cartReturnAction
 local function renderCartPage()
 	orderPanel.Visible = false
-	title.Text = "Book Products"
+	title.Text = "Cart"
 	currentPageName = "Cart"
 	clearCategoryList()
 	list.CanvasPosition = Vector2.zero
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	activeCategory = nil
 	backButton.Visible = true
-	backButton.Text = "←  Back to " .. cartReturnPageName
-	subtitle.Text = "Cart"
+	setBackButtonDestination(cartReturnPageName)
+	subtitle.Text = "Your selected books"
 	list.Position = UDim2.fromOffset(18, 102)
 	list.Size = UDim2.new(1, -36, 1, -120)
 	backAction = function()
@@ -1332,6 +1426,7 @@ local function renderCartPage()
 
 	local orderAllButton = Instance.new("TextButton")
 	orderAllButton.Name = "OrderAllButton"
+	orderAllButton:SetAttribute("TutorialAllowedButton", player:GetAttribute("TutorialComputerCatalog") == true)
 	orderAllButton:SetAttribute("UseResolutionScale", true)
 	orderAllButton.LayoutOrder = footerOrder + 1
 	orderAllButton.Size = UDim2.new(1, -4, 0, 46)
@@ -1371,6 +1466,8 @@ local function renderCartPage()
 			subtitle.Text = failureMessage
 			return
 		end
+		local finishedTutorialOrder = player:GetAttribute("TutorialComputerCatalog") == true
+			and cartItems["Morning Sun Newspaper"] ~= nil
 		for _, entry in ipairs(entries) do
 			cartItems[entry.Item.Name] = nil
 		end
@@ -1378,6 +1475,10 @@ local function renderCartPage()
 		showCartFeedback(tostring(message or "Order successful!"))
 		renderCartPage()
 		subtitle.Text = tostring(message or "Books delivered to your plot!")
+		if finishedTutorialOrder then
+			setTutorialStageEvent:FireServer("BooksDelivered")
+			player:SetAttribute("TutorialComputerCatalog", false)
+		end
 	end)
 
 	if #entries == 0 then
@@ -1400,9 +1501,6 @@ showCartPage = function()
 end
 
 cartButton.Activated:Connect(function()
-	if player:GetAttribute("TutorialComputerCatalog") == true then
-		return
-	end
 	cartReturnAction = currentPageRenderAction
 	cartReturnPageName = currentPageName
 	showCartPage()
@@ -1420,49 +1518,6 @@ local function tryUnlockCategory(category, action)
 	end
 	subtitle.Text = if ok then tostring(message or "Could not unlock this category.") else "Purchase failed. Try again."
 	return false
-end
-
-local function addCatalogTutorialArrow(button, name)
-	local screenGui = button and button:FindFirstAncestorOfClass("ScreenGui")
-	if not screenGui then
-		return
-	end
-	local arrow = Instance.new("TextLabel")
-	arrow.Name = name
-	arrow.AnchorPoint = Vector2.new(1, 0.5)
-	arrow.Size = UDim2.fromOffset(64, 56)
-	arrow.BackgroundTransparency = 1
-	arrow.Font = Enum.Font.GothamBlack
-	arrow.Text = utf8.char(8594)
-	arrow.TextColor3 = Color3.fromRGB(255, 255, 255)
-	arrow.TextStrokeColor3 = Color3.fromRGB(255, 105, 180)
-	arrow.TextStrokeTransparency = 0
-	arrow.TextSize = 52
-	arrow.TextScaled = false
-	arrow.ZIndex = 101
-	arrow:SetAttribute("IgnoreResolutionTextScale", true)
-	arrow:SetAttribute("IgnoreResolutionScale", true)
-	arrow.Parent = screenGui
-	local function updateArrow()
-		if not button.Parent then
-			return
-		end
-		local relativePosition = button.AbsolutePosition - screenGui.AbsolutePosition
-		arrow.Position = UDim2.fromOffset(relativePosition.X + 12, relativePosition.Y + button.AbsoluteSize.Y / 2)
-	end
-	updateArrow()
-	local positionConnection = button:GetPropertyChangedSignal("AbsolutePosition"):Connect(updateArrow)
-	local sizeConnection = button:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateArrow)
-	button.Destroying:Connect(function()
-		positionConnection:Disconnect()
-		sizeConnection:Disconnect()
-		if arrow.Parent then
-			arrow:Destroy()
-		end
-	end)
-	TweenService:Create(arrow, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
-		TextTransparency = 0.45,
-	}):Play()
 end
 
 local function makeCategoryButton(category, index)
@@ -1575,17 +1630,16 @@ local function makeCategoryButton(category, index)
 			and ((name == "FreeUnlockButton" and unlockedCategories[category.Title] ~= true)
 				or (name == "OpenCategoryActionButton" and unlockedCategories[category.Title] == true))
 		purchaseButton:SetAttribute("TutorialAllowedButton", tutorialTarget)
-		if player:GetAttribute("TutorialComputerCatalog") == true and tutorialTarget then
-			if name == "FreeUnlockButton" then
-				addCatalogTutorialArrow(purchaseButton, "TutorialFreeUnlockArrow")
-			elseif name == "OpenCategoryActionButton" then
-				addCatalogTutorialArrow(purchaseButton, "TutorialOpenCategoryArrow")
-			end
-		end
 		local purchaseCorner = Instance.new("UICorner")
 		purchaseCorner.CornerRadius = UDim.new(0, 8)
 		purchaseCorner.Parent = purchaseButton
-		purchaseButton.Activated:Connect(callback)
+		purchaseButton.Activated:Connect(function()
+			if tutorialTarget and player:GetAttribute("TutorialComputerCatalog") == true then
+				task.defer(callback)
+			else
+				callback()
+			end
+		end)
 		table.insert(purchaseButtons, purchaseButton)
 		return purchaseButton
 	end
@@ -1695,7 +1749,7 @@ local function makeCategoryButton(category, index)
 	end)
 end
 
-local function makeProductButton(product, index)
+local function makeProductButton(product, index, pageTitle)
 	local button = Instance.new("TextButton")
 	button.Name = "ProductButton" .. index
 	button.LayoutOrder = index
@@ -1704,12 +1758,15 @@ local function makeProductButton(product, index)
 	button.BackgroundColor3 = PAPER
 	button.BorderSizePixel = 0
 	button.AutoButtonColor = false
+	button.Active = true
+	button.Interactable = true
+	button.Selectable = true
 	button.Text = ""
 	button.Parent = list
-	local tutorialTarget = product.Name == "Japan Life — Weekly Magazine"
+	local tutorialTarget = product.Name == "Morning Sun Newspaper"
 	button:SetAttribute("TutorialAllowedButton", tutorialTarget)
-	if player:GetAttribute("TutorialComputerCatalog") == true and tutorialTarget then
-		addCatalogTutorialArrow(button, "TutorialMagazineArrow")
+	if tutorialTarget then
+		button.Name = "NewspapersPageButton"
 	end
 
 	local corner = Instance.new("UICorner")
@@ -1739,9 +1796,10 @@ local function makeProductButton(product, index)
 	productTitle.Size = UDim2.new(1, 0, 0, 0)
 	productTitle.AutomaticSize = Enum.AutomaticSize.Y
 	productTitle.BackgroundTransparency = 1
+	productTitle.Active = false
 	productTitle.Font = Enum.Font.GothamBold
 	productTitle.RichText = true
-	productTitle.Text = product.CategoryTitle or product.Title
+	productTitle.Text = pageTitle or product.CategoryTitle or product.Title
 	productTitle.TextColor3 = PLUM
 	productTitle.TextSize = 17
 	productTitle.TextWrapped = true
@@ -1754,6 +1812,7 @@ local function makeProductButton(product, index)
 	productDescription.Size = UDim2.new(1, 0, 0, 0)
 	productDescription.AutomaticSize = Enum.AutomaticSize.Y
 	productDescription.BackgroundTransparency = 1
+	productDescription.Active = false
 	productDescription.Font = Enum.Font.Gotham
 	productDescription.Text = product.Description
 	productDescription.TextColor3 = INK
@@ -1762,22 +1821,52 @@ local function makeProductButton(product, index)
 	productDescription.TextXAlignment = Enum.TextXAlignment.Left
 	productDescription.Parent = button
 
-	button.Activated:Connect(function()
-		if showProductDetails and activeCategory then
-			if product.Name == "Japan Life — Weekly Magazine" then
-				if player:GetAttribute("TutorialComputerCatalog") == true then
-					setTutorialStageEvent:FireServer("Completed")
+	local lastProductSelectionAt = -math.huge
+	local function openSelectedProduct()
+		local now = os.clock()
+		if now - lastProductSelectionAt < 0.3 then
+			return
+		end
+		lastProductSelectionAt = now
+		if tutorialTarget and player:GetAttribute("TutorialComputerCatalog") == true then
+			task.defer(showProductDetails, product, category)
+		else
+			showProductDetails(product, category)
+		end
+	end
+	button.Activated:Connect(openSelectedProduct)
+	button.InputBegan:Connect(function(input)
+		if tutorialTarget and player:GetAttribute("TutorialComputerCatalog") == true then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			local startPosition = Vector2.new(input.Position.X, input.Position.Y)
+			local largestMovement = 0
+			local movementConnection = UserInputService.InputChanged:Connect(function(changedInput)
+				if changedInput == input then
+					local currentPosition = Vector2.new(changedInput.Position.X, changedInput.Position.Y)
+					largestMovement = math.max(largestMovement, (currentPosition - startPosition).Magnitude)
 				end
-				player:SetAttribute("TutorialComputerCatalog", false)
-			end
-			showProductDetails(product, activeCategory)
+			end)
+			input.Changed:Connect(function()
+				if input.UserInputState ~= Enum.UserInputState.End then
+					return
+				end
+				movementConnection:Disconnect()
+				local endPosition = Vector2.new(input.Position.X, input.Position.Y)
+				largestMovement = math.max(largestMovement, (endPosition - startPosition).Magnitude)
+				if largestMovement <= 12 then
+					openSelectedProduct()
+				end
+			end)
 		end
 	end)
 end
 
 showCategories = function()
 	orderPanel.Visible = false
-	title.Text = "Book Products"
+	title.Text = "Categories"
 	currentPageName = "Categories"
 	currentPageRenderAction = showCategories
 	clearCategoryList()
@@ -1787,7 +1876,7 @@ showCategories = function()
 	backButton.Visible = false
 	list.Position = UDim2.fromOffset(18, 68)
 	list.Size = UDim2.new(1, -36, 1, -86)
-	subtitle.Text = "Categories"
+	subtitle.Text = "Browse the bookstore catalog"
 	for index, category in ipairs(categories) do
 		makeCategoryButton(category, index)
 	end
@@ -1796,7 +1885,7 @@ end
 
 showProducts = function(category)
 	orderPanel.Visible = false
-	title.Text = "Book Products"
+	title.Text = "Book Types"
 	currentPageName = "Book Types"
 	currentPageRenderAction = function()
 		showProducts(category)
@@ -1812,17 +1901,21 @@ showProducts = function(category)
 	backButton.Visible = true
 	list.Position = UDim2.fromOffset(18, 102)
 	list.Size = UDim2.new(1, -36, 1, -120)
-	backButton.Text = "←  Back to Categories"
-	subtitle.Text = "Book Types · " .. category.Title
+	setBackButtonDestination("Categories")
+	subtitle.Text = category.Title
 	for index, product in ipairs(category.Products) do
-		makeProductButton(product, index)
+		local pageTitle
+		if category.Title == "Periodicals" then
+			pageTitle = if product.PreviewKind == "Magazine" then "Magazine" else "Newspaper"
+		end
+		makeProductButton(product, index, pageTitle)
 	end
 	applyTutorialInputLock()
 end
 
 showProductDetails = function(product, category)
 	orderPanel.Visible = false
-	title.Text = "Book Products"
+	title.Text = "Products"
 	currentPageName = "Products"
 	currentPageRenderAction = function()
 		showProductDetails(product, category)
@@ -1834,8 +1927,8 @@ showProductDetails = function(product, category)
 		showProducts(category)
 	end
 	backButton.Visible = true
-	backButton.Text = "←  Back to Book Types"
-	subtitle.Text = "Products · " .. (product.DisplayName or product.Name)
+	setBackButtonDestination("Book Types")
+	subtitle.Text = product.DisplayName or product.Name
 
 	local detailPage = Instance.new("Frame")
 	detailPage.Name = "ProductDetailPage"
@@ -1875,7 +1968,14 @@ showProductDetails = function(product, category)
 			table.insert(thumbnailItems, item)
 		end
 	end
-	if category and type(category.Products) == "table" then
+	if product.PreviewKind == "Magazine" then
+		addThumbnail(product)
+	elseif product.PreviewKind == "Newspaper" then
+		addThumbnail(product)
+		for _, relatedProduct in ipairs(product.AdditionalProducts or {}) do
+			addThumbnail(relatedProduct)
+		end
+	elseif category and type(category.Products) == "table" then
 		for _, categoryProduct in ipairs(category.Products) do
 			addThumbnail(categoryProduct)
 			for _, relatedProduct in ipairs(categoryProduct.AdditionalProducts or {}) do
@@ -1899,12 +1999,13 @@ showProductDetails = function(product, category)
 
 	local thumbnailCards = {}
 	for index, item in ipairs(thumbnailItems) do
+		local isTutorialNewspaper = item.Name == "Morning Sun Newspaper"
 		local card = Instance.new("Frame")
 		card.Name = "ProductThumbnailCard" .. index
 		card.BackgroundColor3 = PAPER
 		card.BorderSizePixel = 0
 		card.ClipsDescendants = true
-		card.Active = true
+		card.Active = false
 		card.Parent = thumbnailGrid
 
 		local cardCorner = Instance.new("UICorner")
@@ -2024,40 +2125,21 @@ showProductDetails = function(product, category)
 			Price = priceLabel,
 			SellingPrice = sellingPriceLabel,
 		})
-		card.InputBegan:Connect(function(input)
-			if input.UserInputType ~= Enum.UserInputType.MouseButton1
-				and input.UserInputType ~= Enum.UserInputType.Touch then
-				return
-			end
-
-			local startPosition = Vector2.new(input.Position.X, input.Position.Y)
-			local largestMovement = 0
-			local movementConnection
-			movementConnection = UserInputService.InputChanged:Connect(function(changedInput)
-				if changedInput == input then
-					local currentPosition = Vector2.new(changedInput.Position.X, changedInput.Position.Y)
-					largestMovement = math.max(largestMovement, (currentPosition - startPosition).Magnitude)
-				end
-			end)
-			input.Changed:Connect(function()
-				if input.UserInputState ~= Enum.UserInputState.End then
-					return
-				end
-				if movementConnection then
-					movementConnection:Disconnect()
-				end
-				local endPosition = Vector2.new(input.Position.X, input.Position.Y)
-				largestMovement = math.max(largestMovement, (endPosition - startPosition).Magnitude)
-				local cardPosition = card.AbsolutePosition
-				local cardSize = card.AbsoluteSize
-				local endedInsideCard = endPosition.X >= cardPosition.X
-					and endPosition.X <= cardPosition.X + cardSize.X
-					and endPosition.Y >= cardPosition.Y
-					and endPosition.Y <= cardPosition.Y + cardSize.Y
-				if largestMovement <= 12 and endedInsideCard then
-					showBookOrderPage(item, category, product)
-				end
-			end)
+		local openButton = Instance.new("TextButton")
+		openButton.Name = if isTutorialNewspaper then "MorningSunBookButton" else "OpenProductDetailsButton" .. index
+		openButton.Size = UDim2.fromScale(1, 1)
+		openButton.BackgroundTransparency = 1
+		openButton.BorderSizePixel = 0
+		openButton.AutoButtonColor = false
+		openButton.Text = ""
+		openButton.ZIndex = 10
+		openButton:SetAttribute("TutorialAllowedButton", isTutorialNewspaper)
+		openButton.Parent = card
+		if isTutorialNewspaper and player:GetAttribute("TutorialComputerCatalog") == true then
+			addMorningSunTutorialArrow(openButton)
+		end
+		openButton.Activated:Connect(function()
+			task.defer(showFullBookDetailsPage, item, category, product)
 		end)
 	end
 
@@ -2092,6 +2174,7 @@ showProductDetails = function(product, category)
 	end
 	thumbnailGrid:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateThumbnailGridLayout)
 	task.defer(updateThumbnailGridLayout)
+	applyTutorialInputLock()
 end
 
 backButton.Activated:Connect(function()
@@ -2121,7 +2204,6 @@ local function closeCatalog()
 end
 
 local function openCatalog()
-	refreshUnlockStatuses()
 	showCategories()
 	opened = true
 	gui.Enabled = true
@@ -2138,6 +2220,11 @@ local function openCatalog()
 	TweenService:Create(screen, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
 		Position = targetPosition,
 	}):Play()
+	task.spawn(function()
+		if refreshUnlockStatuses() and opened and currentPageName == "Categories" then
+			showCategories()
+		end
+	end)
 end
 
 MarketplaceService.PromptProductPurchaseFinished:Connect(function(userId, productId, isPurchased)
@@ -2177,14 +2264,73 @@ end)
 
 local boundPrompts = setmetatable({}, {__mode = "k"})
 
+local function isTutorialComputerMode()
+	local stage = player:GetAttribute("CleaningTutorialStage")
+	return player:GetAttribute("CleaningTutorialActive") == true
+		or stage == "BuildMode"
+		or stage == "ComputerReached"
+		or stage == "BooksDelivered"
+		or stage == "BookCollected"
+end
+
+local function isLand1Computer(computer)
+	if not computer then
+		return false
+	end
+	local land = Workspace:FindFirstChild("LandLayout")
+	return land ~= nil and computer:IsDescendantOf(land)
+end
+
+local function updateComputerPromptAvailability(prompt)
+	local promptState = boundPrompts[prompt]
+	if not promptState then
+		return
+	end
+	local computer = prompt:FindFirstAncestor("Computer Table")
+	local hasTutorialArrow = computer ~= nil and computer:FindFirstChild("TutorialComputerArrow", true) ~= nil
+	local restrictedTutorialComputer = isTutorialComputerMode() and isLand1Computer(computer)
+	prompt.Enabled = promptState.OriginalEnabled and (not restrictedTutorialComputer or hasTutorialArrow)
+end
+
+local function refreshComputerPromptAvailability()
+	for prompt in pairs(boundPrompts) do
+		if prompt.Parent then
+			updateComputerPromptAvailability(prompt)
+		end
+	end
+end
+
+player:GetAttributeChangedSignal("CleaningTutorialActive"):Connect(refreshComputerPromptAvailability)
+player:GetAttributeChangedSignal("CleaningTutorialStage"):Connect(refreshComputerPromptAvailability)
+
+Workspace.DescendantAdded:Connect(function(descendant)
+	if descendant.Name == "TutorialComputerArrow" then
+		task.defer(refreshComputerPromptAvailability)
+	end
+end)
+
+Workspace.DescendantRemoving:Connect(function(descendant)
+	if descendant.Name == "TutorialComputerArrow" then
+		task.defer(refreshComputerPromptAvailability)
+	end
+end)
+
 local function bindPrompt(prompt)
 	if not prompt:IsA("ProximityPrompt") or prompt.Name ~= "BookProductsUsePrompt"
 		or boundPrompts[prompt] then
 		return
 	end
-	boundPrompts[prompt] = true
+	boundPrompts[prompt] = {OriginalEnabled = prompt.Enabled}
+	updateComputerPromptAvailability(prompt)
 	prompt.Triggered:Connect(function(triggeringPlayer)
 		if triggeringPlayer == nil or triggeringPlayer == player then
+			local computer = prompt:FindFirstAncestor("Computer Table")
+			local isTutorialTarget = isTutorialComputerMode() and isLand1Computer(computer)
+			local tutorialArrow = isTutorialTarget and computer:FindFirstChild("TutorialComputerArrow", true)
+			if isTutorialTarget and not tutorialArrow then
+				updateComputerPromptAvailability(prompt)
+				return
+			end
 			local playerGui = player:FindFirstChildOfClass("PlayerGui")
 			if playerGui then
 				for _, descendant in ipairs(playerGui:GetDescendants()) do
@@ -2195,8 +2341,6 @@ local function bindPrompt(prompt)
 					end
 				end
 			end
-			local computer = prompt:FindFirstAncestor("Computer Table")
-			local tutorialArrow = computer and computer:FindFirstChild("TutorialComputerArrow", true)
 			if tutorialArrow then
 				player:SetAttribute("TutorialComputerCatalog", true)
 				setTutorialStageEvent:FireServer("ComputerReached")

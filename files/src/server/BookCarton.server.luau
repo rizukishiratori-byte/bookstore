@@ -17,6 +17,7 @@ local takeBookFromCartonEvent = getOrCreateRemoteEvent("TakeBookFromCarton")
 local placementResultEvent = ReplicatedStorage:WaitForChild("ShelfBookPlacementResult")
 local bookInteractionSoundEvent = ReplicatedStorage:WaitForChild("BookInteractionSound")
 local bookPickupNoticeEvent = ReplicatedStorage:WaitForChild("BookPickupNotice")
+local advanceTutorialStageFunction = ReplicatedStorage:WaitForChild("AdvanceCleaningTutorialStageServer")
 
 local cartonCellWidth = 0.15
 local gridColumns = 12
@@ -168,6 +169,13 @@ local function placeBookInCarton(player, carton, hitPosition)
 	local x, z = getCellCoordinates(cell)
 	local placedBook = source:Clone()
 	placedBook.Name = "CartonBook_" .. tostring(cell)
+	if isDeliveryCarton then
+		for _, descendant in ipairs(placedBook:GetDescendants()) do
+			if descendant:IsA("BillboardGui") then
+				descendant:Destroy()
+			end
+		end
+	end
 	placedBook.Anchored = true
 	placedBook.CanCollide = isDeliveryCarton
 	placedBook.CanTouch = false
@@ -301,6 +309,10 @@ takeBookFromCarton = function(player, book)
 	book:Destroy()
 	bookInteractionSoundEvent:FireClient(player)
 	humanoid:EquipTool(tool)
+	if isDeliveryBook and sourceName == "Newspaper"
+		and player:GetAttribute("CleaningTutorialStage") == "BooksDelivered" then
+		advanceTutorialStageFunction:Invoke(player, "BookCollected")
+	end
 end
 
 takeBookFromCartonEvent.OnServerEvent:Connect(takeBookFromCarton)
