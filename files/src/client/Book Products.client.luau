@@ -13,6 +13,12 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local setTutorialStageEvent = ReplicatedStorage:WaitForChild("SetCleaningTutorialStage")
 local bookProductUISoundEvent = SoundService:WaitForChild("BookProductUISoundRequest")
+local claimSpaceRemote = ReplicatedStorage:WaitForChild("ClaimPlotSpaceFromComputer")
+assert(claimSpaceRemote:IsA("RemoteFunction"), "ClaimPlotSpaceFromComputer must be a RemoteFunction.")
+local shopControlRemote = ReplicatedStorage:WaitForChild("BookstoreShopControl")
+assert(shopControlRemote:IsA("RemoteFunction"), "BookstoreShopControl must be a RemoteFunction.")
+local rentersLiveDetailsRemote = ReplicatedStorage:WaitForChild("GetRentersLiveDetails")
+assert(rentersLiveDetailsRemote:IsA("RemoteFunction"), "GetRentersLiveDetails must be a RemoteFunction.")
 
 local CREAM = Color3.fromRGB(255, 247, 231)
 local PAPER = Color3.fromRGB(255, 252, 245)
@@ -222,6 +228,8 @@ feedbackStroke.Color = Color3.fromRGB(226, 245, 229)
 feedbackStroke.Thickness = 2
 feedbackStroke.Transparency = 1
 feedbackStroke.Parent = feedbackFrame
+local feedbackSuccessColor = Color3.fromRGB(75, 220, 115)
+local feedbackWarningColor = Color3.fromRGB(255, 91, 91)
 
 local feedbackIcon = Instance.new("TextLabel")
 feedbackIcon.Name = "CheckIcon"
@@ -230,7 +238,7 @@ feedbackIcon.Size = UDim2.fromOffset(52, 82)
 feedbackIcon.BackgroundTransparency = 1
 feedbackIcon.Font = Enum.Font.GothamBold
 feedbackIcon.Text = utf8.char(10003)
-feedbackIcon.TextColor3 = Color3.fromRGB(75, 220, 115)
+feedbackIcon.TextColor3 = feedbackSuccessColor
 feedbackIcon.TextSize = 34
 feedbackIcon.TextTransparency = 1
 feedbackIcon.Parent = feedbackFrame
@@ -251,15 +259,23 @@ feedbackText.Parent = feedbackFrame
 
 local cartFeedbackQueue = {}
 local isShowingCartFeedback = false
-local function showCartFeedback(message)
-	table.insert(cartFeedbackQueue, message)
+local function showCartFeedback(message, isWarning)
+	table.insert(cartFeedbackQueue, {
+		Message = message,
+		IsWarning = isWarning == true,
+	})
 	if isShowingCartFeedback then
 		return
 	end
 	isShowingCartFeedback = true
 	task.spawn(function()
 		while #cartFeedbackQueue > 0 do
-			feedbackText.Text = table.remove(cartFeedbackQueue, 1)
+			local feedback = table.remove(cartFeedbackQueue, 1)
+			local feedbackColor = if feedback.IsWarning then feedbackWarningColor else feedbackSuccessColor
+			feedbackText.Text = feedback.Message
+			feedbackIcon.Text = if feedback.IsWarning then "!" else utf8.char(10003)
+			feedbackIcon.TextColor3 = feedbackColor
+			feedbackStroke.Color = feedbackColor
 			feedbackFrame.BackgroundTransparency = 0.25
 			feedbackStroke.Transparency = 0
 			feedbackIcon.TextTransparency = 0
@@ -278,10 +294,18 @@ local function showCartFeedback(message)
 	end)
 end
 
+local function showOrderWarning(message)
+	if message == "Not enough Yen."
+		or message == "Please receive your current delivery before placing another order." then
+		showCartFeedback(message, true)
+		bookProductUISoundEvent:Fire("OrderWarning")
+	end
+end
+
 local function applyTutorialInputLock()
 	local tutorialActive = player:GetAttribute("TutorialComputerCatalog") == true
 	for _, descendant in ipairs(gui:GetDescendants()) do
-		if not descendant:IsA("GuiButton") then
+		if not descendant:IsA("GuiButton") or descendant:GetAttribute("CatalogBackButton") then
 			continue
 		end
 		if tutorialActive then
@@ -476,7 +500,7 @@ topBarCorner.Parent = topBar
 local title = Instance.new("TextLabel")
 title.Name = "BookProductsTitle"
 title.Position = UDim2.fromOffset(16, 5)
-title.Size = UDim2.new(1, -180, 0, 25)
+title.Size = UDim2.new(1, -286, 0, 25)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.Text = "Categories"
@@ -488,7 +512,7 @@ title.Parent = topBar
 local subtitle = Instance.new("TextLabel")
 subtitle.Name = "CatalogSubtitle"
 subtitle.Position = UDim2.fromOffset(17, 30)
-subtitle.Size = UDim2.new(1, -182, 0, 22)
+subtitle.Size = UDim2.new(1, -288, 0, 22)
 subtitle.BackgroundTransparency = 1
 subtitle:SetAttribute("IgnoreResolutionTextScale", true)
 subtitle.Font = Enum.Font.GothamMedium
@@ -537,10 +561,30 @@ local cartCorner = Instance.new("UICorner")
 cartCorner.CornerRadius = UDim.new(0, 10)
 cartCorner.Parent = cartButton
 
+local ordersButton = Instance.new("TextButton")
+ordersButton.Name = "OrdersButton"
+ordersButton:SetAttribute("UseResolutionScale", true)
+ordersButton.AnchorPoint = Vector2.new(1, 0.5)
+ordersButton.Position = UDim2.new(1, -170, 0.5, 0)
+ordersButton.Size = UDim2.fromOffset(94, 34)
+ordersButton.BackgroundColor3 = Color3.fromRGB(238, 145, 58)
+ordersButton.BorderSizePixel = 0
+ordersButton.Font = Enum.Font.GothamBold
+ordersButton.Text = "📦 Orders"
+ordersButton.TextColor3 = Color3.fromRGB(62, 43, 24)
+ordersButton.TextSize = 14
+ordersButton.AutoButtonColor = true
+ordersButton.Visible = false
+ordersButton.Parent = topBar
+local ordersCorner = Instance.new("UICorner")
+ordersCorner.CornerRadius = UDim.new(0, 10)
+ordersCorner.Parent = ordersButton
+
 local backButton = Instance.new("TextButton")
 backButton.Name = "BackToCategoriesButton"
-backButton.Position = UDim2.fromOffset(18, 68)
-backButton.Size = UDim2.fromOffset(160, 26)
+backButton.Position = UDim2.fromOffset(18, 62)
+backButton.Size = UDim2.fromOffset(120, 36)
+backButton.ZIndex = 12
 backButton.BackgroundColor3 = Color3.fromRGB(242, 224, 218)
 backButton.BorderSizePixel = 0
 backButton.Font = Enum.Font.GothamBold
@@ -551,31 +595,17 @@ backButton.TextXAlignment = Enum.TextXAlignment.Left
 backButton.Visible = false
 backButton.Parent = inner
 
-local function addBackButtonIcon(button)
-	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0, 36)
-	padding.PaddingRight = UDim.new(0, 8)
-	padding.Parent = button
-	local icon = Instance.new("TextLabel")
-	icon.Name = "BackIcon"
-	icon.Position = UDim2.fromOffset(7, 0)
-	icon.Size = UDim2.new(0, 18, 1, 0)
-	icon.BackgroundTransparency = 1
-	icon.Font = Enum.Font.GothamBold
-	icon.Text = utf8.char(8592)
-	icon.TextColor3 = button.TextColor3
-	icon.TextSize = 19
-	icon.TextXAlignment = Enum.TextXAlignment.Center
-	icon.ZIndex = button.ZIndex + 1
-	icon.Parent = button
+local function styleBackButton(button)
+	button.Text = utf8.char(8592) .. " Back"
+	button.TextXAlignment = Enum.TextXAlignment.Center
+	button:SetAttribute("CatalogBackButton", true)
 end
 
-addBackButtonIcon(backButton)
+styleBackButton(backButton)
 
 local function setBackButtonDestination(destinationPageName)
 	local instanceName = string.gsub(destinationPageName, "[^%w]", "")
 	backButton.Name = "BackTo" .. instanceName .. "Button"
-	backButton.Text = ""
 end
 
 setBackButtonDestination("Categories")
@@ -608,6 +638,7 @@ listLayout.SortOrder = Enum.SortOrder.LayoutOrder
 listLayout.Parent = list
 
 local function clearCategoryList()
+	list.CanvasPosition = Vector2.zero
 	for _, child in ipairs(list:GetChildren()) do
 		if child:IsA("GuiObject") then
 			child:Destroy()
@@ -665,7 +696,96 @@ local formatYen
 local showCartPage
 local showFullBookDetailsPage
 local cartItems = {}
+local deliveryOrders = {}
+local renderOrdersPage
 local currentPageName = "Categories"
+local loadBookCartRemote = ReplicatedStorage:WaitForChild("LoadBookProductCart")
+local updateBookCartEvent = ReplicatedStorage:WaitForChild("UpdateBookProductCart")
+local bookCartLoaded = false
+local bookCartLoading = false
+local bookCartLoadSignal = Instance.new("BindableEvent")
+
+local function findBookProduct(productName)
+	for _, category in ipairs(categories) do
+		for _, product in ipairs(category.Products) do
+			if product.Name == productName then
+				return product, category
+			end
+			for _, additionalProduct in ipairs(product.AdditionalProducts or {}) do
+				if additionalProduct.Name == productName then
+					return additionalProduct, category
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function ensureBookCartLoaded()
+	if bookCartLoaded then
+		return true
+	end
+	if bookCartLoading then
+		bookCartLoadSignal.Event:Wait()
+		return bookCartLoaded
+	end
+	bookCartLoading = true
+	local callOk, loaded, savedCart = pcall(function()
+		return loadBookCartRemote:InvokeServer()
+	end)
+	if callOk and loaded and type(savedCart) == "table" then
+		table.clear(cartItems)
+		for _, entry in ipairs(savedCart) do
+			if type(entry) == "table" and type(entry.Name) == "string" then
+				local item, category = findBookProduct(entry.Name)
+				local quantity = tonumber(entry.Quantity)
+				if item and category and quantity and quantity % BOOK_PACK_QUANTITY == 0
+					and quantity >= BOOK_PACK_QUANTITY and quantity <= MAX_BOOK_ORDER_QUANTITY then
+					cartItems[item.Name] = {
+						Item = item,
+						Category = category,
+						Quantity = quantity,
+					}
+				end
+			end
+		end
+		bookCartLoaded = true
+		if currentPageName == "Cart" and showCartPage then
+			showCartPage()
+		end
+	else
+		warn("Could not load saved book cart:", if callOk then savedCart else loaded)
+	end
+	bookCartLoading = false
+	bookCartLoadSignal:Fire()
+	return bookCartLoaded
+end
+
+local function saveBookCart()
+	if not bookCartLoaded then
+		return
+	end
+	local snapshot = {}
+	for _, entry in pairs(cartItems) do
+		table.insert(snapshot, {
+			Name = entry.Item.Name,
+			Quantity = entry.Quantity,
+		})
+	end
+	updateBookCartEvent:FireServer(snapshot)
+end
+
+task.spawn(ensureBookCartLoaded)
+
+local deliveryHistoryEvent = ReplicatedStorage:WaitForChild("BookDeliveryHistory")
+deliveryHistoryEvent.OnClientEvent:Connect(function(action, history)
+	if action == "History" and type(history) == "table" then
+		deliveryOrders = history
+		if currentPageName == "Orders" then
+			renderOrdersPage()
+		end
+	end
+end)
 local cartReturnPageName = "Categories"
 local currentPageRenderAction
 local function showBookOrderPage(item, category, parentProduct)
@@ -738,7 +858,7 @@ local function showBookOrderPage(item, category, parentProduct)
 	backOrderButton.TextSize = 10
 	backOrderButton.TextXAlignment = Enum.TextXAlignment.Left
 	backOrderButton.Parent = page
-	addBackButtonIcon(backOrderButton)
+	styleBackButton(backOrderButton)
 	local backOrderCorner = Instance.new("UICorner")
 	backOrderCorner.CornerRadius = UDim.new(0, 6)
 	backOrderCorner.Parent = backOrderButton
@@ -809,6 +929,10 @@ local function showBookOrderPage(item, category, parentProduct)
 	orderCorner.CornerRadius = UDim.new(0, 8)
 	orderCorner.Parent = orderButton
 	orderButton.Activated:Connect(function()
+		if not ensureBookCartLoaded() then
+			subtitle.Text = "Your saved cart could not be loaded. Try again."
+			return
+		end
 		local existing = cartItems[item.Name]
 		if existing then
 			existing.Quantity = math.clamp(existing.Quantity + quantity, getBookPackQuantity(item), MAX_BOOK_ORDER_QUANTITY)
@@ -819,6 +943,7 @@ local function showBookOrderPage(item, category, parentProduct)
 				Quantity = quantity,
 			}
 		end
+		saveBookCart()
 		bookProductUISoundEvent:Fire("AddToCart")
 		showCartFeedback("Added to cart: " .. item.Name)
 		subtitle.Text = item.Name .. " added to cart."
@@ -827,8 +952,27 @@ local function showBookOrderPage(item, category, parentProduct)
 	updateOrderLabels()
 end
 local showCategories
-local activeCategory
+local showHomeScreen
 local backAction
+local function updateBackButton()
+	local enabled = backAction ~= nil and player:GetAttribute("TutorialComputerCatalog") ~= true
+	backButton.Visible = enabled
+	backButton.Active = enabled
+	backButton.Interactable = enabled
+	backButton.Selectable = enabled
+	backButton.AutoButtonColor = enabled
+end
+
+local function setNavigation(destination, action)
+	backAction = action
+	if destination then setBackButtonDestination(destination) end
+	local top = if action then 102 else 68
+	list.Position = UDim2.fromOffset(18, top)
+	list.Size = UDim2.new(1, -36, 1, -top - 18)
+	updateBackButton()
+end
+
+player:GetAttributeChangedSignal("TutorialComputerCatalog"):Connect(updateBackButton)
 local unlockedCategories = {}
 local purchaseRemote = ReplicatedStorage:WaitForChild("BookCategoryPurchase")
 
@@ -846,7 +990,15 @@ local function refreshUnlockStatuses()
 end
 
 formatYen = function(amount)
-	return YEN_SYMBOL .. tostring(math.floor(amount))
+	local formatted = tostring(math.floor(amount))
+	while true do
+		local updated, replacements = formatted:gsub("^(%d+)(%d%d%d)", "%1,%2")
+		if replacements == 0 then
+			break
+		end
+		formatted = updated
+	end
+	return YEN_SYMBOL .. formatted
 end
 
 showFullBookDetailsPage = function(item, category, parentProduct)
@@ -877,17 +1029,11 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 		showFullBookDetailsPage(item, category, parentProduct)
 	end
 	clearCategoryList()
-	list.CanvasPosition = Vector2.zero
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	list.Position = UDim2.fromOffset(18, 102)
-	list.Size = UDim2.new(1, -36, 1, -120)
-	activeCategory = category
-	backButton.Visible = true
-	setBackButtonDestination("Products")
 	subtitle.Text = item.DisplayName or item.Name
-	backAction = function()
+	setNavigation("Products", function()
 		showProductDetails(returnProduct, category)
-	end
+	end)
 
 	local unitPrice = bookPrices[item.Name] or tonumber(item.Price) or 0
 	local packQuantity = getBookPackQuantity(item)
@@ -1054,23 +1200,79 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 	makeQuantityButton("IncreaseQuantityButton", "+", 0.82, 1)
 	updateQuantityDisplay()
 
+	local actionButtons = Instance.new("Frame")
+	actionButtons.Name = "BookDetailsActions"
+	actionButtons.LayoutOrder = 3
+	actionButtons.Size = UDim2.new(0.92, 0, 0, 46)
+	actionButtons.BackgroundTransparency = 1
+	actionButtons.Parent = detailPage
+
 	local addButton = Instance.new("TextButton")
 	addButton.Name = "AddBookToCartButton"
 	addButton:SetAttribute("TutorialAllowedButton", player:GetAttribute("TutorialComputerCatalog") == true
 		and item.Name == "Morning Sun Newspaper")
 	addButton:SetAttribute("UseResolutionScale", true)
-	addButton.LayoutOrder = 3
-	addButton.Size = UDim2.new(0.92, 0, 0, 46)
+	addButton.Size = UDim2.new(0.5, -5, 1, 0)
 	addButton.BackgroundColor3 = Color3.fromRGB(255, 215, 67)
 	addButton.BorderSizePixel = 0
 	addButton.Font = Enum.Font.GothamBold
 	addButton.Text = "🛒  Add to Cart"
 	addButton.TextColor3 = Color3.fromRGB(62, 43, 24)
 	addButton.TextSize = 16
-	addButton.Parent = detailPage
+	addButton.Parent = actionButtons
 	local addCorner = Instance.new("UICorner")
 	addCorner.CornerRadius = UDim.new(0, 9)
 	addCorner.Parent = addButton
+
+	local orderButton = Instance.new("TextButton")
+	orderButton.Name = "OrderBookNowButton"
+	orderButton.Position = UDim2.new(0.5, 5, 0, 0)
+	orderButton.Size = UDim2.new(0.5, -5, 1, 0)
+	orderButton.BackgroundColor3 = GREEN
+	orderButton.BorderSizePixel = 0
+	orderButton.Font = Enum.Font.GothamBold
+	orderButton.Text = "Order"
+	orderButton.TextColor3 = Color3.new(1, 1, 1)
+	orderButton.TextSize = 16
+	orderButton.Parent = actionButtons
+	local orderCorner = Instance.new("UICorner")
+	orderCorner.CornerRadius = UDim.new(0, 9)
+	orderCorner.Parent = orderButton
+	orderButton.Activated:Connect(function()
+		local remote = ReplicatedStorage:FindFirstChild("OrderBookProduct")
+		if not remote or not remote:IsA("RemoteFunction") then
+			subtitle.Text = "Ordering is unavailable right now."
+			return
+		end
+
+		orderButton.Active = false
+		orderButton.Interactable = false
+		orderButton.AutoButtonColor = false
+		orderButton.Text = "Ordering..."
+		local ok, success, message = pcall(function()
+			return remote:InvokeServer(item.Name, quantity)
+		end)
+		orderButton.Active = true
+		orderButton.Interactable = true
+		orderButton.AutoButtonColor = true
+		orderButton.Text = "Order"
+
+		if not ok or not success then
+			local failureMessage = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
+			if currentPageName == "Product Details" then
+				subtitle.Text = failureMessage
+			end
+			showOrderWarning(failureMessage)
+			return
+		end
+
+		bookProductUISoundEvent:Fire("Payment")
+		local confirmation = tostring(message or "Order placed!")
+		showCartFeedback(confirmation)
+		if currentPageName == "Product Details" then
+			subtitle.Text = confirmation
+		end
+	end)
 
 	local cartDetails = Instance.new("Frame")
 	cartDetails.Name = "CartDetailsPreview"
@@ -1198,6 +1400,10 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 	cartTotalLabel.Parent = cartTotalRow
 
 	addButton.Activated:Connect(function()
+		if not ensureBookCartLoaded() then
+			subtitle.Text = "Your saved cart could not be loaded. Try again."
+			return
+		end
 		local existing = cartItems[item.Name]
 		if existing then
 			existing.Quantity = math.clamp(existing.Quantity + quantity, packQuantity, MAX_BOOK_ORDER_QUANTITY)
@@ -1208,6 +1414,7 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 				Quantity = quantity,
 			}
 		end
+		saveBookCart()
 		bookProductUISoundEvent:Fire("AddToCart")
 		showCartFeedback("Added to cart: " .. item.Name)
 		subtitle.Text = item.Name .. " added to cart."
@@ -1221,26 +1428,143 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 end
 
 local cartReturnAction
+local latestCatalogReturnAction
+local latestCatalogReturnPageName = "Categories"
+
+local function rememberLatestCatalogPage()
+	if currentPageName == "Categories" or currentPageName == "Book Types"
+		or currentPageName == "Products" or currentPageName == "Product Details" then
+		latestCatalogReturnAction = currentPageRenderAction
+		latestCatalogReturnPageName = currentPageName
+	end
+	if not latestCatalogReturnAction then
+		latestCatalogReturnAction = showCategories
+	end
+end
+
+local function createDeliveryDetailsCard(parent, name, layoutOrder)
+	local deliveryDetails = Instance.new("Frame")
+	deliveryDetails.Name = name
+	deliveryDetails.LayoutOrder = layoutOrder
+	deliveryDetails.Size = UDim2.new(1, -4, 0, 0)
+	deliveryDetails.AutomaticSize = Enum.AutomaticSize.Y
+	deliveryDetails.BackgroundColor3 = CREAM
+	deliveryDetails.BorderSizePixel = 0
+	deliveryDetails.Parent = parent
+	local deliveryCorner = Instance.new("UICorner")
+	deliveryCorner.CornerRadius = UDim.new(0, 8)
+	deliveryCorner.Parent = deliveryDetails
+	local deliveryPadding = Instance.new("UIPadding")
+	deliveryPadding.PaddingTop = UDim.new(0, 9)
+	deliveryPadding.PaddingBottom = UDim.new(0, 9)
+	deliveryPadding.PaddingLeft = UDim.new(0, 10)
+	deliveryPadding.PaddingRight = UDim.new(0, 10)
+	deliveryPadding.Parent = deliveryDetails
+	local deliveryLayout = Instance.new("UIListLayout")
+	deliveryLayout.Padding = UDim.new(0, 4)
+	deliveryLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	deliveryLayout.Parent = deliveryDetails
+
+	local deliveryHeading = Instance.new("TextLabel")
+	deliveryHeading.Name = name .. "Heading"
+	deliveryHeading.LayoutOrder = 1
+	deliveryHeading.Size = UDim2.new(1, 0, 0, 22)
+	deliveryHeading.BackgroundTransparency = 1
+	deliveryHeading.Font = Enum.Font.GothamBold
+	deliveryHeading.Text = "Delivery Details"
+	deliveryHeading.TextColor3 = PLUM
+	deliveryHeading.TextSize = 15
+	deliveryHeading.TextXAlignment = Enum.TextXAlignment.Left
+	deliveryHeading.Parent = deliveryDetails
+
+	local tableHeader = Instance.new("Frame")
+	tableHeader.Name = name .. "TableHeader"
+	tableHeader.LayoutOrder = 2
+	tableHeader.Size = UDim2.new(1, 0, 0, 26)
+	tableHeader.BackgroundColor3 = PLUM
+	tableHeader.BorderSizePixel = 0
+	tableHeader.Parent = deliveryDetails
+	local tableHeaderCorner = Instance.new("UICorner")
+	tableHeaderCorner.CornerRadius = UDim.new(0, 6)
+	tableHeaderCorner.Parent = tableHeader
+	for _, column in ipairs({
+		{Name = "Method", Position = 0, Width = 0.22},
+		{Name = "Products", Position = 0.22, Width = 0.30},
+		{Name = "Qty.", Position = 0.52, Width = 0.10},
+		{Name = "Price", Position = 0.62, Width = 0.16},
+		{Name = "Status", Position = 0.78, Width = 0.22},
+	}) do
+		local headerLabel = Instance.new("TextLabel")
+		headerLabel.Name = column.Name .. "Header"
+		headerLabel.Position = UDim2.new(column.Position, 8, 0, 0)
+		headerLabel.Size = UDim2.new(column.Width, -12, 1, 0)
+		headerLabel.BackgroundTransparency = 1
+		headerLabel.Font = Enum.Font.GothamBold
+		headerLabel.Text = column.Name
+		headerLabel.TextColor3 = Color3.new(1, 1, 1)
+		headerLabel.TextSize = 12
+		headerLabel.TextXAlignment = Enum.TextXAlignment.Left
+		headerLabel.Parent = tableHeader
+	end
+
+	local deliveries = #deliveryOrders > 0 and deliveryOrders or {
+		{
+			Method = "Japanese bike",
+			Products = "No orders yet",
+			Quantity = "-",
+			Price = 0,
+			Status = "No delivery",
+		},
+	}
+
+	for index, delivery in ipairs(deliveries) do
+		local row = Instance.new("Frame")
+		row.Name = name .. "Row" .. tostring(index)
+		row.LayoutOrder = index + 2
+		row.Size = UDim2.new(1, 0, 0, 38)
+		row.BackgroundColor3 = PAPER
+		row.BorderSizePixel = 0
+		row.Parent = deliveryDetails
+		local rowCorner = Instance.new("UICorner")
+		rowCorner.CornerRadius = UDim.new(0, 5)
+		rowCorner.Parent = row
+		local rowStroke = Instance.new("UIStroke")
+		rowStroke.Color = Color3.fromRGB(232, 208, 199)
+		rowStroke.Transparency = 0.5
+		rowStroke.Parent = row
+
+		for _, column in ipairs({
+			{Name = "Method", Position = 0, Width = 0.22, Align = Enum.TextXAlignment.Left, Value = delivery.Method or "Japanese bike"},
+			{Name = "Products", Position = 0.22, Width = 0.30, Align = Enum.TextXAlignment.Left, Value = delivery.Products},
+			{Name = "Qty.", Position = 0.52, Width = 0.10, Align = Enum.TextXAlignment.Center, Value = tostring(delivery.Quantity)},
+			{Name = "Price", Position = 0.62, Width = 0.16, Align = Enum.TextXAlignment.Right, Value = formatYen(delivery.Price)},
+			{Name = "Status", Position = 0.78, Width = 0.22, Align = Enum.TextXAlignment.Left, Value = delivery.Status},
+		}) do
+			local cell = Instance.new("TextLabel")
+			cell.Name = column.Name
+			cell.Position = UDim2.new(column.Position, 8, 0, 0)
+			cell.Size = UDim2.new(column.Width, -12, 1, 0)
+			cell.BackgroundTransparency = 1
+			cell.Font = if column.Name == "Status" then Enum.Font.GothamBold else Enum.Font.Gotham
+			cell.Text = tostring(column.Value or "")
+			cell.TextColor3 = if column.Name == "Status" then PLUM else INK
+			cell.TextSize = 11
+			cell.TextXAlignment = column.Align
+			cell.TextWrapped = true
+			cell.TextTruncate = Enum.TextTruncate.AtEnd
+			cell.Parent = row
+		end
+	end
+end
+
 local function renderCartPage()
 	orderPanel.Visible = false
 	title.Text = "Cart"
 	currentPageName = "Cart"
 	clearCategoryList()
-	list.CanvasPosition = Vector2.zero
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	activeCategory = nil
-	backButton.Visible = true
-	setBackButtonDestination(cartReturnPageName)
+	setNavigation(cartReturnPageName, cartReturnAction or showCategories)
 	subtitle.Text = "Your selected books"
-	list.Position = UDim2.fromOffset(18, 102)
-	list.Size = UDim2.new(1, -36, 1, -120)
-	backAction = function()
-		if cartReturnAction then
-			cartReturnAction()
-		else
-			showCategories()
-		end
-	end
 
 	local entries = {}
 	local total = 0
@@ -1280,7 +1604,11 @@ local function renderCartPage()
 		label.Parent = columnHeader
 	end
 
-	local function orderCartEntry(entry, playPaymentSound)
+	local function orderCartEntry(entry)
+		if not ensureBookCartLoaded() then
+			subtitle.Text = "Your saved cart could not be loaded. Try again."
+			return false
+		end
 		local remote = ReplicatedStorage:FindFirstChild("OrderBookProduct")
 		if not remote then
 			subtitle.Text = "Ordering is unavailable right now."
@@ -1290,13 +1618,16 @@ local function renderCartPage()
 			return remote:InvokeServer(entry.Item.Name, entry.Quantity)
 		end)
 		if not ok or not success then
-			subtitle.Text = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
+			local failureMessage = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
+			if currentPageName == "Cart" then
+				subtitle.Text = failureMessage
+			end
+			showOrderWarning(failureMessage)
 			return false
 		end
+		bookProductUISoundEvent:Fire("Payment")
 		cartItems[entry.Item.Name] = nil
-		if playPaymentSound ~= false then
-			bookProductUISoundEvent:Fire("Payment")
-		end
+		saveBookCart()
 		showCartFeedback(tostring(message or ("Order successful: " .. entry.Item.Name)))
 		return true
 	end
@@ -1383,7 +1714,7 @@ local function renderCartPage()
 		orderEntryCorner.CornerRadius = UDim.new(0, 8)
 		orderEntryCorner.Parent = orderEntryButton
 		orderEntryButton.Activated:Connect(function()
-			if orderCartEntry(entry) then
+			if orderCartEntry(entry) and currentPageName == "Cart" then
 				renderCartPage()
 			end
 		end)
@@ -1404,7 +1735,12 @@ local function renderCartPage()
 		deleteCorner.CornerRadius = UDim.new(0, 8)
 		deleteCorner.Parent = deleteButton
 		deleteButton.Activated:Connect(function()
+			if not ensureBookCartLoaded() then
+				subtitle.Text = "Your saved cart could not be loaded. Try again."
+				return
+			end
 			cartItems[item.Name] = nil
+			saveBookCart()
 			bookProductUISoundEvent:Fire("Delete")
 			showCartFeedback("Deleted from cart: " .. item.Name)
 			renderCartPage()
@@ -1424,62 +1760,71 @@ local function renderCartPage()
 	totalLabel.TextXAlignment = Enum.TextXAlignment.Right
 	totalLabel.Parent = list
 
-	local orderAllButton = Instance.new("TextButton")
-	orderAllButton.Name = "OrderAllButton"
-	orderAllButton:SetAttribute("TutorialAllowedButton", player:GetAttribute("TutorialComputerCatalog") == true)
-	orderAllButton:SetAttribute("UseResolutionScale", true)
-	orderAllButton.LayoutOrder = footerOrder + 1
-	orderAllButton.Size = UDim2.new(1, -4, 0, 46)
-	orderAllButton.BackgroundColor3 = Color3.fromRGB(255, 215, 67)
-	orderAllButton.BorderSizePixel = 0
-	orderAllButton.Font = Enum.Font.GothamBold
-	orderAllButton.Text = "Order All"
-	orderAllButton.TextColor3 = Color3.fromRGB(62, 43, 24)
-	orderAllButton.TextSize = 16
-	orderAllButton.Parent = list
-	local orderAllCorner = Instance.new("UICorner")
-	orderAllCorner.CornerRadius = UDim.new(0, 9)
-	orderAllCorner.Parent = orderAllButton
-	orderAllButton.Activated:Connect(function()
-		if #entries == 0 then
-			subtitle.Text = "Your cart is empty."
-			return
-		end
-		local remote = ReplicatedStorage:FindFirstChild("OrderBookProduct")
-		if not remote then
-			subtitle.Text = "Ordering is unavailable right now."
-			return
-		end
-		local orderItems = {}
-		for _, entry in ipairs(entries) do
-			table.insert(orderItems, {
-				Name = entry.Item.Name,
-				Quantity = entry.Quantity,
-			})
-		end
-		local ok, success, message = pcall(function()
-			return remote:InvokeServer(orderItems)
+	if #entries >= 2 then
+		local orderAllButton = Instance.new("TextButton")
+		orderAllButton.Name = "OrderAllButton"
+		orderAllButton:SetAttribute("TutorialAllowedButton", player:GetAttribute("TutorialComputerCatalog") == true)
+		orderAllButton:SetAttribute("UseResolutionScale", true)
+		orderAllButton.LayoutOrder = footerOrder + 1
+		orderAllButton.Size = UDim2.new(1, -4, 0, 46)
+		orderAllButton.BackgroundColor3 = Color3.fromRGB(255, 215, 67)
+		orderAllButton.BorderSizePixel = 0
+		orderAllButton.Font = Enum.Font.GothamBold
+		orderAllButton.Text = "Order All"
+		orderAllButton.TextColor3 = Color3.fromRGB(62, 43, 24)
+		orderAllButton.TextSize = 16
+		orderAllButton.Parent = list
+		local orderAllCorner = Instance.new("UICorner")
+		orderAllCorner.CornerRadius = UDim.new(0, 9)
+		orderAllCorner.Parent = orderAllButton
+		orderAllButton.Activated:Connect(function()
+			if not ensureBookCartLoaded() then
+				subtitle.Text = "Your saved cart could not be loaded. Try again."
+				return
+			end
+			local remote = ReplicatedStorage:FindFirstChild("OrderBookProduct")
+			if not remote then
+				subtitle.Text = "Ordering is unavailable right now."
+				return
+			end
+			local orderItems = {}
+			for _, entry in ipairs(entries) do
+				table.insert(orderItems, {
+					Name = entry.Item.Name,
+					Quantity = entry.Quantity,
+				})
+			end
+			local ok, success, message = pcall(function()
+				return remote:InvokeServer(orderItems)
+			end)
+			if not ok or not success then
+				local failureMessage = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
+				if currentPageName == "Cart" then
+					renderCartPage()
+					subtitle.Text = failureMessage
+				end
+				showOrderWarning(failureMessage)
+				return
+			end
+			bookProductUISoundEvent:Fire("Payment")
+			local finishedTutorialOrder = player:GetAttribute("TutorialComputerCatalog") == true
+				and cartItems["Morning Sun Newspaper"] ~= nil
+			for _, entry in ipairs(entries) do
+				cartItems[entry.Item.Name] = nil
+			end
+			saveBookCart()
+			showCartFeedback(tostring(message or "Order successful!"))
+			-- The player can navigate back while InvokeServer is waiting.
+			if currentPageName == "Cart" then
+				renderCartPage()
+				subtitle.Text = tostring(message or "Books delivered to your plot!")
+			end
+			if finishedTutorialOrder then
+				setTutorialStageEvent:FireServer("BooksDelivered")
+				player:SetAttribute("TutorialComputerCatalog", false)
+			end
 		end)
-		if not ok or not success then
-			local failureMessage = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
-			renderCartPage()
-			subtitle.Text = failureMessage
-			return
-		end
-		local finishedTutorialOrder = player:GetAttribute("TutorialComputerCatalog") == true
-			and cartItems["Morning Sun Newspaper"] ~= nil
-		for _, entry in ipairs(entries) do
-			cartItems[entry.Item.Name] = nil
-		end
-		bookProductUISoundEvent:Fire("Payment")
-		showCartFeedback(tostring(message or "Order successful!"))
-		renderCartPage()
-		subtitle.Text = tostring(message or "Books delivered to your plot!")
-		if finishedTutorialOrder then
-			setTutorialStageEvent:FireServer("BooksDelivered")
-			player:SetAttribute("TutorialComputerCatalog", false)
-		end
-	end)
+	end
 
 	if #entries == 0 then
 		local emptyMessage = Instance.new("TextLabel")
@@ -1497,13 +1842,50 @@ local function renderCartPage()
 end
 
 showCartPage = function()
+	if not ensureBookCartLoaded() then
+		subtitle.Text = "Your saved cart could not be loaded. Try again."
+		return
+	end
 	renderCartPage()
 end
 
+local ordersReturnPageName = "Categories"
+local ordersReturnAction
+renderOrdersPage = function()
+	orderPanel.Visible = false
+	title.Text = "Orders"
+	currentPageName = "Orders"
+	currentPageRenderAction = renderOrdersPage
+	clearCategoryList()
+	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	setNavigation(ordersReturnPageName, ordersReturnAction or showCategories)
+	subtitle.Text = "Delivery information for your book orders"
+	createDeliveryDetailsCard(list, "OrdersDeliveryDetails", 1)
+	applyTutorialInputLock()
+end
+
+player:GetAttributeChangedSignal("ClaimedPlot"):Connect(function()
+	if currentPageName == "Cart" then
+		renderCartPage()
+	elseif currentPageName == "Orders" then
+		renderOrdersPage()
+	end
+end)
+
 cartButton.Activated:Connect(function()
-	cartReturnAction = currentPageRenderAction
-	cartReturnPageName = currentPageName
+	if currentPageName == "Cart" then return end
+	rememberLatestCatalogPage()
+	cartReturnAction = latestCatalogReturnAction
+	cartReturnPageName = latestCatalogReturnPageName
 	showCartPage()
+end)
+
+ordersButton.Activated:Connect(function()
+	if currentPageName == "Orders" then return end
+	rememberLatestCatalogPage()
+	ordersReturnAction = latestCatalogReturnAction
+	ordersReturnPageName = latestCatalogReturnPageName
+	renderOrdersPage()
 end)
 
 local function tryUnlockCategory(category, action)
@@ -1749,7 +2131,7 @@ local function makeCategoryButton(category, index)
 	end)
 end
 
-local function makeProductButton(product, index, pageTitle)
+local function makeProductButton(product, index, pageTitle, category)
 	local button = Instance.new("TextButton")
 	button.Name = "ProductButton" .. index
 	button.LayoutOrder = index
@@ -1823,6 +2205,7 @@ local function makeProductButton(product, index, pageTitle)
 
 	local lastProductSelectionAt = -math.huge
 	local function openSelectedProduct()
+		if not button.Parent or currentPageName ~= "Book Types" then return end
 		local now = os.clock()
 		if now - lastProductSelectionAt < 0.3 then
 			return
@@ -1864,18 +2247,740 @@ local function makeProductButton(product, index, pageTitle)
 	end)
 end
 
+local function makeHomeAppButton(name, iconText, titleText, descriptionText, order, activate)
+	local button = Instance.new("TextButton")
+	button.Name = name .. "HomeButton"
+	button.LayoutOrder = order
+	button.BackgroundColor3 = PAPER
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = true
+	button.Text = ""
+	button.Parent = list
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 12)
+	corner.Parent = button
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(226, 211, 194)
+	stroke.Thickness = 1.25
+	stroke.Parent = button
+
+	local icon = Instance.new("TextLabel")
+	icon.Name = "AppIcon"
+	icon.AnchorPoint = Vector2.new(0.5, 0)
+	icon.Position = UDim2.new(0.5, 0, 0, 10)
+	icon.Size = UDim2.fromOffset(54, 54)
+	icon.BackgroundColor3 = Color3.fromRGB(255, 235, 240)
+	icon.BorderSizePixel = 0
+	icon.Font = Enum.Font.Gotham
+	icon.Text = iconText
+	icon.TextColor3 = PLUM
+	icon.TextSize = 34
+	icon:SetAttribute("IgnoreResolutionTextScale", true)
+	icon.Parent = button
+	local iconCorner = Instance.new("UICorner")
+	iconCorner.CornerRadius = UDim.new(1, 0)
+	iconCorner.Parent = icon
+
+	local label = Instance.new("TextLabel")
+	label.Name = "AppTitle"
+	label.Position = UDim2.new(0, 4, 0, 66)
+	label.Size = UDim2.new(1, -8, 0, 24)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.Text = titleText
+	label.TextColor3 = INK
+	label.TextSize = 14
+	label.TextWrapped = true
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label:SetAttribute("IgnoreResolutionTextScale", true)
+	label.Parent = button
+
+	local description = Instance.new("TextLabel")
+	description.Name = "AppDescription"
+	description.Position = UDim2.new(0, 4, 0, 91)
+	description.Size = UDim2.new(1, -8, 0, 20)
+	description.BackgroundTransparency = 1
+	description.Font = Enum.Font.Gotham
+	description.Text = descriptionText
+	description.TextColor3 = MUTED_INK
+	description.TextSize = 10
+	description.TextWrapped = true
+	description.TextXAlignment = Enum.TextXAlignment.Center
+	description.Parent = button
+
+	button.Activated:Connect(activate)
+	return button
+end
+
+local function showHomePlaceholder(pageTitle, message)
+	orderPanel.Visible = false
+	title.Text = pageTitle
+	currentPageName = pageTitle
+	currentPageRenderAction = function()
+		showHomePlaceholder(pageTitle, message)
+	end
+	cartButton.Visible = false
+	ordersButton.Visible = false
+	clearCategoryList()
+	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	setNavigation("Home", showHomeScreen)
+	subtitle.Text = pageTitle
+
+	local placeholder = Instance.new("TextLabel")
+	placeholder.Name = pageTitle:gsub("%s+", "") .. "Placeholder"
+	placeholder.LayoutOrder = 1
+	placeholder.Size = UDim2.new(1, -12, 0, 100)
+	placeholder.BackgroundTransparency = 1
+	placeholder.Font = Enum.Font.GothamMedium
+	placeholder.Text = message
+	placeholder.TextColor3 = MUTED_INK
+	placeholder.TextSize = 18
+	placeholder.TextWrapped = true
+	placeholder.TextXAlignment = Enum.TextXAlignment.Center
+	placeholder.TextYAlignment = Enum.TextYAlignment.Center
+	placeholder.Parent = list
+	applyTutorialInputLock()
+end
+
+local refreshPlotSpaceButtons
+local function showPlotPage()
+	orderPanel.Visible = false
+	title.Text = "Plot"
+	currentPageName = "Plot"
+	currentPageRenderAction = showPlotPage
+	cartButton.Visible = false
+	ordersButton.Visible = false
+	clearCategoryList()
+	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	setNavigation("Home", showHomeScreen)
+	subtitle.Text = "Manage your bookstore spaces"
+
+	local existingConfirmation = inner:FindFirstChild("PlotSpacePurchaseConfirmation")
+	if existingConfirmation then
+		existingConfirmation:Destroy()
+	end
+	local confirmationOverlay = Instance.new("Frame")
+	confirmationOverlay.Name = "PlotSpacePurchaseConfirmation"
+	confirmationOverlay.Size = UDim2.fromScale(1, 1)
+	confirmationOverlay.BackgroundColor3 = Color3.fromRGB(32, 24, 29)
+	confirmationOverlay.BackgroundTransparency = 0.35
+	confirmationOverlay.BorderSizePixel = 0
+	confirmationOverlay.Active = true
+	confirmationOverlay.Visible = false
+	confirmationOverlay.ZIndex = 30
+	confirmationOverlay.Parent = inner
+
+	local confirmationPanel = Instance.new("Frame")
+	confirmationPanel.Name = "ConfirmationPanel"
+	confirmationPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+	confirmationPanel.Position = UDim2.fromScale(0.5, 0.5)
+	confirmationPanel.Size = UDim2.new(0.86, 0, 0, 178)
+	confirmationPanel.BackgroundColor3 = PAPER
+	confirmationPanel.BorderSizePixel = 0
+	confirmationPanel.ZIndex = 31
+	confirmationPanel.Parent = confirmationOverlay
+	local confirmationSize = Instance.new("UISizeConstraint")
+	confirmationSize.MinSize = Vector2.new(260, 178)
+	confirmationSize.MaxSize = Vector2.new(400, 178)
+	confirmationSize.Parent = confirmationPanel
+	local confirmationCorner = Instance.new("UICorner")
+	confirmationCorner.CornerRadius = UDim.new(0, 12)
+	confirmationCorner.Parent = confirmationPanel
+	local confirmationStroke = Instance.new("UIStroke")
+	confirmationStroke.Color = Color3.fromRGB(226, 211, 194)
+	confirmationStroke.Thickness = 1.5
+	confirmationStroke.Parent = confirmationPanel
+
+	local confirmationMessage = Instance.new("TextLabel")
+	confirmationMessage.Name = "ConfirmationMessage"
+	confirmationMessage.Position = UDim2.fromOffset(18, 18)
+	confirmationMessage.Size = UDim2.new(1, -36, 0, 82)
+	confirmationMessage.BackgroundTransparency = 1
+	confirmationMessage.Font = Enum.Font.GothamBold
+	confirmationMessage.TextColor3 = INK
+	confirmationMessage.TextSize = 18
+	confirmationMessage.TextWrapped = true
+	confirmationMessage.ZIndex = 32
+	confirmationMessage.Parent = confirmationPanel
+
+	local cancelPurchaseButton = Instance.new("TextButton")
+	cancelPurchaseButton.Name = "CancelPurchaseButton"
+	cancelPurchaseButton.Position = UDim2.new(0, 16, 1, -58)
+	cancelPurchaseButton.Size = UDim2.new(0.5, -24, 0, 40)
+	cancelPurchaseButton.BackgroundColor3 = Color3.fromRGB(226, 220, 213)
+	cancelPurchaseButton.BorderSizePixel = 0
+	cancelPurchaseButton.Font = Enum.Font.GothamBold
+	cancelPurchaseButton.Text = "Cancel"
+	cancelPurchaseButton.TextColor3 = INK
+	cancelPurchaseButton.TextSize = 15
+	cancelPurchaseButton.ZIndex = 32
+	cancelPurchaseButton.Parent = confirmationPanel
+	local cancelPurchaseCorner = Instance.new("UICorner")
+	cancelPurchaseCorner.CornerRadius = UDim.new(0, 8)
+	cancelPurchaseCorner.Parent = cancelPurchaseButton
+
+	local confirmPurchaseButton = Instance.new("TextButton")
+	confirmPurchaseButton.Name = "ConfirmPurchaseButton"
+	confirmPurchaseButton.Position = UDim2.new(0.5, 8, 1, -58)
+	confirmPurchaseButton.Size = UDim2.new(0.5, -24, 0, 40)
+	confirmPurchaseButton.BackgroundColor3 = PLUM
+	confirmPurchaseButton.BorderSizePixel = 0
+	confirmPurchaseButton.Font = Enum.Font.GothamBold
+	confirmPurchaseButton.Text = "Confirm Purchase"
+	confirmPurchaseButton.TextColor3 = Color3.new(1, 1, 1)
+	confirmPurchaseButton.TextSize = 14
+	confirmPurchaseButton.ZIndex = 32
+	confirmPurchaseButton.Parent = confirmationPanel
+	local confirmPurchaseCorner = Instance.new("UICorner")
+	confirmPurchaseCorner.CornerRadius = UDim.new(0, 8)
+	confirmPurchaseCorner.Parent = confirmPurchaseButton
+
+	local spaceButtons = {}
+	local spaceButtonLabels = {}
+	local spaceButtonIcons = {}
+	local spaceButtonMaps = {}
+	local claimPrices = {[2] = 25000, [3] = 45000, [4] = 65000}
+	local selectedSpaceNumber
+	for index, spaceNumber in ipairs({2, 3, 4}) do
+		local button = Instance.new("TextButton")
+		button.Name = "ClaimSpace" .. spaceNumber .. "Button"
+		button.LayoutOrder = index
+		button.Size = UDim2.new(1, -8, 0, 62)
+		button.BackgroundColor3 = PAPER
+		button.BorderSizePixel = 0
+		button.Text = ""
+		button.Parent = list
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = button
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(226, 211, 194)
+		stroke.Thickness = 1.25
+		stroke.Parent = button
+
+		local label = Instance.new("TextLabel")
+		label.Name = "ButtonLabel"
+		label.Position = UDim2.fromOffset(16, 0)
+		label.Size = UDim2.new(1, -72, 1, 0)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamBold
+		label.TextColor3 = INK
+		label.TextSize = 17
+		label.TextWrapped = true
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Parent = button
+
+		local mapBadge = Instance.new("Frame")
+		mapBadge.Name = "ButtonMapIcon"
+		mapBadge.AnchorPoint = Vector2.new(1, 0.5)
+		mapBadge.Position = UDim2.new(1, -7, 0.5, 0)
+		mapBadge.Size = UDim2.fromOffset(48, 46)
+		mapBadge.BackgroundColor3 = Color3.fromRGB(229, 242, 255)
+		mapBadge.BorderSizePixel = 0
+		mapBadge.ZIndex = button.ZIndex + 1
+		mapBadge.Parent = button
+		local mapBadgeCorner = Instance.new("UICorner")
+		mapBadgeCorner.CornerRadius = UDim.new(1, 0)
+		mapBadgeCorner.Parent = mapBadge
+
+		local mapBoard = Instance.new("Frame")
+		mapBoard.Name = "MapGrid"
+		mapBoard.Position = UDim2.fromOffset(4, 22)
+		mapBoard.Size = UDim2.new(1, -8, 0, 20)
+		mapBoard.BackgroundColor3 = Color3.fromRGB(133, 195, 66)
+		mapBoard.BorderSizePixel = 0
+		mapBoard.ZIndex = mapBadge.ZIndex
+		mapBoard.Parent = mapBadge
+		local mapBoardCorner = Instance.new("UICorner")
+		mapBoardCorner.CornerRadius = UDim.new(0, 5)
+		mapBoardCorner.Parent = mapBoard
+		local mapBoardStroke = Instance.new("UIStroke")
+		mapBoardStroke.Color = Color3.new(1, 1, 1)
+		mapBoardStroke.Thickness = 2
+		mapBoardStroke.Parent = mapBoard
+		for column = 1, 2 do
+			local gridLine = Instance.new("Frame")
+			gridLine.Name = "VerticalGridLine" .. column
+			gridLine.Position = UDim2.new(column / 3, -1, 0, 2)
+			gridLine.Size = UDim2.new(0, 2, 1, -4)
+			gridLine.BackgroundColor3 = Color3.new(1, 1, 1)
+			gridLine.BorderSizePixel = 0
+			gridLine.ZIndex = mapBoard.ZIndex + 1
+			gridLine.Parent = mapBoard
+		end
+		local horizontalGridLine = Instance.new("Frame")
+		horizontalGridLine.Name = "HorizontalGridLine"
+		horizontalGridLine.Position = UDim2.new(0, 2, 0.5, -1)
+		horizontalGridLine.Size = UDim2.new(1, -4, 0, 2)
+		horizontalGridLine.BackgroundColor3 = Color3.new(1, 1, 1)
+		horizontalGridLine.BorderSizePixel = 0
+		horizontalGridLine.ZIndex = mapBoard.ZIndex + 1
+		horizontalGridLine.Parent = mapBoard
+
+		local icon = Instance.new("TextLabel")
+		icon.Name = "ButtonIcon"
+		icon.AnchorPoint = Vector2.new(1, 0.5)
+		icon.Position = UDim2.new(1, -16, 0.5, 0)
+		icon.Size = UDim2.fromOffset(28, 34)
+		icon.BackgroundTransparency = 1
+		icon.Font = Enum.Font.GothamBold
+		icon.Text = "📍"
+		icon.TextColor3 = Color3.fromRGB(241, 74, 77)
+		icon.TextSize = 24
+		icon.ZIndex = mapBoard.ZIndex + 2
+		icon.Parent = button
+
+		spaceButtons[spaceNumber] = button
+		spaceButtonLabels[spaceNumber] = label
+		spaceButtonIcons[spaceNumber] = icon
+		spaceButtonMaps[spaceNumber] = mapBadge
+
+		button.Activated:Connect(function()
+			if not button.Active then
+				return
+			end
+			selectedSpaceNumber = spaceNumber
+			confirmationMessage.Text = "Are you sure you want to buy Space "
+				.. spaceNumber .. " for " .. formatYen(claimPrices[spaceNumber]) .. "?"
+			confirmationOverlay.Visible = true
+		end)
+	end
+
+	cancelPurchaseButton.Activated:Connect(function()
+		selectedSpaceNumber = nil
+		confirmationOverlay.Visible = false
+	end)
+
+	confirmPurchaseButton.Activated:Connect(function()
+		local spaceNumber = selectedSpaceNumber
+		if not spaceNumber then
+			return
+		end
+		selectedSpaceNumber = nil
+		confirmationOverlay.Visible = false
+		local button = spaceButtons[spaceNumber]
+		if not button or not button.Parent or not button.Active then
+			return
+		end
+		button.Active = false
+		button.AutoButtonColor = false
+		spaceButtonLabels[spaceNumber].Text = "Claiming Space " .. spaceNumber .. "..."
+		spaceButtonIcons[spaceNumber].Text = "…"
+		spaceButtonMaps[spaceNumber].Visible = false
+		task.spawn(function()
+			local ok, claimed, resultMessage = pcall(function()
+				return claimSpaceRemote:InvokeServer(spaceNumber)
+			end)
+			if not button.Parent then
+				return
+			end
+			if not ok then
+				subtitle.Text = "Claim request failed. Please try again."
+				warn("Could not request Space " .. spaceNumber .. " from the computer:", claimed)
+			else
+				subtitle.Text = tostring(resultMessage)
+			end
+			refreshPlotSpaceButtons()
+		end)
+	end)
+
+	local comingSoon = Instance.new("TextButton")
+	comingSoon.Name = "ExtendPlotComingSoonButton"
+	comingSoon.LayoutOrder = 4
+	comingSoon.Size = UDim2.new(1, -8, 0, 62)
+	comingSoon.BackgroundColor3 = Color3.fromRGB(226, 220, 213)
+	comingSoon.BorderSizePixel = 0
+	comingSoon.Text = ""
+	comingSoon.Active = false
+	comingSoon.AutoButtonColor = false
+	comingSoon.Parent = list
+	local comingSoonCorner = Instance.new("UICorner")
+	comingSoonCorner.CornerRadius = UDim.new(0, 10)
+	comingSoonCorner.Parent = comingSoon
+	local comingSoonLabel = Instance.new("TextLabel")
+	comingSoonLabel.Name = "ButtonLabel"
+	comingSoonLabel.Position = UDim2.fromOffset(16, 0)
+	comingSoonLabel.Size = UDim2.new(1, -72, 1, 0)
+	comingSoonLabel.BackgroundTransparency = 1
+	comingSoonLabel.Font = Enum.Font.GothamBold
+	comingSoonLabel.Text = "Extend Plot (COMING SOON!)"
+	comingSoonLabel.TextColor3 = MUTED_INK
+	comingSoonLabel.TextSize = 16
+	comingSoonLabel.TextWrapped = true
+	comingSoonLabel.TextXAlignment = Enum.TextXAlignment.Left
+	comingSoonLabel.Parent = comingSoon
+	local comingSoonIcon = Instance.new("TextLabel")
+	comingSoonIcon.Name = "ButtonIcon"
+	comingSoonIcon.AnchorPoint = Vector2.new(1, 0.5)
+	comingSoonIcon.Position = UDim2.new(1, -16, 0.5, 0)
+	comingSoonIcon.Size = UDim2.fromOffset(28, 34)
+	comingSoonIcon.BackgroundTransparency = 1
+	comingSoonIcon.Font = Enum.Font.GothamBold
+	comingSoonIcon.Text = "⌛"
+	comingSoonIcon.TextColor3 = MUTED_INK
+	comingSoonIcon.TextSize = 22
+	comingSoonIcon.Parent = comingSoon
+
+	refreshPlotSpaceButtons = function()
+		if currentPageName ~= "Plot" then
+			return
+		end
+		local progress = tonumber(player:GetAttribute("Land1SpaceProgress")) or 0
+		for spaceNumber, button in pairs(spaceButtons) do
+			if button.Parent then
+				local claimed = progress >= spaceNumber - 1
+				spaceButtonLabels[spaceNumber].Text = if claimed
+					then "Space " .. spaceNumber .. " — Claimed"
+					else "Claim Space " .. spaceNumber .. "  ·  " .. formatYen(claimPrices[spaceNumber])
+				spaceButtonMaps[spaceNumber].Visible = not claimed
+				spaceButtonIcons[spaceNumber].Text = if claimed then "✓" else "📍"
+				spaceButtonIcons[spaceNumber].TextColor3 = if claimed then GREEN else Color3.fromRGB(241, 74, 77)
+				button.Active = not claimed
+				button.AutoButtonColor = not claimed
+				spaceButtonLabels[spaceNumber].TextColor3 = if claimed then MUTED_INK else INK
+			end
+		end
+	end
+	refreshPlotSpaceButtons()
+	applyTutorialInputLock()
+end
+
+player:GetAttributeChangedSignal("Land1SpaceProgress"):Connect(function()
+	if refreshPlotSpaceButtons then
+		refreshPlotSpaceButtons()
+	end
+end)
+
+local renterDetailsRefreshToken = 0
+local function showRentersLiveDetails()
+	renterDetailsRefreshToken += 1
+	local refreshToken = renterDetailsRefreshToken
+	orderPanel.Visible = false
+	title.Text = "Renters Live Details"
+	currentPageName = "Renters"
+	currentPageRenderAction = showRentersLiveDetails
+	cartButton.Visible = false
+	ordersButton.Visible = false
+	clearCategoryList()
+	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	setNavigation("Home", showHomeScreen)
+	subtitle.Text = "Live rental activity — updates every second"
+
+	local tableFrame = Instance.new("Frame")
+	tableFrame.Name = "RenterDetailsTable"
+	tableFrame.LayoutOrder = 1
+	tableFrame.Size = UDim2.new(1, -8, 0, 0)
+	tableFrame.AutomaticSize = Enum.AutomaticSize.Y
+	tableFrame.BackgroundColor3 = PAPER
+	tableFrame.BorderSizePixel = 0
+	tableFrame.Parent = list
+	local tableCorner = Instance.new("UICorner")
+	tableCorner.CornerRadius = UDim.new(0, 8)
+	tableCorner.Parent = tableFrame
+	local tableStroke = Instance.new("UIStroke")
+	tableStroke.Color = Color3.fromRGB(226, 211, 194)
+	tableStroke.Thickness = 1.25
+	tableStroke.Parent = tableFrame
+	local tableLayout = Instance.new("UIListLayout")
+	tableLayout.Padding = UDim.new(0, 0)
+	tableLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	tableLayout.Parent = tableFrame
+
+	local columns = {
+		{Name = "Customer Type", Position = 0, Width = 0.16, Align = Enum.TextXAlignment.Left},
+		{Name = "Product", Position = 0.16, Width = 0.3, Align = Enum.TextXAlignment.Left},
+		{Name = "Qty.", Position = 0.46, Width = 0.08, Align = Enum.TextXAlignment.Center},
+		{Name = "Rent Price", Position = 0.54, Width = 0.16, Align = Enum.TextXAlignment.Right},
+		{Name = "Reading", Position = 0.7, Width = 0.13, Align = Enum.TextXAlignment.Center},
+		{Name = "Remaining Time", Position = 0.83, Width = 0.17, Align = Enum.TextXAlignment.Right},
+	}
+
+	local function addTableCells(row, textColor, font, textSize, order)
+		local cells = {}
+		for index, column in ipairs(columns) do
+			local cell = Instance.new("TextLabel")
+			cell.Name = column.Name:gsub("%W", "") .. (order and "Value" or "Header")
+			cell.Position = UDim2.new(column.Position, 6, 0, 0)
+			cell.Size = UDim2.new(column.Width, -12, 1, 0)
+			cell.BackgroundTransparency = 1
+			cell.Font = font
+			cell.LayoutOrder = index
+			cell.TextColor3 = textColor
+			cell.TextSize = textSize
+			cell.TextWrapped = true
+			cell.TextXAlignment = column.Align
+			cell.TextYAlignment = Enum.TextYAlignment.Center
+			cell.Parent = row
+			if order then
+				cells[column.Name] = cell
+			else
+				cell.Text = column.Name
+			end
+		end
+		return cells
+	end
+
+	local tableHeader = Instance.new("Frame")
+	tableHeader.Name = "Header"
+	tableHeader.LayoutOrder = 1
+	tableHeader.Size = UDim2.new(1, 0, 0, 42)
+	tableHeader.BackgroundColor3 = PLUM
+	tableHeader.BorderSizePixel = 0
+	tableHeader.Parent = tableFrame
+	local headerCorner = Instance.new("UICorner")
+	headerCorner.CornerRadius = UDim.new(0, 8)
+	headerCorner.Parent = tableHeader
+	addTableCells(tableHeader, PAPER, Enum.Font.GothamBold, 11)
+
+	local rowsContainer = Instance.new("Frame")
+	rowsContainer.Name = "Rows"
+	rowsContainer.LayoutOrder = 2
+	rowsContainer.Size = UDim2.new(1, 0, 0, 0)
+	rowsContainer.AutomaticSize = Enum.AutomaticSize.Y
+	rowsContainer.BackgroundTransparency = 1
+	rowsContainer.Parent = tableFrame
+	local rowsLayout = Instance.new("UIListLayout")
+	rowsLayout.Padding = UDim.new(0, 0)
+	rowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	rowsLayout.Parent = rowsContainer
+
+	local emptyState = Instance.new("TextLabel")
+	emptyState.Name = "RenterLiveStatus"
+	emptyState.LayoutOrder = 1
+	emptyState.Size = UDim2.new(1, 0, 0, 58)
+	emptyState.BackgroundTransparency = 1
+	emptyState.Font = Enum.Font.GothamMedium
+	emptyState.Text = "Loading renter details..."
+	emptyState.TextColor3 = MUTED_INK
+	emptyState.TextSize = 14
+	emptyState.TextWrapped = true
+	emptyState.TextXAlignment = Enum.TextXAlignment.Center
+	emptyState.TextYAlignment = Enum.TextYAlignment.Center
+	emptyState.Parent = rowsContainer
+
+	local rowsById = {}
+	local function createRenterRow(order)
+		local row = Instance.new("Frame")
+		row.Name = "RenterRow"
+		row.LayoutOrder = order + 1
+		row.Size = UDim2.new(1, 0, 0, 62)
+		row.BackgroundTransparency = 1
+		row.Parent = rowsContainer
+		local cells = addTableCells(row, INK, Enum.Font.GothamMedium, 12, order)
+		local divider = Instance.new("Frame")
+		divider.Name = "Divider"
+		divider.AnchorPoint = Vector2.new(0, 1)
+		divider.Position = UDim2.new(0, 0, 1, 0)
+		divider.Size = UDim2.new(1, 0, 0, 1)
+		divider.BackgroundColor3 = Color3.fromRGB(226, 211, 194)
+		divider.BorderSizePixel = 0
+		divider.Parent = row
+		return row, cells
+	end
+
+	task.spawn(function()
+		local warnedAboutFailure = false
+		while refreshToken == renterDetailsRefreshToken and currentPageName == "Renters" and gui.Enabled do
+			local ok, renters, errorMessage = pcall(function()
+				return rentersLiveDetailsRemote:InvokeServer()
+			end)
+			if not ok then
+				emptyState.Text = "Unable to load renter details. Retrying..."
+				emptyState.Visible = true
+				if not warnedAboutFailure then
+					warnedAboutFailure = true
+					warn("Could not load renter details:", renters)
+				end
+			elseif type(renters) ~= "table" then
+				emptyState.Text = tostring(errorMessage or "Claim a plot to view renter details.")
+				emptyState.Visible = true
+			else
+				warnedAboutFailure = false
+				local seenIds = {}
+				for order, renter in ipairs(renters) do
+					local id = tonumber(renter.id)
+					if not id then
+						continue
+					end
+					seenIds[id] = true
+					local rowData = rowsById[id]
+					if not rowData then
+						local row, cells = createRenterRow(order)
+						rowData = {row = row, cells = cells}
+						rowsById[id] = rowData
+					end
+					rowData.row.LayoutOrder = order + 1
+					local productDescriptions = {}
+					for _, product in ipairs(renter.products or {}) do
+						table.insert(productDescriptions, tostring(product.name) .. " ×" .. tostring(product.quantity))
+					end
+					local remainingText
+					if type(renter.remainingSeconds) == "number" then
+						local seconds = math.max(0, math.ceil(renter.remainingSeconds))
+						remainingText = string.format("%02d:%02d", math.floor(seconds / 60), seconds % 60)
+					elseif renter.status == "Returning books" then
+						remainingText = "Returning books"
+					else
+						remainingText = "Not started"
+					end
+					rowData.cells["Customer Type"].Text = tostring(renter.customerType or "—")
+					rowData.cells.Product.Text = #productDescriptions > 0 and table.concat(productDescriptions, ", ") or "Selecting books"
+					rowData.cells["Qty."].Text = tostring(renter.quantity or 0)
+					rowData.cells["Rent Price"].Text = formatYen(tonumber(renter.rentPriceTotal) or 0)
+					if type(renter.readingBookIndex) == "number" and type(renter.readingBookCount) == "number" then
+						rowData.cells.Reading.Text = string.format(
+							"%d/%d",
+							renter.readingBookIndex,
+							renter.readingBookCount
+						)
+					else
+						rowData.cells.Reading.Text = "—"
+					end
+					rowData.cells["Remaining Time"].Text = remainingText
+				end
+				for id, rowData in pairs(rowsById) do
+					if not seenIds[id] then
+						rowData.row:Destroy()
+						rowsById[id] = nil
+					end
+				end
+				emptyState.Visible = #renters == 0
+				if #renters == 0 then
+					emptyState.Text = "No active renters right now."
+				end
+			end
+			task.wait(1)
+		end
+	end)
+	applyTutorialInputLock()
+end
+
+showHomeScreen = function()
+	orderPanel.Visible = false
+	title.Text = "Home"
+	currentPageName = "Home"
+	currentPageRenderAction = showHomeScreen
+	cartButton.Visible = false
+	ordersButton.Visible = false
+	clearCategoryList()
+	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	setNavigation(nil, nil)
+	subtitle.Text = "Choose an app"
+
+	local appGrid = Instance.new("Frame")
+	appGrid.Name = "HomeAppGrid"
+	appGrid.LayoutOrder = 1
+	appGrid.Size = UDim2.new(1, -8, 0, 124)
+	appGrid.BackgroundTransparency = 1
+	appGrid.Parent = list
+	local gridLayout = Instance.new("UIGridLayout")
+	gridLayout.CellPadding = UDim2.fromOffset(10, 0)
+	gridLayout.CellSize = UDim2.new(1 / 3, -10, 0, 120)
+	gridLayout.FillDirectionMaxCells = 3
+	gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	gridLayout.Parent = appGrid
+
+	makeHomeAppButton("Catalog", "📚", "Book Shop", "Browse books", 1, function()
+		showCategories()
+	end).Parent = appGrid
+	makeHomeAppButton("Plot", "🏡", "Plot", "Your bookstore", 2, function()
+		showPlotPage()
+	end).Parent = appGrid
+	makeHomeAppButton("Customer", "👥", "Customer", "Your visitors", 3, function()
+		showRentersLiveDetails()
+	end).Parent = appGrid
+
+	local shopIsOpen = false
+	local shopStatusLoaded = false
+	local canManageShop = false
+	local requestPending = false
+	local shopToggleButton = Instance.new("TextButton")
+	shopToggleButton.Name = "ShopOpenToggleButton"
+	shopToggleButton.LayoutOrder = 2
+	shopToggleButton.Size = UDim2.new(1, -8, 0, 46)
+	shopToggleButton.BackgroundColor3 = Color3.fromRGB(180, 180, 180)
+	shopToggleButton.BorderSizePixel = 0
+	shopToggleButton.Font = Enum.Font.GothamBold
+	shopToggleButton.Text = "Loading shop status..."
+	shopToggleButton.TextColor3 = Color3.new(1, 1, 1)
+	shopToggleButton.TextSize = 15
+	shopToggleButton.Parent = list
+	local shopToggleCorner = Instance.new("UICorner")
+	shopToggleCorner.CornerRadius = UDim.new(0, 10)
+	shopToggleCorner.Parent = shopToggleButton
+
+	local function updateShopToggleButton()
+		if requestPending then
+			shopToggleButton.Text = "Updating shop..."
+			shopToggleButton.BackgroundColor3 = Color3.fromRGB(130, 130, 130)
+		elseif not shopStatusLoaded or not canManageShop then
+			shopToggleButton.Text = if shopStatusLoaded then "Shop unavailable" else "Loading shop status..."
+			shopToggleButton.BackgroundColor3 = Color3.fromRGB(130, 130, 130)
+		elseif shopIsOpen then
+			shopToggleButton.Text = "■  CLOSE SHOP"
+			shopToggleButton.BackgroundColor3 = Color3.fromRGB(190, 72, 82)
+		else
+			shopToggleButton.Text = "▶  OPEN SHOP"
+			shopToggleButton.BackgroundColor3 = GREEN
+		end
+	end
+
+	shopToggleButton.Activated:Connect(function()
+		if requestPending or not shopStatusLoaded or not canManageShop then
+			return
+		end
+		requestPending = true
+		updateShopToggleButton()
+		local ok, success, result = pcall(function()
+			return shopControlRemote:InvokeServer("SetOpen", not shopIsOpen)
+		end)
+		requestPending = false
+		if not ok then
+			warn("Could not update bookstore status:", success)
+			subtitle.Text = "Unable to update shop status. Try again."
+		elseif success ~= true then
+			subtitle.Text = tostring(result or "Unable to update shop status.")
+		else
+			shopIsOpen = result == true
+			subtitle.Text = if shopIsOpen then "Your shop is open." else "Your shop is closed."
+		end
+		updateShopToggleButton()
+	end)
+
+	task.spawn(function()
+		local ok, success, result = pcall(function()
+			return shopControlRemote:InvokeServer("Status")
+		end)
+		if currentPageName ~= "Home" or not shopToggleButton.Parent then
+			return
+		end
+		shopStatusLoaded = true
+		if not ok then
+			warn("Could not load bookstore status:", success)
+		elseif success == true then
+			canManageShop = true
+			shopIsOpen = result == true
+		else
+			subtitle.Text = tostring(result or "Shop status is unavailable.")
+		end
+		updateShopToggleButton()
+		applyTutorialInputLock()
+	end)
+	applyTutorialInputLock()
+end
+
 showCategories = function()
 	orderPanel.Visible = false
 	title.Text = "Categories"
 	currentPageName = "Categories"
 	currentPageRenderAction = showCategories
+	cartButton.Visible = true
+	ordersButton.Visible = true
 	clearCategoryList()
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	activeCategory = nil
-	backAction = nil
-	backButton.Visible = false
-	list.Position = UDim2.fromOffset(18, 68)
-	list.Size = UDim2.new(1, -36, 1, -86)
+	setNavigation("Home", showHomeScreen)
 	subtitle.Text = "Browse the bookstore catalog"
 	for index, category in ipairs(categories) do
 		makeCategoryButton(category, index)
@@ -1883,32 +2988,28 @@ showCategories = function()
 	applyTutorialInputLock()
 end
 
-showProducts = function(category)
+showProducts = function(category, returningFromProduct)
+	if not returningFromProduct and not unlockedCategories[category.Title] then
+		showCategories()
+		subtitle.Text = "Unlock this category before browsing its books."
+		return
+	end
 	orderPanel.Visible = false
 	title.Text = "Book Types"
 	currentPageName = "Book Types"
 	currentPageRenderAction = function()
-		showProducts(category)
+		showProducts(category, true)
 	end
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	if not unlockedCategories[category.Title] then
-		subtitle.Text = "Unlock this category before browsing its books."
-		return
-	end
 	clearCategoryList()
-	activeCategory = category
-	backAction = showCategories
-	backButton.Visible = true
-	list.Position = UDim2.fromOffset(18, 102)
-	list.Size = UDim2.new(1, -36, 1, -120)
-	setBackButtonDestination("Categories")
+	setNavigation("Categories", showCategories)
 	subtitle.Text = category.Title
 	for index, product in ipairs(category.Products) do
 		local pageTitle
 		if category.Title == "Periodicals" then
 			pageTitle = if product.PreviewKind == "Magazine" then "Magazine" else "Newspaper"
 		end
-		makeProductButton(product, index, pageTitle)
+		makeProductButton(product, index, pageTitle, category)
 	end
 	applyTutorialInputLock()
 end
@@ -1922,12 +3023,9 @@ showProductDetails = function(product, category)
 	end
 	clearCategoryList()
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	activeCategory = category
-	backAction = function()
-		showProducts(category)
-	end
-	backButton.Visible = true
-	setBackButtonDestination("Book Types")
+	setNavigation("Book Types", function()
+		showProducts(category, true)
+	end)
 	subtitle.Text = product.DisplayName or product.Name
 
 	local detailPage = Instance.new("Frame")
@@ -2139,7 +3237,11 @@ showProductDetails = function(product, category)
 			addMorningSunTutorialArrow(openButton)
 		end
 		openButton.Activated:Connect(function()
-			task.defer(showFullBookDetailsPage, item, category, product)
+			task.defer(function()
+				if openButton.Parent and currentPageName == "Products" then
+					showFullBookDetailsPage(item, category, product)
+				end
+			end)
 		end)
 	end
 
@@ -2204,7 +3306,7 @@ local function closeCatalog()
 end
 
 local function openCatalog()
-	showCategories()
+	showHomeScreen()
 	opened = true
 	gui.Enabled = true
 	dimmer.BackgroundTransparency = 1
@@ -2281,6 +3383,22 @@ local function isLand1Computer(computer)
 	return land ~= nil and computer:IsDescendantOf(land)
 end
 
+local function getComputerPlot(computer)
+	local ancestor = computer and computer.Parent
+	while ancestor and ancestor ~= Workspace do
+		if ancestor.Name:match("^Land1Plot%d+$") then
+			return ancestor
+		end
+		ancestor = ancestor.Parent
+	end
+	return nil
+end
+
+local function isPlayersComputer(computer)
+	local plot = getComputerPlot(computer)
+	return plot ~= nil and tonumber(plot:GetAttribute("OwnerUserId")) == player.UserId
+end
+
 local function updateComputerPromptAvailability(prompt)
 	local promptState = boundPrompts[prompt]
 	if not promptState then
@@ -2289,7 +3407,8 @@ local function updateComputerPromptAvailability(prompt)
 	local computer = prompt:FindFirstAncestor("Computer Table")
 	local hasTutorialArrow = computer ~= nil and computer:FindFirstChild("TutorialComputerArrow", true) ~= nil
 	local restrictedTutorialComputer = isTutorialComputerMode() and isLand1Computer(computer)
-	prompt.Enabled = promptState.OriginalEnabled and (not restrictedTutorialComputer or hasTutorialArrow)
+	prompt.Enabled = promptState.OriginalEnabled and isPlayersComputer(computer)
+		and (not restrictedTutorialComputer or hasTutorialArrow)
 end
 
 local function refreshComputerPromptAvailability()
@@ -2302,6 +3421,25 @@ end
 
 player:GetAttributeChangedSignal("CleaningTutorialActive"):Connect(refreshComputerPromptAvailability)
 player:GetAttributeChangedSignal("CleaningTutorialStage"):Connect(refreshComputerPromptAvailability)
+
+local function bindComputerPlotOwnership(model, prompt)
+	local promptState = boundPrompts[prompt]
+	if not promptState then
+		return
+	end
+	local plot = getComputerPlot(model)
+	if promptState.Plot == plot then
+		return
+	end
+	if promptState.OwnerConnection then
+		promptState.OwnerConnection:Disconnect()
+		promptState.OwnerConnection = nil
+	end
+	promptState.Plot = plot
+	if plot then
+		promptState.OwnerConnection = plot:GetAttributeChangedSignal("OwnerUserId"):Connect(refreshComputerPromptAvailability)
+	end
+end
 
 Workspace.DescendantAdded:Connect(function(descendant)
 	if descendant.Name == "TutorialComputerArrow" then
@@ -2325,6 +3463,10 @@ local function bindPrompt(prompt)
 	prompt.Triggered:Connect(function(triggeringPlayer)
 		if triggeringPlayer == nil or triggeringPlayer == player then
 			local computer = prompt:FindFirstAncestor("Computer Table")
+			if not isPlayersComputer(computer) then
+				updateComputerPromptAvailability(prompt)
+				return
+			end
 			local isTutorialTarget = isTutorialComputerMode() and isLand1Computer(computer)
 			local tutorialArrow = isTutorialTarget and computer:FindFirstChild("TutorialComputerArrow", true)
 			if isTutorialTarget and not tutorialArrow then
@@ -2359,7 +3501,13 @@ local function bindComputer(model)
 	if not anchor or not anchor:IsA("BasePart") then
 		return
 	end
-	local prompt = anchor:FindFirstChild("BookProductsUsePrompt")
+	local prompt
+	for _, descendant in ipairs(model:GetDescendants()) do
+		if descendant:IsA("ProximityPrompt") and descendant.Name == "BookProductsUsePrompt" then
+			prompt = descendant
+			break
+		end
+	end
 	if not prompt then
 		prompt = Instance.new("ProximityPrompt")
 		prompt.Name = "BookProductsUsePrompt"
@@ -2371,9 +3519,15 @@ local function bindComputer(model)
 		prompt.MaxActivationDistance = 10
 		prompt.RequiresLineOfSight = false
 		prompt.UIOffset = Vector2.new(0, -28)
-		prompt.Parent = anchor
 	end
+	prompt.Parent = anchor
 	bindPrompt(prompt)
+	bindComputerPlotOwnership(model, prompt)
+	for _, descendant in ipairs(model:GetDescendants()) do
+		if descendant:IsA("ProximityPrompt") and descendant ~= prompt then
+			descendant.Enabled = false
+		end
+	end
 end
 
 for _, descendant in ipairs(Workspace:GetDescendants()) do
@@ -2383,8 +3537,13 @@ for _, descendant in ipairs(Workspace:GetDescendants()) do
 end
 
 Workspace.DescendantAdded:Connect(function(descendant)
-	if descendant:IsA("ProximityPrompt") and descendant.Name == "BookProductsUsePrompt" then
-		task.defer(bindPrompt, descendant)
+	if descendant:IsA("ProximityPrompt") then
+		local computer = descendant:FindFirstAncestor("Computer Table")
+		if computer then
+			task.defer(bindComputer, computer)
+		elseif descendant.Name == "BookProductsUsePrompt" then
+			task.defer(bindPrompt, descendant)
+		end
 	elseif descendant:IsA("Model") and descendant.Name == "Computer Table" then
 		task.defer(bindComputer, descendant)
 	end

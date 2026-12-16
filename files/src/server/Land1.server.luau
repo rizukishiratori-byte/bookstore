@@ -4,6 +4,7 @@ local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local yenSymbol = utf8.char(165)
+local map
 
 for _, eventName in ipairs({"PlotClaimNotice", "Land1SoundEffect"}) do
 	if not ReplicatedStorage:FindFirstChild(eventName) then
@@ -11,6 +12,44 @@ for _, eventName in ipairs({"PlotClaimNotice", "Land1SoundEffect"}) do
 		remoteEvent.Name = eventName
 		remoteEvent.Parent = ReplicatedStorage
 	end
+end
+
+local claimSpaceRemote = ReplicatedStorage:FindFirstChild("ClaimPlotSpaceFromComputer")
+if not claimSpaceRemote then
+	claimSpaceRemote = Instance.new("RemoteFunction")
+	claimSpaceRemote.Name = "ClaimPlotSpaceFromComputer"
+	claimSpaceRemote.Parent = ReplicatedStorage
+elseif not claimSpaceRemote:IsA("RemoteFunction") then
+	error("ClaimPlotSpaceFromComputer must be a RemoteFunction.")
+end
+local spaceClaimActions = setmetatable({}, {__mode = "k"})
+claimSpaceRemote.OnServerInvoke = function(player, displayNumber)
+	if type(displayNumber) ~= "number" or displayNumber % 1 ~= 0
+		or displayNumber < 2 or displayNumber > 4 then
+		return false, "Invalid plot space."
+	end
+	if player:GetAttribute("Land1ProgressReady") ~= true then
+		return false, "Plot progress is not ready."
+	end
+	local plotNumber = tonumber(player:GetAttribute("ClaimedPlot"))
+	local plot = map and plotNumber and map:FindFirstChild("Land1Plot" .. tostring(plotNumber))
+	if not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then
+		return false, "Claim a plot before claiming more space."
+	end
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local placedFurniture = plot:FindFirstChild("PlacedFurniture")
+	local computer = placedFurniture and placedFurniture:FindFirstChild("Computer Table")
+	if not root or not root:IsA("BasePart") or not computer or not computer:IsA("Model")
+		or (computer:GetPivot().Position - root.Position).Magnitude > 14 then
+		return false, "Use the computer from beside it in your plot."
+	end
+	local plotActions = spaceClaimActions[plot]
+	local claimAction = plotActions and plotActions[displayNumber]
+	if not claimAction then
+		return false, "That plot space is unavailable."
+	end
+	return claimAction(player)
 end
 
 -- Soft pink atmospheric colors give the map a Japanese evening-sky palette.
@@ -103,7 +142,7 @@ for _, name in ipairs({"RoadV", "RoadH", "MainRoad", "CrossRoad"}) do
 	end
 end
 
-local map = Instance.new("Folder")
+map = Instance.new("Folder")
 map.Name = mapName
 map:SetAttribute("Land1Ready", false)
 map.Parent = Workspace
@@ -185,8 +224,8 @@ spawnDecal.Texture = "rbxasset://textures/SpawnLocation.png"
 spawnDecal.Color3 = Color3.new(1, 1, 1)
 spawnDecal.Transparency = 0
 -- Keep the road-facing edge fixed and align the plot dimensions to the 2-stud grid.
--- The 2-stud outer-wall grid rows bring the full plot footprint to 64 by 68 studs.
-local plotOuterWidth = 64
+-- The 2-stud outer-wall grid rows bring the full plot footprint to 66 by 68 studs.
+local plotOuterWidth = 66
 local plotOuterDepth = 68
 local outerWallBuildGridWidth = 2
 local plotWidth = plotOuterWidth - outerWallBuildGridWidth
@@ -217,26 +256,19 @@ local edgeLineWidth = 0.5
 local sidewalkWidth = (centralGapWidth - laneWidth) / 2
 local sidewalkHeight = 0.2
 local lowWallHeight = 6.5
--- Match the one-cell (2-stud) footprint used by the plot grid and dividers.
+-- Match the one-cell (2-stud) footprint used by the plot perimeter grid.
 local lowWallThickness = 2
-local innerWallThickness = 4
+local innerWallThickness = 0.1
 local plotBarrierHeight = 18
 local spaceClaimPrices = {
-	[2] = 1000,
-	[3] = 2500,
-	[4] = 5000,
+	[2] = 25000,
+	[3] = 45000,
+	[4] = 65000,
 }
 local lowWallCourseCount = 6
 local lowWallJointHeight = 0.1
 local lowWallCourseHeight = (lowWallHeight - (lowWallCourseCount - 1) * lowWallJointHeight) / lowWallCourseCount
 local gateWidth = 4
-local gateHeight = 6
-local gatePostWidth = 0.75
-local sideGateWidth = 4.5
-local sideGateHeight = 5.6
-local sideGatePostWidth = 0.65
-local sideGateDepth = 1
-
 local function makePlotLowWall(size, x, z, parent)
 	local yOffset = 0
 	local topCourse
@@ -279,18 +311,6 @@ local function makePlotUpperWallBarrier(size, x, z, parent)
 	}, parent)
 end
 
-local function makePlotGateBarrier(size, x, z, parent)
-	return makePart({
-		Name = "PlotGateBarrier",
-		Size = Vector3.new(size.X, plotBarrierHeight, size.Z),
-		Position = origin + Vector3.new(x, plotBarrierHeight / 2, z),
-		Transparency = 1,
-		CanCollide = true,
-		CanTouch = false,
-		CanQuery = false,
-	}, parent)
-end
-
 local function formatYen(amount)
 	local formatted = tostring(math.floor(amount))
 	while true do
@@ -307,11 +327,10 @@ local function addJapaneseSpaceSign(spaceModel, spaceNumber, wallTop)
 	if spaceNumber < 2 or spaceNumber > 4 or spaceModel:FindFirstChild("JapaneseSpaceSign", true) then
 		return spaceModel:FindFirstChild("JapaneseSpaceSign", true)
 	end
-	local runsAlongZ = wallTop.Size.Z > wallTop.Size.X
 	local signHeight = 1.8
 	local sign = makePart({
 		Name = "JapaneseSpaceSign",
-		Size = if runsAlongZ then Vector3.new(0.18, signHeight, 1.4) else Vector3.new(1.4, signHeight, 0.18),
+		Size = Vector3.new(0.18, signHeight, 1.4),
 		Position = wallTop.Position + Vector3.new(0, wallTop.Size.Y / 2 + signHeight / 2, 0),
 		Color = Color3.fromRGB(55, 47, 43),
 		Material = Enum.Material.Wood,
@@ -320,9 +339,13 @@ local function addJapaneseSpaceSign(spaceModel, spaceNumber, wallTop)
 		CanQuery = false,
 	}, spaceModel)
 
-	local faces = if runsAlongZ
-		then {Enum.NormalId.Left, Enum.NormalId.Right}
-		else {Enum.NormalId.Front, Enum.NormalId.Back}
+	local plotModel = spaceModel.Parent
+	while plotModel and not plotModel:GetAttribute("PlotXSign") do
+		plotModel = plotModel.Parent
+	end
+	local plotXSign = plotModel and tonumber(plotModel:GetAttribute("PlotXSign")) or 1
+	local roadFace = plotXSign == 1 and Enum.NormalId.Left or Enum.NormalId.Right
+	local faces = {roadFace}
 	for index, face in ipairs(faces) do
 		local surface = Instance.new("SurfaceGui")
 		surface.Name = "JapaneseSpaceSignFace" .. index
@@ -347,54 +370,24 @@ local function addJapaneseSpaceSign(spaceModel, spaceNumber, wallTop)
 	return sign
 end
 
-local function addSpaceInteractionButton(spaceModel, spaceNumber, promptPart, plotModel)
+local function addSpaceClaimSign(spaceModel, spaceNumber, signAnchor, plotModel)
 	local displayNumber = spaceNumber + 1
 	spaceModel.Name = "Space" .. displayNumber
 	spaceModel:SetAttribute("WallNumber", spaceNumber)
 	spaceModel:SetAttribute("ClaimedByUserId", 0)
 	spaceModel:SetAttribute("ClaimedByName", "")
-	local spaceSign = addJapaneseSpaceSign(spaceModel, displayNumber, promptPart)
-	local interactionEvent = Instance.new("BindableEvent")
-	interactionEvent.Name = "SpaceInteraction"
-	interactionEvent.Parent = spaceModel
-
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "SpaceInteractionPrompt"
+	addJapaneseSpaceSign(spaceModel, displayNumber, signAnchor)
 	local claimPrice = spaceClaimPrices[displayNumber] or 0
-	prompt.ActionText = "Claim " .. formatYen(claimPrice)
-	prompt.ObjectText = "Space " .. displayNumber
-	prompt.HoldDuration = 0.25
-	prompt.MaxActivationDistance = 10
-	prompt.RequiresLineOfSight = false
-	prompt.Enabled = spaceNumber == 1
-	local function updateSpaceSignVisibility()
-		if not spaceSign then
-			return
-		end
-		spaceSign.Transparency = prompt.Enabled and 0 or 1
-		for _, descendant in ipairs(spaceSign:GetDescendants()) do
-			if descendant:IsA("SurfaceGui") then
-				descendant.Enabled = prompt.Enabled
-			end
-		end
-	end
-	prompt:GetPropertyChangedSignal("Enabled"):Connect(updateSpaceSignVisibility)
-	updateSpaceSignVisibility()
-	local promptAnchor = Instance.new("Attachment")
-	promptAnchor.Name = "SpaceInteractionPromptAnchor"
-	promptAnchor.Position = Vector3.new(0, origin.Y + 3.25 - promptPart.Position.Y, 0)
-	promptAnchor.Parent = promptPart
-	prompt.Parent = promptAnchor
-	prompt.Triggered:Connect(function(player)
+	local function claimSpace(player)
 		if player:GetAttribute("Land1ProgressReady") ~= true then
-			return
+			return false, "Plot progress is not ready."
 		end
 		local plotOwnerUserId = plotModel:GetAttribute("OwnerUserId")
 		if not plotOwnerUserId or plotOwnerUserId == 0 or not canPlayerUsePlot(plotModel, player) then
-			return
+			return false, "You cannot claim space on this plot."
 		end
 		if spaceModel:GetAttribute("ClaimedByUserId") ~= 0 then
-			return
+			return false, "This space has already been claimed."
 		end
 		local currentYen = tonumber(player:GetAttribute("Yen"))
 		if claimPrice > 0 then
@@ -403,14 +396,15 @@ local function addSpaceInteractionButton(spaceModel, spaceNumber, promptPart, pl
 				if notice then
 					notice:FireClient(player, "Yen balance is unavailable.", 2)
 				end
-				return
+				return false, "Yen balance is unavailable."
 			end
 			if currentYen < claimPrice then
+				local message = "You need " .. formatYen(claimPrice) .. " to claim Space " .. displayNumber .. "."
 				local notice = ReplicatedStorage:FindFirstChild("PlotClaimNotice")
 				if notice then
-					notice:FireClient(player, "You need " .. formatYen(claimPrice) .. " to claim Space " .. displayNumber .. ".", 2)
+					notice:FireClient(player, message, 2)
 				end
-				return
+				return false, message
 			end
 			player:SetAttribute("Yen", currentYen - claimPrice)
 		end
@@ -420,16 +414,7 @@ local function addSpaceInteractionButton(spaceModel, spaceNumber, promptPart, pl
 			local currentProgress = tonumber(plotModel:GetAttribute("Land1SpaceProgress")) or 0
 			plotModel:SetAttribute("Land1SpaceProgress", math.max(currentProgress, displayNumber - 1))
 		end
-		prompt.ActionText = "Claimed"
-		prompt.ObjectText = player.Name .. " claimed Space " .. displayNumber
-		prompt.Enabled = false
-		interactionEvent:Fire(player, displayNumber)
 		local nextSpace = plotModel:FindFirstChild("Space" .. (displayNumber + 1))
-		local nextPrompt = nextSpace and nextSpace:FindFirstChild("SpaceInteractionPrompt", true)
-		-- Claiming Space4 clears Space5 too, so there is no Space5 prompt.
-		if displayNumber ~= 4 and nextPrompt then
-			nextPrompt.Enabled = true
-		end
 		local spacesToRemove = {spaceModel}
 		if displayNumber == 4 and nextSpace then
 			table.insert(spacesToRemove, nextSpace)
@@ -442,7 +427,10 @@ local function addSpaceInteractionButton(spaceModel, spaceNumber, promptPart, pl
 				end
 			end
 		end)
-	end)
+		return true, "Space " .. displayNumber .. " claimed."
+	end
+	spaceClaimActions[plotModel] = spaceClaimActions[plotModel] or {}
+	spaceClaimActions[plotModel][displayNumber] = claimSpace
 
 	local templates = ServerStorage:FindFirstChild("Land1WallTemplates")
 	if not templates then
@@ -450,10 +438,12 @@ local function addSpaceInteractionButton(spaceModel, spaceNumber, promptPart, pl
 		templates.Name = "Land1WallTemplates"
 		templates.Parent = ServerStorage
 	end
-	if templates:GetAttribute("InnerWallThickness") ~= innerWallThickness
+	if templates:GetAttribute("TemplateVersion") ~= 2
+		or templates:GetAttribute("InnerWallThickness") ~= innerWallThickness
 		or templates:GetAttribute("PlotWidth") ~= plotWidth
 		or templates:GetAttribute("PlotDepth") ~= plotDepth then
 		templates:ClearAllChildren()
+		templates:SetAttribute("TemplateVersion", 2)
 		templates:SetAttribute("InnerWallThickness", innerWallThickness)
 		templates:SetAttribute("PlotWidth", plotWidth)
 		templates:SetAttribute("PlotDepth", plotDepth)
@@ -462,7 +452,8 @@ local function addSpaceInteractionButton(spaceModel, spaceNumber, promptPart, pl
 	if not templates:FindFirstChild(templateName) then
 		local template = spaceModel:Clone()
 		for _, descendant in ipairs(template:GetDescendants()) do
-			if descendant.Name == "SpaceInteraction" or descendant.Name == "SpaceInteractionPrompt" or descendant.Name == "SpaceInteractionPromptAnchor" then
+			if descendant.Name == "SpaceInteraction" or descendant.Name == "SpaceInteractionPrompt"
+				or descendant.Name == "SpaceInteractionPromptAnchor" or descendant.Name == "WallNameLabel" then
 				descendant:Destroy()
 			end
 		end
@@ -492,205 +483,14 @@ local function addSpaceInteractionButton(spaceModel, spaceNumber, promptPart, pl
 					local restoredWall = template:Clone()
 					restoredWall.Name = "Wall" .. wallNumber
 					restoredWall.Parent = plotModel
-					local highestCourse
-					for _, descendant in ipairs(restoredWall:GetDescendants()) do
-						if descendant:IsA("BasePart") and descendant.Name == "PlotLowWallCourse" and (not highestCourse or descendant.Position.Y > highestCourse.Position.Y) then
-							highestCourse = descendant
-						end
-					end
-					if highestCourse then
-						addSpaceInteractionButton(restoredWall, wallNumber, highestCourse, plotModel)
+					local claimAnchor = restoredWall:FindFirstChild("SpaceClaimAnchor", true)
+					if claimAnchor and claimAnchor:IsA("BasePart") then
+						addSpaceClaimSign(restoredWall, wallNumber, claimAnchor, plotModel)
 					end
 				end
 			end
 		end)
 	end
-end
-
-local function makeInteractivePlotDoor(xSign, z, frontWallX, doorCenterZ, plotModel)
-	local doorModel = Instance.new("Model")
-	doorModel.Name = "InteractivePlotGate"
-	doorModel.Parent = plotModel
-	local gateBarrier = makePlotGateBarrier(
-		Vector3.new(lowWallThickness, 0, gateWidth + gatePostWidth * 2),
-		frontWallX,
-		doorCenterZ,
-		plotModel
-	)
-
-	local doorWood = Color3.fromRGB(75, 78, 81)
-	local doorWoodAlt = Color3.fromRGB(65, 68, 71)
-	local doorFrameColor = Color3.fromRGB(48, 51, 54)
-	local hardwareColor = Color3.fromRGB(45, 47, 48)
-	local gateScale = gateHeight / 6.1
-	local hingeZ = doorCenterZ - xSign * gateWidth / 2
-	local pivotPart = makePart({
-		Name = "GateHingePivot",
-		Size = Vector3.new(0.08, gateHeight, 0.08),
-		Position = origin + Vector3.new(frontWallX, gateHeight / 2, hingeZ),
-		Transparency = 1,
-		CanCollide = false,
-		CanTouch = false,
-		CanQuery = false,
-	}, doorModel)
-
-	local function doorPart(name, size, x, y, partZ, color, material)
-		return makePart({
-			Name = name,
-			Size = size,
-			Position = origin + Vector3.new(x, y, partZ),
-			Color = color,
-			Material = material,
-		}, doorModel)
-	end
-
-	-- Fixed posts and lintel frame the opening in the plot wall.
-	local leftPostZ = doorCenterZ - xSign * (gateWidth / 2 + gatePostWidth / 2)
-	local rightPostZ = doorCenterZ + xSign * (gateWidth / 2 + gatePostWidth / 2)
-	local hingePost = makePart({
-		Name = "PlotGatePost",
-		Size = Vector3.new(1, gateHeight, gatePostWidth),
-		Position = origin + Vector3.new(frontWallX, gateHeight / 2, leftPostZ),
-		Color = doorFrameColor,
-		Material = Enum.Material.Wood,
-	}, doorModel)
-	local rightPost = makePart({
-		Name = "PlotGatePost",
-		Size = Vector3.new(1, gateHeight, gatePostWidth),
-		Position = origin + Vector3.new(frontWallX, gateHeight / 2, rightPostZ),
-		Color = doorFrameColor,
-		Material = Enum.Material.Wood,
-	}, doorModel)
-	-- Vertical boards make a solid lower half of the gate.
-	local stileWidth = 0.4
-	local innerWidth = gateWidth - stileWidth * 2
-	local plankCount = 12
-	local plankWidth = innerWidth / plankCount
-	for plank = 0, plankCount - 1 do
-		local plankZ = doorCenterZ - innerWidth / 2 + (plank + 0.5) * plankWidth
-		doorPart("GateLowerBoard", Vector3.new(1, 3.25 * gateScale, plankWidth - 0.025), frontWallX, 1.625 * gateScale, plankZ, plank % 2 == 0 and doorWood or doorWoodAlt, Enum.Material.WoodPlanks)
-	end
-
-	for _, zSign in ipairs({-1, 1}) do
-		doorPart("GateStile", Vector3.new(1, gateHeight, stileWidth), frontWallX, gateHeight / 2, doorCenterZ + zSign * (gateWidth / 2 - stileWidth / 2), doorFrameColor, Enum.Material.Wood)
-	end
-	for _, rail in ipairs({
-		{0.13 * gateScale, 0.26 * gateScale},
-		{3.35 * gateScale, 0.2 * gateScale},
-		{gateHeight - 0.13 * gateScale, 0.26 * gateScale},
-	}) do
-		doorPart("GateRail", Vector3.new(1, rail[2], gateWidth), frontWallX, rail[1], doorCenterZ, doorFrameColor, Enum.Material.Wood)
-	end
-
-	-- Narrow vertical slats and rails form the open upper lattice.
-	local latticeBottom = 3.45 * gateScale
-	local latticeTop = gateHeight - 0.26 * gateScale
-	local latticeHeight = latticeTop - latticeBottom
-	for slat = 1, 13 do
-		local slatZ = doorCenterZ - gateWidth / 2 + slat * gateWidth / 14
-		doorPart("GateLatticeSlat", Vector3.new(1, latticeHeight, 0.1), frontWallX, (latticeBottom + latticeTop) / 2, slatZ, doorFrameColor, Enum.Material.Wood)
-	end
-	for _, railY in ipairs({3.75 * gateScale, 4.35 * gateScale, 4.95 * gateScale}) do
-		doorPart("GateLatticeRail", Vector3.new(1, 0.1 * gateScale, gateWidth - 0.4), frontWallX, railY, doorCenterZ, doorFrameColor, Enum.Material.Wood)
-	end
-
-	-- Dark hinge plates and a simple handle sit on the road-facing side.
-	local frontFaceX = frontWallX - xSign * 0.32
-	for _, hingeY in ipairs({0.85 * gateScale, gateHeight - 0.95 * gateScale}) do
-		doorPart("GateHinge", Vector3.new(0.12, 0.7, 0.18), frontFaceX, hingeY, hingeZ, hardwareColor, Enum.Material.Metal)
-	end
-	local handleZ = doorCenterZ + xSign * (gateWidth / 2 - 0.3)
-	doorPart("GateHandle", Vector3.new(0.14, 0.55 * gateScale, 0.16), frontFaceX, 2.5 * gateScale, handleZ, hardwareColor, Enum.Material.Metal)
-
-	doorModel.PrimaryPart = pivotPart
-	local closedPivot = pivotPart.CFrame
-	local openPivot = closedPivot * CFrame.Angles(0, math.rad(90), 0)
-	local pivotValue = Instance.new("CFrameValue")
-	pivotValue.Name = "GatePivotTween"
-	pivotValue.Value = closedPivot
-	pivotValue.Parent = doorModel
-	pivotValue.Changed:Connect(function(value)
-		doorModel:PivotTo(value)
-	end)
-
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "PlotGatePrompt"
-	prompt.ActionText = "Open"
-	prompt.ObjectText = "Plot Gate"
-	prompt.HoldDuration = 0.25
-	prompt.MaxActivationDistance = 10
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = rightPost
-
-	local isOpen = false
-	local isAnimating = false
-	local resetBuildEvent = plotModel:FindFirstChild("ResetPlotBuild")
-	if resetBuildEvent then
-		resetBuildEvent.Event:Connect(function()
-			isOpen = false
-			isAnimating = false
-			gateBarrier.CanCollide = true
-			pivotValue.Value = closedPivot
-			prompt.ActionText = "Open"
-			prompt.Enabled = true
-		end)
-	end
-	prompt.Triggered:Connect(function(player)
-		if isAnimating then
-			return
-		end
-		local ownerUserId = plotModel:GetAttribute("OwnerUserId")
-		if not ownerUserId or ownerUserId == 0 or not canPlayerUsePlot(plotModel, player) then
-			showLockedGateFeedback(player, doorModel)
-			return
-		end
-		isAnimating = true
-		isOpen = not isOpen
-		gateBarrier.CanCollide = not isOpen
-		sendLand1SoundEffect(isOpen and "DoorOpen" or "DoorClose", doorModel)
-		prompt.Enabled = false
-		local targetPivot = isOpen and openPivot or closedPivot
-		local tween = TweenService:Create(pivotValue, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Value = targetPivot})
-		tween.Completed:Connect(function()
-			isAnimating = false
-			prompt.ActionText = isOpen and "Close" or "Open"
-			prompt.Enabled = true
-		end)
-		tween:Play()
-	end)
-end
-
-local function makeJapanesePlotSign(xSign, frontWallX, doorCenterZ, number)
-	local mailboxZ = doorCenterZ + xSign * 5.2
-	local signZ = mailboxZ + xSign * 2.3
-	local sign = makePart({
-		Name = "JapanesePlotSign" .. number,
-		Size = Vector3.new(0.35, 3.2, 2.4),
-		Position = origin + Vector3.new(frontWallX - xSign * 0.24, 3.5, signZ),
-		Color = Color3.fromRGB(58, 61, 65),
-		Material = Enum.Material.Wood,
-		CanCollide = false,
-		CanTouch = false,
-		CanQuery = false,
-	})
-
-	local surface = Instance.new("SurfaceGui")
-	surface.Name = "JapanesePlotSignText"
-	surface.Face = xSign == 1 and Enum.NormalId.Left or Enum.NormalId.Right
-	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	surface.PixelsPerStud = 80
-	surface.Parent = sign
-
-	local label = Instance.new("TextLabel")
-	label.Name = "PlotSignLabel"
-	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundTransparency = 1
-	label.BorderSizePixel = 0
-	label.Text = "区画\n" .. number
-	label.TextColor3 = Color3.fromRGB(245, 241, 224)
-	label.TextScaled = true
-	label.Font = Enum.Font.SourceSansBold
-	label.Parent = surface
 end
 
 local function makePlotMailbox(xSign, doorCenterZ, number)
@@ -705,52 +505,52 @@ local function makePlotMailbox(xSign, doorCenterZ, number)
 	local darkMetal = Color3.fromRGB(49, 51, 54)
 	local mailPart = makePart({
 		Name = "MailboxPost",
-		Size = Vector3.new(0.45, 1.65, 0.45),
-		Position = origin + Vector3.new(x, 0.825, mailboxZ),
+		Size = Vector3.new(0.54, 1.85, 0.54),
+		Position = origin + Vector3.new(x, 0.925, mailboxZ),
 		Color = darkMetal,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxFoot",
-		Size = Vector3.new(0.72, 0.18, 0.72),
+		Size = Vector3.new(0.9, 0.18, 0.9),
 		Position = origin + Vector3.new(x, 0.09, mailboxZ),
 		Color = darkMetal,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxBody",
-		Size = Vector3.new(1.25, 1.75, 1.6),
-		Position = origin + Vector3.new(x, 2.525, mailboxZ),
+		Size = Vector3.new(1.56, 2.1, 2.0),
+		Position = origin + Vector3.new(x, 2.7, mailboxZ),
 		Color = red,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxCap",
-		Size = Vector3.new(1.32, 0.2, 1.68),
-		Position = origin + Vector3.new(x, 3.5, mailboxZ),
+		Size = Vector3.new(1.65, 0.25, 2.1),
+		Position = origin + Vector3.new(x, 3.875, mailboxZ),
 		Color = redTop,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 
-	local frontX = x - xSign * 0.65
+	local frontX = x - xSign * 0.81
 	makePart({
 		Name = "MailboxSlotTrim",
-		Size = Vector3.new(0.05, 0.34, 1.15),
-		Position = origin + Vector3.new(frontX, 2.98, mailboxZ),
+		Size = Vector3.new(0.06, 0.42, 1.44),
+		Position = origin + Vector3.new(frontX, 3.25, mailboxZ),
 		Color = Color3.fromRGB(205, 207, 202),
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxSlot",
-		Size = Vector3.new(0.06, 0.07, 0.96),
-		Position = origin + Vector3.new(frontX - xSign * 0.035, 2.99, mailboxZ),
+		Size = Vector3.new(0.075, 0.09, 1.2),
+		Position = origin + Vector3.new(frontX - xSign * 0.04, 3.26, mailboxZ),
 		Color = darkMetal,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	local labelFace = makePart({
 		Name = "MailboxPostLabel",
-		Size = Vector3.new(0.04, 0.72, 1.1),
-		Position = origin + Vector3.new(frontX - xSign * 0.03, 2.15, mailboxZ),
+		Size = Vector3.new(0.05, 0.9, 1.375),
+		Position = origin + Vector3.new(frontX - xSign * 0.04, 2.25, mailboxZ),
 		Color = red,
 		Material = Enum.Material.SmoothPlastic,
 	}, mailbox)
@@ -774,9 +574,136 @@ local function makePlotMailbox(xSign, doorCenterZ, number)
 	return mailbox
 end
 
-local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX, plotModel)
+local function makeStoreStatusSign(plotModel, xSign, doorCenterZ, number)
+	local x = xSign * (laneWidth / 2 + sidewalkWidth / 2)
+	local mailboxZ = doorCenterZ - xSign * 5.2
+	local signZ = mailboxZ + xSign * 2.6
+	local signModel = Instance.new("Model")
+	signModel.Name = "StoreStatusSign" .. number
+	signModel.Parent = plotModel
+
+	local function makeDisplay(board, face)
+		local display = Instance.new("SurfaceGui")
+		display.Name = "StoreStatusDisplay"
+		display.Face = face
+		display.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		display.PixelsPerStud = 60
+		display.Parent = board
+
+		local panel = Instance.new("Frame")
+		panel.Name = "SignPanel"
+		panel.Position = UDim2.fromScale(0.06, 0.04)
+		panel.Size = UDim2.fromScale(0.88, 0.92)
+		panel.BackgroundColor3 = Color3.fromRGB(83, 40, 27)
+		panel.BorderSizePixel = 0
+		panel.Parent = display
+
+		local title = Instance.new("TextLabel")
+		title.Name = "StoreName"
+		title.Position = UDim2.fromScale(0.08, 0.09)
+		title.Size = UDim2.fromScale(0.84, 0.18)
+		title.BackgroundTransparency = 1
+		title.Font = Enum.Font.GothamBold
+		title.Text = "BOOKSHOP"
+		title.TextColor3 = Color3.fromRGB(255, 239, 218)
+		title.TextScaled = true
+		title.Parent = panel
+
+		local leftPage = Instance.new("Frame")
+		leftPage.Name = "BookIconLeftPage"
+		leftPage.Position = UDim2.fromScale(0.29, 0.36)
+		leftPage.Size = UDim2.fromScale(0.2, 0.15)
+		leftPage.BackgroundColor3 = Color3.fromRGB(255, 239, 218)
+		leftPage.BorderSizePixel = 0
+		leftPage.Parent = panel
+
+		local rightPage = Instance.new("Frame")
+		rightPage.Name = "BookIconRightPage"
+		rightPage.Position = UDim2.fromScale(0.51, 0.36)
+		rightPage.Size = UDim2.fromScale(0.2, 0.15)
+		rightPage.BackgroundColor3 = Color3.fromRGB(255, 239, 218)
+		rightPage.BorderSizePixel = 0
+		rightPage.Parent = panel
+
+		local bookSpine = Instance.new("Frame")
+		bookSpine.Name = "BookIconSpine"
+		bookSpine.Position = UDim2.fromScale(0.495, 0.36)
+		bookSpine.Size = UDim2.new(0.01, 0, 0.15, 0)
+		bookSpine.BackgroundColor3 = Color3.fromRGB(83, 40, 27)
+		bookSpine.BorderSizePixel = 0
+		bookSpine.Parent = panel
+
+		local status = Instance.new("TextLabel")
+		status.Name = "StoreStatus"
+		status.Position = UDim2.fromScale(0.08, 0.63)
+		status.Size = UDim2.fromScale(0.84, 0.23)
+		status.BackgroundTransparency = 1
+		status.Font = Enum.Font.GothamBold
+		status.TextScaled = true
+		status.Parent = panel
+		return status
+	end
+
+	local frontFace = if xSign == 1 then Enum.NormalId.Left else Enum.NormalId.Right
+	local backFace = if xSign == 1 then Enum.NormalId.Right else Enum.NormalId.Left
+	local frontBoard = makePart({
+		Name = "StoreStatusFrontBoard",
+		Size = Vector3.new(0.18, 3.6, 2.4),
+		CFrame = CFrame.new(origin + Vector3.new(x - xSign * 0.37, 1.8, signZ))
+			* CFrame.Angles(0, 0, math.rad(-12 * xSign)),
+		Color = Color3.fromRGB(28, 31, 35),
+		Material = Enum.Material.Metal,
+		CanCollide = true,
+		CanTouch = false,
+		CanQuery = false,
+	}, signModel)
+	local backBoard = makePart({
+		Name = "StoreStatusBackBoard",
+		Size = Vector3.new(0.18, 3.6, 2.4),
+		CFrame = CFrame.new(origin + Vector3.new(x + xSign * 0.37, 1.8, signZ))
+			* CFrame.Angles(0, 0, math.rad(12 * xSign)),
+		Color = Color3.fromRGB(28, 31, 35),
+		Material = Enum.Material.Metal,
+		CanCollide = true,
+		CanTouch = false,
+		CanQuery = false,
+	}, signModel)
+	local frontStatus = makeDisplay(frontBoard, frontFace)
+	local backStatus = makeDisplay(backBoard, backFace)
+
+	for _, zOffset in ipairs({-1, 1}) do
+		makePart({
+			Name = "AFrameFoot",
+			Size = Vector3.new(1.55, 0.12, 0.16),
+			Position = origin + Vector3.new(x, roadTopOffset + sidewalkHeight + 0.06, signZ + zOffset),
+			Color = Color3.fromRGB(28, 31, 35),
+			Material = Enum.Material.Metal,
+			CanCollide = true,
+			CanTouch = false,
+			CanQuery = false,
+		}, signModel)
+	end
+
+	local function updateStatus()
+		local isOpen = plotModel:GetAttribute("ShopOpen") == true
+		local text = if isOpen then "OPEN" else "CLOSED"
+		local color = if isOpen
+			then Color3.fromRGB(91, 231, 129)
+			else Color3.fromRGB(255, 100, 110)
+		frontStatus.Text = text
+		frontStatus.TextColor3 = color
+		backStatus.Text = text
+		backStatus.TextColor3 = color
+	end
+	updateStatus()
+	plotModel:GetAttributeChangedSignal("ShopOpen"):Connect(updateStatus)
+end
+
+	local function removedSideGate()
 	local doorModel = Instance.new("Model")
 	doorModel.Name = "InteractivePlotSideGate"
+	doorModel:SetAttribute("Threshold", origin + Vector3.new(doorCenterX, 0, sideWallZ))
+	doorModel:SetAttribute("ExitPosition", origin + Vector3.new(doorCenterX, roadTopOffset, sideWallZ - xSign * 4))
 	doorModel.Parent = plotModel
 	local gateBarrier = makePlotGateBarrier(
 		Vector3.new(sideGateWidth + sideGatePostWidth * 2, 0, sideGateDepth),
@@ -818,14 +745,14 @@ local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX, p
 		Position = origin + Vector3.new(innerPostX, lowWallHeight / 2, sideWallZ),
 		Color = frameColor,
 		Material = Enum.Material.Wood,
-	}, doorModel)
+	}, plotModel)
 	makePart({
 		Name = "PlotSideGatePost",
 		Size = Vector3.new(sideGatePostWidth, lowWallHeight, sideGateDepth),
 		Position = origin + Vector3.new(outerPostX, lowWallHeight / 2, sideWallZ),
 		Color = frameColor,
 		Material = Enum.Material.Wood,
-	}, doorModel)
+	}, plotModel)
 
 	local plankCount = 8
 	local plankWidth = sideGateWidth / plankCount
@@ -887,6 +814,7 @@ local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX, p
 			isAnimating = false
 			pivotValue.Value = closedPivot
 		end
+		doorModel:SetAttribute("Open", isOpen)
 		gateBarrier.CanCollide = not (unlocked and isOpen)
 		prompt.ActionText = unlocked and (isOpen and "Close" or "Open") or "Locked"
 		prompt.ObjectText = unlocked and "Side Gate" or "Claim Space 3"
@@ -908,8 +836,45 @@ local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX, p
 	plotModel:GetAttributeChangedSignal("Land1SpaceProgress"):Connect(refreshGateLock)
 	plotModel:GetAttributeChangedSignal("OwnerUserId"):Connect(refreshGateLock)
 	refreshGateLock()
+	local function setSideGateOpen(shouldOpen)
+		if isAnimating or not isSideGateUnlocked() then
+			return false
+		end
+		if isOpen == shouldOpen then
+			return true
+		end
+		isAnimating = true
+		isOpen = shouldOpen
+		doorModel:SetAttribute("Open", isOpen)
+		gateBarrier.CanCollide = not isOpen
+		sendLand1SoundEffect(isOpen and "DoorOpen" or "DoorClose", doorModel)
+		prompt.Enabled = false
+		local targetPivot = isOpen and openPivot or closedPivot
+		activeGateTween = TweenService:Create(pivotValue, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Value = targetPivot})
+		activeGateTween.Completed:Connect(function(playbackState)
+			activeGateTween = nil
+			if playbackState == Enum.PlaybackState.Completed then
+				isAnimating = false
+				refreshGateLock()
+			end
+		end)
+		activeGateTween:Play()
+		return true
+	end
+	local openForCustomer = Instance.new("BindableFunction")
+	openForCustomer.Name = "OpenForCustomer"
+	openForCustomer.OnInvoke = function()
+		return setSideGateOpen(true)
+	end
+	openForCustomer.Parent = doorModel
+	local closeForCustomer = Instance.new("BindableFunction")
+	closeForCustomer.Name = "CloseForCustomer"
+	closeForCustomer.OnInvoke = function()
+		return setSideGateOpen(false)
+	end
+	closeForCustomer.Parent = doorModel
 	prompt.Triggered:Connect(function(player)
-		if isAnimating then
+		if isAnimating or doorModel:GetAttribute("CustomerUsingDoor") then
 			return
 		end
 		local ownerUserId = plotModel:GetAttribute("OwnerUserId")
@@ -925,21 +890,7 @@ local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX, p
 			sendLand1SoundEffect("Locked", doorModel, player)
 			return
 		end
-		isAnimating = true
-		isOpen = not isOpen
-		gateBarrier.CanCollide = not isOpen
-		sendLand1SoundEffect(isOpen and "DoorOpen" or "DoorClose", doorModel)
-		prompt.Enabled = false
-		local targetPivot = isOpen and openPivot or closedPivot
-		activeGateTween = TweenService:Create(pivotValue, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Value = targetPivot})
-		activeGateTween.Completed:Connect(function(playbackState)
-			activeGateTween = nil
-			if playbackState == Enum.PlaybackState.Completed then
-				isAnimating = false
-				refreshGateLock()
-			end
-		end)
-		activeGateTween:Play()
+		setSideGateOpen(not isOpen)
 	end)
 	return doorModel
 end
@@ -963,7 +914,8 @@ local function makePlotFloatingLabel(number, x, z)
 	billboard.Adornee = anchor
 	billboard.Size = UDim2.fromOffset(180, 54)
 	billboard.AlwaysOnTop = true
-	billboard.MaxDistance = 60
+	billboard.MaxDistance = 200
+	billboard.Enabled = true
 	billboard.Parent = anchor
 
 	local avatar = Instance.new("ImageLabel")
@@ -1015,7 +967,49 @@ for zIndex, z in ipairs(plotZs) do
 		plotModel:SetAttribute("PlotDepth", plotDepth)
 		plotModel:SetAttribute("PlotOuterWallX", xSign * (plotX + plotWidth / 2))
 		plotModel:SetAttribute("Land1SpaceProgress", 0)
+		plotModel:SetAttribute("ShopOpen", false)
 		plotModel.Parent = map
+
+		local buildGrid = Instance.new("Folder")
+		buildGrid.Name = "PlotBuildGrid"
+		buildGrid.Parent = plotModel
+		local gridSpacing = 2
+		local gridThickness = 0.035
+		local gridY = 0.03
+		local gridMinX = xSign * plotX - plotWidth / 2
+			- (if xSign < 0 then outerWallBuildGridWidth else 0)
+		local gridMaxX = xSign * plotX + plotWidth / 2
+			+ (if xSign > 0 then outerWallBuildGridWidth else 0)
+		local gridMinZ = z - plotDepth / 2 - outerWallBuildGridWidth
+		local gridMaxZ = z + plotDepth / 2 + outerWallBuildGridWidth
+		local gridWidth = gridMaxX - gridMinX
+		local gridDepth = gridMaxZ - gridMinZ
+		for gridX = gridMinX, gridMaxX + 0.001, gridSpacing do
+			makePart({
+				Name = "BuildGridLine",
+				Size = Vector3.new(gridThickness, 0.02, gridDepth),
+				Position = origin + Vector3.new(gridX - origin.X, gridY - origin.Y, (gridMinZ + gridMaxZ) / 2 - origin.Z),
+				Color = Color3.fromRGB(255, 255, 255),
+				Material = Enum.Material.SmoothPlastic,
+				Transparency = 0.35,
+				CanCollide = false,
+				CanTouch = false,
+				CanQuery = false,
+			}, buildGrid)
+		end
+		for gridZ = gridMinZ, gridMaxZ + 0.001, gridSpacing do
+			makePart({
+				Name = "BuildGridLine",
+				Size = Vector3.new(gridWidth, 0.02, gridThickness),
+				Position = origin + Vector3.new((gridMinX + gridMaxX) / 2 - origin.X, gridY - origin.Y, gridZ - origin.Z),
+				Color = Color3.fromRGB(255, 255, 255),
+				Material = Enum.Material.SmoothPlastic,
+				Transparency = 0.35,
+				CanCollide = false,
+				CanTouch = false,
+				CanQuery = false,
+			}, buildGrid)
+		end
 
 		local rearGateModel
 		local halfPlotWidth = plotWidth / 2
@@ -1030,10 +1024,10 @@ for zIndex, z in ipairs(plotZs) do
 		}
 		for squareNumber, squarePosition in ipairs(squarePositions) do
 			local displayFloorNumber = squareNumber == 2 and 3 or (squareNumber == 3 and 2 or squareNumber)
-			local squareLocalX = squarePosition[1] - xSign * plotX
+			local squareLocalX = (squarePosition[1] - xSign * plotX) * xSign
 			local squareLocalZ = squarePosition[2] - z
-			local extendsToOuterX = squareLocalX * xSign > 0
 			local outerZSign = if squareLocalZ >= 0 then 1 else -1
+			local roomXSign = if squareLocalX >= 0 then 1 else -1
 			local square = Instance.new("Model")
 			square.Name = "Square" .. squareNumber
 			square:SetAttribute("SquareNumber", squareNumber)
@@ -1041,12 +1035,12 @@ for zIndex, z in ipairs(plotZs) do
 			local floor = makePart({
 				Name = "SquareFloor",
 				Size = Vector3.new(
-					halfPlotWidth + (extendsToOuterX and outerWallBuildGridWidth or 0),
+					halfPlotWidth + outerWallBuildGridWidth,
 					1,
 					halfPlotDepth + outerWallBuildGridWidth
 				),
 				Position = origin + Vector3.new(
-					squarePosition[1] + (extendsToOuterX and xSign * outerWallBuildGridWidth / 2 or 0),
+					squarePosition[1] + xSign * outerWallBuildGridWidth / 2,
 					-0.5,
 					squarePosition[2] + outerZSign * outerWallBuildGridWidth / 2
 				),
@@ -1055,90 +1049,54 @@ for zIndex, z in ipairs(plotZs) do
 				Transparency = 0,
 				CanCollide = true,
 			}, square)
-			floor:SetAttribute("BaseBuildFloorSize", Vector3.new(halfPlotWidth, 0, halfPlotDepth))
+			floor:SetAttribute("BaseBuildFloorSize", Vector3.new(
+				halfPlotWidth,
+				0,
+				halfPlotDepth
+			))
 			floor:SetAttribute("BaseBuildFloorPosition", Vector3.new(
 				origin.X + squarePosition[1],
 				0,
 				origin.Z + squarePosition[2]
 			))
 
-			local floorLabel = Instance.new("BillboardGui")
-			floorLabel.Name = "Floor" .. displayFloorNumber .. "Label"
-			floorLabel.Adornee = floor
-			floorLabel.Size = UDim2.fromOffset(140, 38)
-			floorLabel.StudsOffset = Vector3.new(0, 2, 0)
-			floorLabel.AlwaysOnTop = true
-			floorLabel.MaxDistance = 100
-			floorLabel.Enabled = false
-			floorLabel.Parent = square
-
-			local floorLabelText = Instance.new("TextLabel")
-			floorLabelText.Name = "FloorName"
-			floorLabelText.BackgroundColor3 = Color3.fromRGB(48, 45, 40)
-			floorLabelText.BackgroundTransparency = 0.2
-			floorLabelText.BorderSizePixel = 0
-			floorLabelText.Size = UDim2.fromScale(1, 1)
-			floorLabelText.Font = Enum.Font.SourceSansBold
-			floorLabelText.Text = "Floor " .. displayFloorNumber
-			floorLabelText.TextColor3 = Color3.fromRGB(255, 245, 225)
-			floorLabelText.TextScaled = true
-			floorLabelText.TextStrokeColor3 = Color3.fromRGB(45, 43, 42)
-			floorLabelText.TextStrokeTransparency = 0.35
-			floorLabelText.Parent = floorLabel
 		end
 		makePlotFloatingLabel(plotNumber, xSign * plotX, z)
 
-		-- The inner walls occupy two 2-stud grid rows. Offset the cross by
-		-- half a grid cell so the wider walls stay aligned to the grid lines.
-		local dividerX = xSign * (plotX + 1)
-		local dividerZLength = plotDepth / 2
+		-- Center the thin dividers on the grid intersection so all rooms stay equal.
 		local entranceSideZSign = -xSign
 		for _, zSign in ipairs({-1, 1}) do
 			local wallNumber = zSign == entranceSideZSign and 2 or 3
 			local wall = Instance.new("Model")
 			wall.Name = "Wall" .. wallNumber
 			wall.Parent = plotModel
-			local topCourse = makePlotLowWall(
-				Vector3.new(innerWallThickness, 0, dividerZLength),
-				dividerX,
-				z + zSign * dividerZLength / 2,
-				wall
-			)
-			makePlotUpperWallBarrier(
-				Vector3.new(innerWallThickness, 0, dividerZLength),
-				dividerX,
-				z + zSign * dividerZLength / 2,
-				wall
-			)
-			addSpaceInteractionButton(wall, wallNumber, topCourse, plotModel)
+			local targetSquare = wallNumber == 2 and squarePositions[2] or squarePositions[4]
+			local claimAnchor = makePart({
+				Name = "SpaceClaimAnchor",
+				Size = Vector3.new(0.1, 0.1, 0.1),
+				Position = origin + Vector3.new(targetSquare[1], 2.25, targetSquare[2]),
+				Transparency = 1,
+				CanCollide = false,
+				CanTouch = false,
+				CanQuery = false,
+			}, wall)
+			addSpaceClaimSign(wall, wallNumber, claimAnchor, plotModel)
 		end
-		local dividerXMin = -plotWidth / 2
-		local dividerXMax = plotWidth / 2
-		local negativeDividerEnd = 1 - innerWallThickness / 2
-		local positiveDividerStart = 1 + innerWallThickness / 2
-		local dividerCenterZ = z + innerWallThickness / 2
 		for _, xOffsetSign in ipairs({-1, 1}) do
 			local wall = Instance.new("Model")
 			wall.Parent = plotModel
 			local wallNumber = xOffsetSign == -1 and 1 or 4
-			local segmentStart = if xOffsetSign == -1 then dividerXMin else positiveDividerStart
-			local segmentEnd = if xOffsetSign == -1 then negativeDividerEnd else dividerXMax
-			local dividerXLength = segmentEnd - segmentStart
-			local dividerSegmentCenterX = (segmentStart + segmentEnd) / 2
-			local dividerSegmentWorldX = xSign * (plotX + dividerSegmentCenterX)
-			local topCourse = makePlotLowWall(
-				Vector3.new(dividerXLength, 0, innerWallThickness),
-				dividerSegmentWorldX,
-				dividerCenterZ,
-				wall
-			)
-			makePlotUpperWallBarrier(
-				Vector3.new(dividerXLength, 0, innerWallThickness),
-				dividerSegmentWorldX,
-				dividerCenterZ,
-				wall
-			)
-			addSpaceInteractionButton(wall, wallNumber, topCourse, plotModel)
+			local targetSquare = wallNumber == 1 and squarePositions[3] or squarePositions[1]
+			local claimAnchor = makePart({
+				Name = "SpaceClaimAnchor",
+				Size = Vector3.new(0.1, 0.1, 0.1),
+				Position = origin + Vector3.new(targetSquare[1], 2.25, targetSquare[2]),
+				Transparency = 1,
+				CanCollide = false,
+				CanTouch = false,
+				CanQuery = false,
+			}, wall)
+			addSpaceClaimSign(wall, wallNumber, claimAnchor, plotModel)
 		end
 
 		for _, sideSign in ipairs({-1, 1}) do
@@ -1149,6 +1107,7 @@ for zIndex, z in ipairs(plotZs) do
 				local mailbox = makePlotMailbox(xSign, doorCenterZ, mailboxNumber)
 				mailbox:SetAttribute("PlotNumber", plotNumber)
 				mailbox.Parent = plotModel
+				makeStoreStatusSign(plotModel, xSign, doorCenterZ, mailboxNumber)
 			end
 		end
 		for _, sideSign in ipairs({-1, 1}) do
@@ -1157,31 +1116,6 @@ for zIndex, z in ipairs(plotZs) do
 				rearGateModel = Instance.new("Model")
 				rearGateModel.Name = "RearGateAndWall"
 				rearGateModel.Parent = plotModel
-				local wallStart = plotX - plotWidth / 2
-				local wallEnd = plotX + plotWidth / 2
-				local gateCenter = plotX + plotWidth / 2 - sideGateWidth / 2 - 3
-				local gateGapHalf = sideGateWidth / 2 + sideGatePostWidth
-				local beforeGateLength = gateCenter - gateGapHalf - wallStart
-				local afterGateLength = wallEnd - (gateCenter + gateGapHalf)
-				if beforeGateLength > 0 then
-					local wallSize = Vector3.new(beforeGateLength, 0, lowWallThickness)
-					local wallX = xSign * (wallStart + gateCenter - gateGapHalf) / 2
-					makePlotLowWall(wallSize, wallX, sideWallZ, rearGateModel)
-					makePlotUpperWallBarrier(wallSize, wallX, sideWallZ, rearGateModel)
-				end
-				if afterGateLength > 0 then
-					local wallSize = Vector3.new(afterGateLength, 0, lowWallThickness)
-					local wallX = xSign * (gateCenter + gateGapHalf + wallEnd) / 2
-					makePlotLowWall(wallSize, wallX, sideWallZ, rearGateModel)
-					makePlotUpperWallBarrier(wallSize, wallX, sideWallZ, rearGateModel)
-				end
-				local sideGate = makeInteractiveNarrowSideGate(xSign, z, sideWallZ, xSign * gateCenter, plotModel)
-				sideGate.Parent = rearGateModel
-			else
-				local wallSize = Vector3.new(plotWidth, 0, lowWallThickness)
-				local wallX = xSign * plotX
-				makePlotLowWall(wallSize, wallX, sideWallZ, plotModel)
-				makePlotUpperWallBarrier(wallSize, wallX, sideWallZ, plotModel)
 			end
 		end
 	end
@@ -1212,12 +1146,6 @@ local tunnelApproachLength = roadWidth
 local mainRoadLength = roadLength + tunnelApproachLength * 2
 local tunnelLength = 20
 local spawnTunnelLength = 40
--- Put the portal at the far end of the first left-hand cobblestone street from spawn.
-map:SetAttribute("FurnituresPortalPosition", origin + Vector3.new(
-	-(plotX + plotWidth / 2 - 4),
-	-0.2,
-	roadLength / 2 + roadWidth / 2
-))
 local spawnBaseHeight = 0.5
 local spawnDeckHeight = 0.2
 local spawnAreaOrigin = origin + Vector3.new(0, 0, roadLength / 2 + tunnelApproachLength + 8)
@@ -1324,7 +1252,7 @@ local function makeStreetLight(sideSign, z, number, xOverride, baseHeightOffset,
 	local glow = Instance.new("PointLight")
 	glow.Color = warmLight
 	glow.Brightness = lightBrightness or 2
-	glow.Range = lightRange or 10
+	glow.Range = lightRange or 30
 	glow.Shadows = lightShadows ~= false
 	glow.Parent = bulb
 
@@ -1687,8 +1615,8 @@ for _, endSign in ipairs({-1, 1}) do
 		local lightX = archInnerRadius - 1.5
 		local entranceLightZ = tunnelStartZ + 4
 		local endLightZ = tunnelStartZ + currentTunnelLength - 4
-		makeStreetLight(-1, entranceLightZ, streetLightNumber + 1, -lightX, nil, 22, 2, false)
-		makeStreetLight(1, endLightZ, streetLightNumber + 2, lightX, nil, 22, 2, false)
+		makeStreetLight(-1, entranceLightZ, streetLightNumber + 1, -lightX, nil, 30, 2, false)
+		makeStreetLight(1, endLightZ, streetLightNumber + 2, lightX, nil, 30, 2, false)
 	end
 
 	makePart({

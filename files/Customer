@@ -1,0 +1,88 @@
+CUSTOMER SCRIPT
+
+- spawn customers based on the percentage
+- should walk through the door to enter
+- allow customers to open/close door objects (even side gates)
+- should not overlap thorugh the objects
+- should not walk on the objects
+- customer shouldn't sit to the chair objects if didn't mean to
+- the customers should explore the whole plot of the ownder and the whole Land1 to know the ways where they should walk to
+- customer should have an exit script. all customers exit should be the front of the side gate
+- customer should also inherit the bookpicking animation like the player when they pick a book
+- customer should only spawn near the plot owner's plot then exit to the plot owner/s side gate front
+- 100 customers can only spawn in every 1 hour. the percentage of the Customer Type should based in the Customer Type list and here:
+Buyer vs Renter
+- Buyer = 30%
+- Renter = 70%
+
+* if players plot doesn't have enough sitting/chairs for the 65% renters don't change them to be a buyer instead show a bubble chat from their head with any of these messages:
+- No seats available.
+- All seats are occupied.
+- No available chairs.
+- All chairs are taken.
+- No vacant seats.
+Message should be 1 per customer then leave
+
+(Bubble chat should be translucent black with pink border) i want the percentage of each renters/buyer and customer type to split accurately
+
+Customer Rent a book
+- some customers rent a book by picking 1 book from shelf then go to cashier to pay a half percent from the book price for its rent then read the book for a sec/minute into available sitting/chair after that customer return the book 
+
+Customer Type
+1. Casual (40% chance) white floating label
+- Buyer = 1 book
+- Renter = 1 book/2min reading time
+2. Enthusiast (35% chance) pink floating label
+- Buyer = 1-2 books
+- Renter = 1-2 books 1.5min/book reading time
+3. VIP (15% chance) yellow floating label
+- Buyer = 2-5 books
+- Renter = 2 books 1min/book reading time
+4. Celebrity (10% chance) rainbow floating label
+- Buyer = 3-6 books
+- Renter = 2 books 30sec/book reading time
+
+-remove the floating name of the customers
+
+Checkout Details Screen 
+(make this a vertical screen,, the design should be like a receipt)
+- Product
+- Qty
+- Order Type (Buy/Rent)
+- Price
+- Total Price
+Buttons = Print Receipt (chaching sound effects)
+
+BUGS
+- make the book existence to the shelf realtime. if customers gets book from shelf it should removed from shelf real time like how players gets book from shelf and return it. if customers gets more than 1 book the book from the shelf should also removed right after customers gets it
+
+CUSTOMER WALKING ANIMATION
+- add leg walk switching right leg and left leg
+
+
+- Student
+- Office Worker
+- Manga Fan
+- Bookworm
+- Collector
+- Casual Reader
+- Researcher
+- Tourist
+- Elderly Reader
+- Child
+- Hobbyist
+- Light Novel Fan
+
+- Customer fall in line in front of the checkout counter.
+
+* if customer arrives then no books stocks in any shelves display a bubble chat:
+- "There are no books here!"
+- "Where are the books?"
+- "Nothing to read here."
+- "The shelves are empty!"
+- "I can't find any books."
+- "Looks like they're out of stock."
+- "I guess I'll come back later."
+- "I wish there were more books."
+(1 chat/customer)
+

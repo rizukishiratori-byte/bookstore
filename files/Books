@@ -1,0 +1,14 @@
+Book Delivery
+* If players order a book
+- Delivery Man/Woman will deliver the book.
+- Holding the carton with the books.
+- Use also the player's friend model.
+- Delivery will be from the other tunnel
+- Stops in front of the player's plot
+- Use the bike for the delivery
+
+don't add label to the books while delivering it. the sound effects for the "Order All and Order" button should trigger right after clicking it. add another bell sound effects if the Delivery arrived. add interaction to the delivery Sign" before recieving it.
+
+the interaction should be to the Delivery Model before it leaves. it must be "Sign" interaction
+- the carton with books delivery should be place/release near where the delivery rider stops
+

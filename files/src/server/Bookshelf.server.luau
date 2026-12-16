@@ -92,6 +92,9 @@ local function placeBookOnShelf(player, shelf, hitPosition)
 		placementResultEvent:FireClient(player, reason)
 		return false
 	end
+	if player:GetAttribute("Land1ProgressReady") ~= true then
+		return reject("Your inventory is still loading. Try again shortly.")
+	end
 	if typeof(shelf) ~= "Instance" or not shelf:IsA("Model")
 		or not getCanonicalShelfName(shelf.Name) or typeof(hitPosition) ~= "Vector3" then
 		return reject("Tap directly on a shelf to place the book.")
@@ -183,7 +186,7 @@ local function placeBookOnShelf(player, shelf, hitPosition)
 	tool:Destroy()
 	if plot and sourceName == "Newspaper"
 		and player:GetAttribute("CleaningTutorialStage") == "BookCollected" then
-		advanceTutorialStageFunction:Invoke(player, "Completed")
+		advanceTutorialStageFunction:Invoke(player, "CustomerCheckout")
 	end
 	if plot then
 		local savePlotFunction = ReplicatedStorage:FindFirstChild("SavePlotBuildForShelfEdit")

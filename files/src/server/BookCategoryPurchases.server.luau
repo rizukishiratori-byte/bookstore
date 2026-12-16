@@ -41,6 +41,13 @@ end
 local purchaseLocks = {}
 
 local function loadUnlocks(player)
+	while player.Parent and ReplicatedStorage:GetAttribute("PlayerProgressResetReady") ~= true do
+		task.wait(0.25)
+	end
+	if not player.Parent then
+		return false, "Player left before unlocks could load."
+	end
+
 	local ok, record = pcall(function()
 		return unlockStore:GetAsync(tostring(player.UserId))
 	end)

@@ -61,6 +61,8 @@ local SOUND_IDS = {
 	Locked = "rbxassetid://3933383764",
 	PlotClaimed = "rbxassetid://12221990",
 	PlotUnclaimed = "rbxassetid://12221990",
+	DeliveryArrived = "rbxassetid://12221990",
+	DeliveryComplete = "rbxassetid://101396758527961",
 	SpaceBreak = "rbxassetid://9125869107",
 	SpaceCleanup = "rbxassetid://9114658419",
 	Clean = "rbxassetid://9114658419",
@@ -70,6 +72,7 @@ local BOOK_PRODUCT_UI_SOUND_IDS = {
 	DeleteWhoosh = "rbxassetid://9126229490",
 	DeleteImpact = SOUND_IDS.ObjectDeleted,
 	Payment = "rbxassetid://101396758527961",
+	DeliveryArrived = SOUND_IDS.DeliveryArrived,
 }
 
 task.spawn(function()
@@ -93,6 +96,7 @@ local OBJECT_PLACED_SOUND_IDS = {
 	"rbxassetid://9120906755", -- Wood Impact 13
 	"rbxassetid://9120906945", -- Wood Impact 15
 }
+local DELIVERY_CARTON_THUD_SOUND_ID = "rbxassetid://9120906755"
 
 task.spawn(function()
 	local preloadSounds = {}
@@ -139,6 +143,8 @@ bookProductUISoundEvent.Event:Connect(function(effectName)
 		end)
 	elseif effectName == "Payment" then
 		makeSound("BookProductPaymentSound", BOOK_PRODUCT_UI_SOUND_IDS.Payment, 0.42, SoundService)
+	elseif effectName == "OrderWarning" then
+		makeSound("BookProductOrderWarningSound", SOUND_IDS.Locked, 0.5, SoundService)
 	end
 end)
 
@@ -171,6 +177,26 @@ local function playObjectPlacedSound(objectModel)
 	local soundId = OBJECT_PLACED_SOUND_IDS[math.random(1, #OBJECT_PLACED_SOUND_IDS)]
 	local playbackSpeed = 0.9 + math.random() * 0.16
 	local sound = makeSound("ObjectPlacedSound", soundId, 0.55, soundParent, playbackSpeed)
+	sound.RollOffMinDistance = 5
+	sound.RollOffMaxDistance = 38
+end
+
+local function playDeliveryCartonThud(position)
+	if typeof(position) ~= "Vector3" then
+		return
+	end
+	local soundParent = Instance.new("Part")
+	soundParent.Name = "BookDeliveryCartonSoundAnchor"
+	soundParent.Anchored = true
+	soundParent.CanCollide = false
+	soundParent.CanTouch = false
+	soundParent.CanQuery = false
+	soundParent.Transparency = 1
+	soundParent.Size = Vector3.new(0.1, 0.1, 0.1)
+	soundParent.Position = position
+	soundParent.Parent = Workspace
+	Debris:AddItem(soundParent, 10)
+	local sound = makeSound("BookDeliveryCartonThudSound", DELIVERY_CARTON_THUD_SOUND_ID, 0.55, soundParent)
 	sound.RollOffMinDistance = 5
 	sound.RollOffMaxDistance = 38
 end
@@ -334,6 +360,10 @@ local function playCleanEffect(item)
 end
 
 soundEvent.OnClientEvent:Connect(function(effectName, data)
+	if effectName == "DeliveryBookDrop" then
+		playDeliveryCartonThud(data)
+		return
+	end
 	if effectName == "ObjectPlaced" then
 		playObjectPlacedSound(data)
 		return
@@ -358,6 +388,10 @@ soundEvent.OnClientEvent:Connect(function(effectName, data)
 		makeSound("PlotClaimSuccessSound", soundId, 0.65, SoundService)
 	elseif effectName == "PlotUnclaimed" then
 		makeSound("PlotUnclaimSound", soundId, 0.45, SoundService, 0.8)
+	elseif effectName == "DeliveryArrived" then
+		makeSound("BookDeliveryArrivedBellSound", soundId, 0.65, SoundService)
+	elseif effectName == "DeliveryComplete" then
+		makeSound("BookDeliveryCompleteSound", BOOK_PRODUCT_UI_SOUND_IDS.Payment, 0.45, SoundService)
 	else
 		playDoorSound(effectName, data)
 	end

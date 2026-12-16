@@ -67,12 +67,6 @@ local lowWallCourseCount = 6
 local lowWallJointHeight = 0.1
 local lowWallCourseHeight = (lowWallHeight - (lowWallCourseCount - 1) * lowWallJointHeight) / lowWallCourseCount
 local gateWidth = 4
-local gateHeight = 6
-local gatePostWidth = 0.75
-local sideGateWidth = 4.5
-local sideGateHeight = 5.6
-local sideGatePostWidth = 0.65
-
 local function makePlotLowWall(size, x, z)
 	local yOffset = 0
 	for course = 1, lowWallCourseCount do
@@ -98,135 +92,6 @@ local function makePlotLowWall(size, x, z)
 	end
 end
 
-local function makeInteractivePlotDoor(xSign, z, frontWallX, doorCenterZ)
-	local doorModel = Instance.new("Model")
-	doorModel.Name = "InteractivePlotGate"
-	doorModel.Parent = map
-
-	local doorWood = Color3.fromRGB(75, 78, 81)
-	local doorWoodAlt = Color3.fromRGB(65, 68, 71)
-	local doorFrameColor = Color3.fromRGB(48, 51, 54)
-	local hardwareColor = Color3.fromRGB(45, 47, 48)
-	local gateScale = gateHeight / 6.1
-	local hingeZ = doorCenterZ - xSign * gateWidth / 2
-	local pivotPart = makePart({
-		Name = "GateHingePivot",
-		Size = Vector3.new(0.08, gateHeight, 0.08),
-		Position = origin + Vector3.new(frontWallX, gateHeight / 2, hingeZ),
-		Transparency = 1,
-		CanCollide = false,
-		CanTouch = false,
-		CanQuery = false,
-	}, doorModel)
-
-	local function doorPart(name, size, x, y, partZ, color, material)
-		return makePart({
-			Name = name,
-			Size = size,
-			Position = origin + Vector3.new(x, y, partZ),
-			Color = color,
-			Material = material,
-		}, doorModel)
-	end
-
-	-- Fixed posts and lintel frame the opening in the plot wall.
-	local leftPostZ = doorCenterZ - xSign * (gateWidth / 2 + gatePostWidth / 2)
-	local rightPostZ = doorCenterZ + xSign * (gateWidth / 2 + gatePostWidth / 2)
-	local hingePost = makePart({
-		Name = "PlotGatePost",
-		Size = Vector3.new(1, gateHeight, gatePostWidth),
-		Position = origin + Vector3.new(frontWallX, gateHeight / 2, leftPostZ),
-		Color = doorFrameColor,
-		Material = Enum.Material.Wood,
-	})
-	local rightPost = makePart({
-		Name = "PlotGatePost",
-		Size = Vector3.new(1, gateHeight, gatePostWidth),
-		Position = origin + Vector3.new(frontWallX, gateHeight / 2, rightPostZ),
-		Color = doorFrameColor,
-		Material = Enum.Material.Wood,
-	})
-	-- Vertical boards make a solid lower half of the gate.
-	local stileWidth = 0.4
-	local innerWidth = gateWidth - stileWidth * 2
-	local plankCount = 12
-	local plankWidth = innerWidth / plankCount
-	for plank = 0, plankCount - 1 do
-		local plankZ = doorCenterZ - innerWidth / 2 + (plank + 0.5) * plankWidth
-		doorPart("GateLowerBoard", Vector3.new(1, 3.25 * gateScale, plankWidth - 0.025), frontWallX, 1.625 * gateScale, plankZ, plank % 2 == 0 and doorWood or doorWoodAlt, Enum.Material.WoodPlanks)
-	end
-
-	for _, zSign in ipairs({-1, 1}) do
-		doorPart("GateStile", Vector3.new(1, gateHeight, stileWidth), frontWallX, gateHeight / 2, doorCenterZ + zSign * (gateWidth / 2 - stileWidth / 2), doorFrameColor, Enum.Material.Wood)
-	end
-	for _, rail in ipairs({
-		{0.13 * gateScale, 0.26 * gateScale},
-		{3.35 * gateScale, 0.2 * gateScale},
-		{gateHeight - 0.13 * gateScale, 0.26 * gateScale},
-	}) do
-		doorPart("GateRail", Vector3.new(1, rail[2], gateWidth), frontWallX, rail[1], doorCenterZ, doorFrameColor, Enum.Material.Wood)
-	end
-
-	-- Narrow vertical slats and rails form the open upper lattice.
-	local latticeBottom = 3.45 * gateScale
-	local latticeTop = gateHeight - 0.26 * gateScale
-	local latticeHeight = latticeTop - latticeBottom
-	for slat = 1, 13 do
-		local slatZ = doorCenterZ - gateWidth / 2 + slat * gateWidth / 14
-		doorPart("GateLatticeSlat", Vector3.new(1, latticeHeight, 0.1), frontWallX, (latticeBottom + latticeTop) / 2, slatZ, doorFrameColor, Enum.Material.Wood)
-	end
-	for _, railY in ipairs({3.75 * gateScale, 4.35 * gateScale, 4.95 * gateScale}) do
-		doorPart("GateLatticeRail", Vector3.new(1, 0.1 * gateScale, gateWidth - 0.4), frontWallX, railY, doorCenterZ, doorFrameColor, Enum.Material.Wood)
-	end
-
-	-- Dark hinge plates and a simple handle sit on the road-facing side.
-	local frontFaceX = frontWallX - xSign * 0.32
-	for _, hingeY in ipairs({0.85 * gateScale, gateHeight - 0.95 * gateScale}) do
-		doorPart("GateHinge", Vector3.new(0.12, 0.7, 0.18), frontFaceX, hingeY, hingeZ, hardwareColor, Enum.Material.Metal)
-	end
-	local handleZ = doorCenterZ + xSign * (gateWidth / 2 - 0.3)
-	doorPart("GateHandle", Vector3.new(0.14, 0.55 * gateScale, 0.16), frontFaceX, 2.5 * gateScale, handleZ, hardwareColor, Enum.Material.Metal)
-
-	doorModel.PrimaryPart = pivotPart
-	local closedPivot = pivotPart.CFrame
-	local openPivot = closedPivot * CFrame.Angles(0, math.rad(90), 0)
-	local pivotValue = Instance.new("CFrameValue")
-	pivotValue.Name = "GatePivotTween"
-	pivotValue.Value = closedPivot
-	pivotValue.Parent = doorModel
-	pivotValue.Changed:Connect(function(value)
-		doorModel:PivotTo(value)
-	end)
-
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "PlotGatePrompt"
-	prompt.ActionText = "Open"
-	prompt.ObjectText = "Plot Gate"
-	prompt.HoldDuration = 0.25
-	prompt.MaxActivationDistance = 10
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = rightPost
-
-	local isOpen = false
-	local isAnimating = false
-	prompt.Triggered:Connect(function()
-		if isAnimating then
-			return
-		end
-		isAnimating = true
-		isOpen = not isOpen
-		prompt.Enabled = false
-		local targetPivot = isOpen and openPivot or closedPivot
-		local tween = TweenService:Create(pivotValue, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Value = targetPivot})
-		tween.Completed:Connect(function()
-			isAnimating = false
-			prompt.ActionText = isOpen and "Close" or "Open"
-			prompt.Enabled = true
-		end)
-		tween:Play()
-	end)
-end
-
 local function makePlotMailbox(xSign, doorCenterZ, number)
 	local mailbox = Instance.new("Model")
 	mailbox.Name = "JapanesePlotMailbox" .. number
@@ -239,52 +104,52 @@ local function makePlotMailbox(xSign, doorCenterZ, number)
 	local darkMetal = Color3.fromRGB(49, 51, 54)
 	local mailPart = makePart({
 		Name = "MailboxPost",
-		Size = Vector3.new(0.45, 1.65, 0.45),
-		Position = origin + Vector3.new(x, 0.825, mailboxZ),
+		Size = Vector3.new(0.54, 1.85, 0.54),
+		Position = origin + Vector3.new(x, 0.925, mailboxZ),
 		Color = darkMetal,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxFoot",
-		Size = Vector3.new(0.72, 0.18, 0.72),
+		Size = Vector3.new(0.9, 0.18, 0.9),
 		Position = origin + Vector3.new(x, 0.09, mailboxZ),
 		Color = darkMetal,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxBody",
-		Size = Vector3.new(1.25, 1.75, 1.6),
-		Position = origin + Vector3.new(x, 2.525, mailboxZ),
+		Size = Vector3.new(1.56, 2.1, 2.0),
+		Position = origin + Vector3.new(x, 2.7, mailboxZ),
 		Color = red,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxCap",
-		Size = Vector3.new(1.32, 0.2, 1.68),
-		Position = origin + Vector3.new(x, 3.5, mailboxZ),
+		Size = Vector3.new(1.65, 0.25, 2.1),
+		Position = origin + Vector3.new(x, 3.875, mailboxZ),
 		Color = redTop,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 
-	local frontX = x - xSign * 0.65
+	local frontX = x - xSign * 0.81
 	makePart({
 		Name = "MailboxSlotTrim",
-		Size = Vector3.new(0.05, 0.34, 1.15),
-		Position = origin + Vector3.new(frontX, 2.98, mailboxZ),
+		Size = Vector3.new(0.06, 0.42, 1.44),
+		Position = origin + Vector3.new(frontX, 3.25, mailboxZ),
 		Color = Color3.fromRGB(205, 207, 202),
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	makePart({
 		Name = "MailboxSlot",
-		Size = Vector3.new(0.06, 0.07, 0.96),
-		Position = origin + Vector3.new(frontX - xSign * 0.035, 2.99, mailboxZ),
+		Size = Vector3.new(0.075, 0.09, 1.2),
+		Position = origin + Vector3.new(frontX - xSign * 0.04, 3.26, mailboxZ),
 		Color = darkMetal,
 		Material = Enum.Material.Metal,
 	}, mailbox)
 	local labelFace = makePart({
 		Name = "MailboxPostLabel",
-		Size = Vector3.new(0.04, 0.72, 1.1),
-		Position = origin + Vector3.new(frontX - xSign * 0.03, 2.15, mailboxZ),
+		Size = Vector3.new(0.05, 0.9, 1.375),
+		Position = origin + Vector3.new(frontX - xSign * 0.04, 2.25, mailboxZ),
 		Color = red,
 		Material = Enum.Material.SmoothPlastic,
 	}, mailbox)
@@ -308,6 +173,7 @@ local function makePlotMailbox(xSign, doorCenterZ, number)
 end
 
 local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX)
+	return nil
 	local doorModel = Instance.new("Model")
 	doorModel.Name = "InteractivePlotSideGate"
 	doorModel.Parent = map
@@ -397,12 +263,12 @@ local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX)
 
 	local isOpen = false
 	local isAnimating = false
-	prompt.Triggered:Connect(function()
-		if isAnimating then
-			return
-		end
+	local function setSideGateOpen(shouldOpen)
+		if isAnimating then return false end
+		if isOpen == shouldOpen then return true end
 		isAnimating = true
-		isOpen = not isOpen
+		isOpen = shouldOpen
+		doorModel:SetAttribute("Open", isOpen)
 		prompt.Enabled = false
 		local targetPivot = isOpen and openPivot or closedPivot
 		local tween = TweenService:Create(pivotValue, TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Value = targetPivot})
@@ -412,6 +278,20 @@ local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX)
 			prompt.Enabled = true
 		end)
 		tween:Play()
+		return true
+	end
+	local open = Instance.new("BindableFunction")
+	open.Name = "OpenForCustomer"
+	open.OnInvoke = function() return setSideGateOpen(true) end
+	open.Parent = doorModel
+	local close = Instance.new("BindableFunction")
+	close.Name = "CloseForCustomer"
+	close.OnInvoke = function() return setSideGateOpen(false) end
+	close.Parent = doorModel
+	prompt.Triggered:Connect(function()
+		if not doorModel:GetAttribute("CustomerUsingDoor") then
+			setSideGateOpen(not isOpen)
+		end
 	end)
 end
 
@@ -473,24 +353,6 @@ for zIndex, z in ipairs(plotZs) do
 		for _, sideSign in ipairs({-1, 1}) do
 			local sideWallZ = z + sideSign * (plotDepth / 2 - lowWallThickness / 2)
 			if sideSign == -xSign then
-				local wallStart = plotX + lowWallThickness / 2 - (plotWidth - lowWallThickness) / 2
-				local wallEnd = plotX + lowWallThickness / 2 + (plotWidth - lowWallThickness) / 2
-				local gateCenter = plotX + plotWidth / 2 - sideGateWidth / 2 - 3
-				local gateGapHalf = sideGateWidth / 2 + sideGatePostWidth
-				local beforeGateLength = gateCenter - gateGapHalf - wallStart
-				local afterGateLength = wallEnd - (gateCenter + gateGapHalf)
-				if beforeGateLength > 0 then
-					makePlotLowWall(Vector3.new(beforeGateLength, 0, lowWallThickness),
-						xSign * (wallStart + gateCenter - gateGapHalf) / 2, sideWallZ)
-				end
-				if afterGateLength > 0 then
-					makePlotLowWall(Vector3.new(afterGateLength, 0, lowWallThickness),
-						xSign * (gateCenter + gateGapHalf + wallEnd) / 2, sideWallZ)
-				end
-				makeInteractiveNarrowSideGate(xSign, z, sideWallZ, xSign * gateCenter)
-			else
-				makePlotLowWall(Vector3.new(plotWidth - lowWallThickness, 0, lowWallThickness),
-					xSign * (plotX + lowWallThickness / 2), sideWallZ)
 			end
 		end
 	end
@@ -618,7 +480,7 @@ local function makeStreetLight(sideSign, z, number, xOverride, baseHeightOffset)
 	local glow = Instance.new("PointLight")
 	glow.Color = warmLight
 	glow.Brightness = 2
-	glow.Range = 10
+	glow.Range = 30
 	glow.Shadows = true
 	glow.Parent = bulb
 

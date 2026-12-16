@@ -1,6 +1,6 @@
 Bookshelf
 
-if players has a book in hand then tap shelves , book will be placed inside the tapped shelf grid this is still not implemented:
+if players has a book in hand then tap shelves , book will be placed inside the tapped shelf grid 
 
 if players has an equip book then tries to tap another item/book :
 - display red texts "You are holding an item!" no background
@@ -94,13 +94,21 @@ Next arrow:
 - Delivered books at the front of the plot.
 - if players get the book from the carton show next arrow = shelf
 - After players put book to a shelf the tutorial is completed. Display UI text with confetti and a happy sound effects "Congratulations! You have completed the tutorial." copy the style/font//color and UI resolutions from the other UI text.
+* before pointing an arrow to Periodicals Unlock button
+- point arrow first to the Catalog Icon (keep other buttons lock)
+
+- before pointing an arrow to the checkout counter
+display text "Wait for your first customer to arrive." (copy same UI text/styles from the existing codes)
+- if first customer already take a book , then display next the arrow into checkout counter
+
 
 Still lock the other button. Players can only click what tutorial says. 
 
 BUGS: $ = if fixed 
 - Players can only interact to the computer if the computer already has an arrow pointing at it in Tutorial Mode = $
-- for the arrows in build mode in tutorials make the arrow longer and bigger
-- now when i click the Newspaper in Book Types page i am not going to the next page
+- for the arrows in build mode in tutorials make the arrow longer and bigger = $
+- now when i click the Newspaper in Book Types page i am not going to the next page = $
+- the back buttons in computer UI are sometimes not working
 
 Computer catalog
 1. Periodicals
@@ -130,3 +138,37 @@ Computer catalog
   1.3 History & Humanities
   1.4 Science & Technology
   1.5 Art & Photography
+
+  Customer Profile
+  - No Name Label
+  - Spawn from the side gate 
+  - Walk speed slower
+  - Walk without overlapping to objects or walking through it
+
+PLAYERS
+
+- starting money = 10,000 yen
+
+TABLE & CHAIR VERIFICATION
+- renters should look first if there's an available chair object to sit
+- snapped small table and sitting cushion is acceptable
+- snapped wooden chair and wooden table is acceptable
+- chair only isn't acceptable
+
+- if a new players claim the plot. keep the objects from the Default Starting Plot , keep also its placements and positioning. allow the plot owner  to edit it in build mode
+
+- reset all the player's progress once except user rhyzeeel
+
+- add settings icon to the screen of a player place it to the left side of the screen
+
+Game Settings 
+
+*Audio / Sounds (button)
+- Music Volume
+- Sound Effects Volume
+
+* Graphics Quality (button)
+- Low 
+- Medium
+- High 
+- Save (dark blue) (prompt message)

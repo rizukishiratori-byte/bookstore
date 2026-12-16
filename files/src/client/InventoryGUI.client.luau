@@ -115,6 +115,8 @@ end
 local function showPickupNotice(noticeType)
 	local message = if noticeType == "HoldingItem" then "You are holding an item!"
 		elseif noticeType == "InventoryFull" then "Inventory is full!"
+		elseif noticeType == "InventoryLoading" then "Inventory is loading. Try again shortly."
+		elseif noticeType == "DeliveryNotReceived" then "Sign with the delivery rider to receive your books."
 		else nil
 	showNoticeMessage(message)
 end
@@ -562,9 +564,30 @@ local function bindCharacter(character)
 	refreshSlots()
 end
 
-local backpack = player:WaitForChild("Backpack")
-backpack.ChildAdded:Connect(refreshSlots)
-backpack.ChildRemoved:Connect(refreshSlots)
+local backpackConnections = {}
+local watchedBackpack
+local function bindBackpack(backpack)
+	if watchedBackpack == backpack then
+		return
+	end
+	for _, connection in ipairs(backpackConnections) do
+		connection:Disconnect()
+	end
+	table.clear(backpackConnections)
+	watchedBackpack = backpack
+	if backpack then
+		table.insert(backpackConnections, backpack.ChildAdded:Connect(refreshSlots))
+		table.insert(backpackConnections, backpack.ChildRemoved:Connect(refreshSlots))
+	end
+	refreshSlots()
+end
+
+player.ChildAdded:Connect(function(child)
+	if child:IsA("Backpack") then
+		bindBackpack(child)
+	end
+end)
+bindBackpack(player:WaitForChild("Backpack"))
 player.CharacterAdded:Connect(bindCharacter)
 player.CharacterRemoving:Connect(function(character)
 	if currentCharacter == character then
@@ -577,6 +600,39 @@ if player.Character then
 else
 	refreshSlots()
 end
+
+local inventoryRefreshGeneration = 0
+local function refreshAfterPlayerDataLoad()
+	if player:GetAttribute("Land1ProgressReady") ~= true then
+		return
+	end
+	inventoryRefreshGeneration += 1
+	local generation = inventoryRefreshGeneration
+	task.spawn(function()
+		local lastCount = -1
+		local stableCount = 0
+		for _ = 1, 20 do
+			if generation ~= inventoryRefreshGeneration then
+				return
+			end
+			refreshSlots()
+			local count = #getTools()
+			if count == lastCount then
+				stableCount += 1
+				if stableCount >= 3 then
+					return
+				end
+			else
+				lastCount = count
+				stableCount = 0
+			end
+			task.wait(0.1)
+		end
+	end)
+end
+
+player:GetAttributeChangedSignal("Land1ProgressReady"):Connect(refreshAfterPlayerDataLoad)
+task.defer(refreshAfterPlayerDataLoad)
 
 local lastShelfPlacementRequestAt = 0
 local function requestShelfBookPlacementFromTarget(target, hitPosition)

@@ -3,14 +3,23 @@ local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+ReplicatedStorage:SetAttribute("CleaningTutorialsEnabled", false)
+ReplicatedStorage:SetAttribute("PlayerProgressResetReady", false)
+
 -- Fresh-start store: players begin with no saved plot progress.
 local progressStore = DataStoreService:GetDataStore("Land1PlayerProgress_v2")
 local yenStore = DataStoreService:GetDataStore("Land1PlayerYen_v1")
 local tutorialStore = DataStoreService:GetDataStore("Land1CleaningTutorial_v1")
+local bookInventoryStore = DataStoreService:GetDataStore("Land1PlayerBookInventory_v1")
 local resetMarkerStore = DataStoreService:GetDataStore("Land1FreshStartReset_v1")
-local firstPlotClaimYenBonus = 250
-local usernameYenJoinBonuses = {
-	rhyzeeel = 10000,
+local firstPlotClaimYenBonus = 10000
+local startingYen = 0
+local bookInventoryMaxTools = 6
+local bookInventoryToolNames = {
+	MagazineCover = "Japan Life — Weekly Magazine",
+	Newspaper = "Morning Sun Newspaper",
+	TokyoTimesNewspaper = "Tokyo Times",
+	MainichiNewspaper = "Mainichi News",
 }
 local legacyStoreNames = {
 	"Land1PlayerProgress_v1",
@@ -20,8 +29,14 @@ local legacyStoreNames = {
 local freshStartReady = false
 local saveLocks = {}
 local yenSaveLocks = {}
+local bookInventorySaveLocks = {}
+local bookInventorySaveAllowed = {}
+local bookInventorySaveScheduled = {}
+local bookInventoryConnections = {}
+local playerDataLoadStarted = {}
 local resettingUsers = {}
 local firstPlotClaimBonusGranted = {}
+local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
 local tutorialStageOrder = {
 	NotStarted = 0,
 	Cleaning = 1,
@@ -32,7 +47,8 @@ local tutorialStageOrder = {
 	ComputerReached = 6,
 	BooksDelivered = 7,
 	BookCollected = 8,
-	Completed = 9,
+	CustomerCheckout = 9,
+	Completed = 10,
 }
 
 local setTutorialStageEvent = ReplicatedStorage:FindFirstChild("SetCleaningTutorialStage")
@@ -41,10 +57,17 @@ if not setTutorialStageEvent then
 	setTutorialStageEvent.Name = "SetCleaningTutorialStage"
 	setTutorialStageEvent.Parent = ReplicatedStorage
 end
+local tutorialCompletionEvent = ReplicatedStorage:FindFirstChild("TutorialCompletionCelebration")
+if not tutorialCompletionEvent then
+	tutorialCompletionEvent = Instance.new("RemoteEvent")
+	tutorialCompletionEvent.Name = "TutorialCompletionCelebration"
+	tutorialCompletionEvent.Parent = ReplicatedStorage
+end
 
 local function advanceTutorialStage(player, completed)
 	if type(completed) ~= "string" or tutorialStageOrder[completed] == nil
-		or player:GetAttribute("Land1ProgressReady") ~= true then
+		or player:GetAttribute("Land1ProgressReady") ~= true
+		or ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") ~= true then
 		return false
 	end
 	local currentStage = player:GetAttribute("CleaningTutorialStage")
@@ -59,7 +82,8 @@ local function advanceTutorialStage(player, completed)
 		BuildMode = {Cleanup1 = true, Cleanup2 = true, Cleanup3 = true},
 		BooksDelivered = {ComputerReached = true},
 		BookCollected = {BooksDelivered = true},
-		Completed = {BookCollected = true},
+		CustomerCheckout = {BookCollected = true},
+		Completed = {CustomerCheckout = true},
 	}
 	if allowedPreviousStages[completed] and not allowedPreviousStages[completed][currentStage] then
 		return false
@@ -118,28 +142,43 @@ local function advanceTutorialStage(player, completed)
 		if not hasTutorialBook then
 			return false
 		end
-	elseif completed == "Completed" then
+	elseif completed == "CustomerCheckout" or completed == "Completed" then
 		local land = Workspace:FindFirstChild("LandLayout")
 		local claimedPlotNumber = player:GetAttribute("ClaimedPlot")
 		local plot = land and claimedPlotNumber ~= nil
 			and land:FindFirstChild("Land1Plot" .. tostring(claimedPlotNumber))
+		if not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then
+			return false
+		end
 		local placedFurniture = plot and plot:FindFirstChild("PlacedFurniture")
-		local hasPlacedTutorialBook = false
-		if placedFurniture then
-			for _, descendant in ipairs(placedFurniture:GetDescendants()) do
-				if descendant:GetAttribute("IsPlacedShelfBook") == true
-					and descendant:GetAttribute("ShelfBookSource") == "Newspaper" then
-					hasPlacedTutorialBook = true
-					break
+		if completed == "CustomerCheckout" then
+			local hasPlacedTutorialBook = false
+			if placedFurniture then
+				for _, descendant in ipairs(placedFurniture:GetDescendants()) do
+					if descendant:GetAttribute("IsPlacedShelfBook") == true
+						and descendant:GetAttribute("ShelfBookSource") == "Newspaper" then
+						hasPlacedTutorialBook = true
+						break
+					end
 				end
 			end
-		end
-		if not hasPlacedTutorialBook then
+			if not hasPlacedTutorialBook or not placedFurniture
+				or not placedFurniture:FindFirstChild("Checkout Counter") then
+				return false
+			end
+		elseif player:GetAttribute("TutorialCustomerPaid") ~= true then
 			return false
 		end
 	end
+	if completed == "CustomerCheckout" then
+		player:SetAttribute("TutorialCustomerPaid", false)
+		player:SetAttribute("TutorialCustomerHasBook", false)
+	end
 	player:SetAttribute("CleaningTutorialStage", completed)
 	player:SetAttribute("CleaningTutorialCompleted", completed == "Completed")
+	if completed == "Completed" then
+		tutorialCompletionEvent:FireClient(player)
+	end
 	if tutorialStageOrder[completed] >= tutorialStageOrder.ComputerReached then
 		local ok, err = pcall(function()
 			tutorialStore:UpdateAsync(tostring(player.UserId), function(savedStage)
@@ -169,8 +208,11 @@ end)
 local resetTutorialProgressFunction = Instance.new("BindableFunction")
 resetTutorialProgressFunction.Name = "ResetCleaningTutorialProgress"
 resetTutorialProgressFunction.OnInvoke = function(player)
-	player:SetAttribute("CleaningTutorialCompleted", false)
-	player:SetAttribute("CleaningTutorialStage", "NotStarted")
+	local tutorialsEnabled = ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") == true
+	player:SetAttribute("CleaningTutorialCompleted", not tutorialsEnabled)
+	player:SetAttribute("CleaningTutorialStage", if tutorialsEnabled then "NotStarted" else "Completed")
+	player:SetAttribute("TutorialCustomerPaid", false)
+	player:SetAttribute("TutorialCustomerHasBook", false)
 	local ok, err = pcall(function()
 		tutorialStore:RemoveAsync(tostring(player.UserId))
 	end)
@@ -181,12 +223,18 @@ resetTutorialProgressFunction.OnInvoke = function(player)
 	return true
 end
 resetTutorialProgressFunction.Parent = ReplicatedStorage
-local function clearLegacyStore(storeName)
+local function clearLegacyStore(storeName, rhyzeeelUserId)
 	local store = DataStoreService:GetDataStore(storeName)
 	local pages = store:ListKeysAsync(nil, 100)
 	while true do
 		for _, keyInfo in ipairs(pages:GetCurrentPage()) do
-			store:RemoveAsync(keyInfo.KeyName)
+			local value = store:GetAsync(keyInfo.KeyName)
+			local ownerUserId = if type(value) == "table"
+				then tonumber(value.UserId or value.OwnerUserId)
+				else tonumber(value)
+			if keyInfo.KeyName ~= tostring(rhyzeeelUserId) and ownerUserId ~= rhyzeeelUserId then
+				store:RemoveAsync(keyInfo.KeyName)
+			end
 		end
 		if pages.IsFinished then
 			break
@@ -195,33 +243,158 @@ local function clearLegacyStore(storeName)
 	end
 end
 
-task.spawn(function()
-	local markerOk, resetComplete = pcall(function()
-		return resetMarkerStore:GetAsync("Complete")
+local progressResetMarkerKey = "AllPlayerProgressExceptRhyzeeel_v1"
+local progressResetLeaseSeconds = 900
+local progressResetJobId = if game.JobId ~= "" then game.JobId
+	else tostring(game.PlaceId) .. ":" .. tostring(os.time()) .. ":" .. tostring(math.random(1, 1000000000))
+local playerProgressStoreNames = {
+	"Land1PlayerProgress_v2",
+	"Land1PlayerYen_v1",
+	"Land1CleaningTutorial_v1",
+	"Land1PlayerBookInventory_v1",
+	"Land1CleanedStarterItems_v1",
+	"Land1PlacedFurniture_v1",
+	"Land1PlayerPlots_v2",
+	"BookCategoryUnlocks_v2",
+}
+
+local function updateProgressResetLease()
+	local result = resetMarkerStore:UpdateAsync(progressResetMarkerKey, function(current)
+		if type(current) == "table" and current.JobId == progressResetJobId then
+			return {
+				State = "InProgress",
+				JobId = progressResetJobId,
+				LeaseUntil = os.time() + progressResetLeaseSeconds,
+			}
+		end
+		return current
 	end)
-	if markerOk and resetComplete == true then
-		freshStartReady = true
+	if type(result) ~= "table" or result.JobId ~= progressResetJobId then
+		error("Lost the one-time player progress reset lock.")
+	end
+end
+
+local function acquireProgressResetLock()
+	while true do
+		local result = resetMarkerStore:UpdateAsync(progressResetMarkerKey, function(current)
+			if current == "Complete" then
+				return current
+			end
+			if type(current) ~= "table" or (tonumber(current.LeaseUntil) or 0) <= os.time()
+				or current.JobId == progressResetJobId then
+				return {
+					State = "InProgress",
+					JobId = progressResetJobId,
+					LeaseUntil = os.time() + progressResetLeaseSeconds,
+				}
+			end
+			return current
+		end)
+		if result == "Complete" then
+			return false
+		end
+		if type(result) == "table" and result.JobId == progressResetJobId then
+			return true
+		end
+		task.wait(5)
+	end
+end
+
+local function visitStoreKeys(store, callback)
+	local pages = store:ListKeysAsync(nil, 100)
+	while true do
+		updateProgressResetLease()
+		for _, keyInfo in ipairs(pages:GetCurrentPage()) do
+			callback(keyInfo.KeyName)
+		end
+		if pages.IsFinished then
+			break
+		end
+		pages:AdvanceToNextPageAsync()
+	end
+end
+
+local function clearPlayerStoreExceptRhyzeeel(storeName, rhyzeeelUserId)
+	local store = DataStoreService:GetDataStore(storeName)
+	local protectedKey = tostring(rhyzeeelUserId)
+	visitStoreKeys(store, function(key)
+		if key ~= protectedKey then
+			store:RemoveAsync(key)
+		end
+	end)
+end
+
+local function resetPlotOwnersExceptRhyzeeel(rhyzeeelUserId)
+	local ownerStore = DataStoreService:GetDataStore("Land1PlotOwners_v2")
+	visitStoreKeys(ownerStore, function(key)
+		ownerStore:UpdateAsync(key, function(current)
+			local ownerUserId = if type(current) == "table"
+				then tonumber(current.UserId or current.OwnerUserId)
+				else tonumber(current)
+			if ownerUserId == rhyzeeelUserId then
+				return current
+			end
+			return {UserId = 0, Name = ""}
+		end)
+	end)
+end
+
+local function resetAllPlayerProgressOnce(rhyzeeelUserId)
+	if not acquireProgressResetLock() then
 		return
 	end
+	for _, storeName in ipairs(playerProgressStoreNames) do
+		clearPlayerStoreExceptRhyzeeel(storeName, rhyzeeelUserId)
+	end
+	resetPlotOwnersExceptRhyzeeel(rhyzeeelUserId)
 
-	local allLegacyDataCleared = true
-	for _, storeName in ipairs(legacyStoreNames) do
-		local clearOk, clearError = pcall(clearLegacyStore, storeName)
-		if not clearOk then
-			allLegacyDataCleared = false
-			warn("Could not clear legacy player data store " .. storeName .. ":", clearError)
+	local legacyMarkerOk, legacyResetComplete = pcall(function()
+		return resetMarkerStore:GetAsync("Complete")
+	end)
+	if not legacyMarkerOk then
+		error("Could not check the legacy progress reset marker: " .. tostring(legacyResetComplete))
+	end
+	if legacyResetComplete ~= true then
+		for _, storeName in ipairs(legacyStoreNames) do
+			clearLegacyStore(storeName, rhyzeeelUserId)
 		end
+		resetMarkerStore:SetAsync("Complete", true)
 	end
 
-	if allLegacyDataCleared then
-		local markerSaved, markerError = pcall(function()
-			resetMarkerStore:SetAsync("Complete", true)
+	local result = resetMarkerStore:UpdateAsync(progressResetMarkerKey, function(current)
+		if type(current) == "table" and current.JobId == progressResetJobId then
+			return "Complete"
+		end
+		return current
+	end)
+	if result ~= "Complete" then
+		error("Could not mark the one-time player progress reset as complete.")
+	end
+end
+
+task.spawn(function()
+	local userIdOk, rhyzeeelUserId = pcall(function()
+		return Players:GetUserIdFromNameAsync("rhyzeeel")
+	end)
+	while not userIdOk do
+		warn("Could not resolve rhyzeeel while preparing the one-time player progress reset:", rhyzeeelUserId)
+		task.wait(30)
+		userIdOk, rhyzeeelUserId = pcall(function()
+			return Players:GetUserIdFromNameAsync("rhyzeeel")
 		end)
-		if not markerSaved then
-			warn("Could not save the fresh-start reset marker; legacy data may be checked again next server start:", markerError)
-		end
 	end
+
+	while true do
+		local resetOk, resetError = pcall(resetAllPlayerProgressOnce, rhyzeeelUserId)
+		if resetOk then
+			break
+		end
+		warn("Could not complete the one-time player progress reset:", resetError)
+		task.wait(30)
+	end
+
 	freshStartReady = true
+	ReplicatedStorage:SetAttribute("PlayerProgressResetReady", true)
 end)
 
 local function normalizeProgress(value)
@@ -283,7 +456,7 @@ local function saveProgress(userId, progress)
 end
 
 local function saveYen(userId, yen)
-	if resettingUsers[userId] then
+	if yen == nil or resettingUsers[userId] then
 		return
 	end
 	while yenSaveLocks[userId] do
@@ -313,13 +486,161 @@ local function saveYen(userId, yen)
 	end
 end
 
+local function getPlayerBookInventory(player)
+	local sources = {}
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	for _, container in pairs({backpack, player.Character}) do
+		if container then
+			for _, child in ipairs(container:GetChildren()) do
+				local sourceName = if child:IsA("Tool") then child:GetAttribute("BookSourcePart") else nil
+				if child:IsA("Tool") and child:GetAttribute("IsBook") == true
+					and type(sourceName) == "string"
+					and bookInventoryToolNames[sourceName] then
+					table.insert(sources, sourceName)
+					if #sources >= bookInventoryMaxTools then
+						return sources
+					end
+				end
+			end
+		end
+	end
+	return sources
+end
+
+local function saveBookInventory(player)
+	local userId = player.UserId
+	if not bookInventorySaveAllowed[userId] or resettingUsers[userId] then
+		return false
+	end
+	while bookInventorySaveLocks[userId] do
+		task.wait()
+		if resettingUsers[userId] then
+			return false
+		end
+	end
+	if resettingUsers[userId] then
+		return false
+	end
+	bookInventorySaveLocks[userId] = true
+	local sources = getPlayerBookInventory(player)
+	local ok, err = pcall(function()
+		bookInventoryStore:SetAsync(tostring(userId), sources)
+	end)
+	bookInventorySaveLocks[userId] = nil
+	if not ok then
+		warn("Could not save book inventory for user " .. tostring(userId) .. ":", err)
+	end
+	return ok
+end
+
+local function queueBookInventorySave(player)
+	local userId = player.UserId
+	if bookInventorySaveScheduled[userId] or not bookInventorySaveAllowed[userId] then
+		return
+	end
+	bookInventorySaveScheduled[userId] = true
+	task.delay(0.5, function()
+		bookInventorySaveScheduled[userId] = nil
+		if player.Parent then
+			task.spawn(saveBookInventory, player)
+		end
+	end)
+end
+
+local function watchBookInventory(player)
+	local connections = {}
+	local watchedContainers = {}
+	local function watchContainer(container)
+		if not container or watchedContainers[container] then
+			return
+		end
+		watchedContainers[container] = true
+		table.insert(connections, container.ChildAdded:Connect(function(child)
+			if child:IsA("Tool") then
+				queueBookInventorySave(player)
+			end
+		end))
+		table.insert(connections, container.ChildRemoved:Connect(function(child)
+			if child:IsA("Tool") then
+				queueBookInventorySave(player)
+			end
+		end))
+	end
+	watchContainer(player:FindFirstChildOfClass("Backpack"))
+	watchContainer(player.Character)
+	table.insert(connections, player.ChildAdded:Connect(function(child)
+		if child:IsA("Backpack") then
+			watchContainer(child)
+		end
+	end))
+	table.insert(connections, player.CharacterAdded:Connect(watchContainer))
+	bookInventoryConnections[player.UserId] = connections
+end
+
+local function loadBookInventory(player)
+	local userId = player.UserId
+	local ok, savedSources = pcall(function()
+		return bookInventoryStore:GetAsync(tostring(userId))
+	end)
+	if not ok then
+		warn("Could not load book inventory for " .. player.Name .. "; inventory will be session-only if storage is unavailable.")
+		return false
+	end
+	local backpack = player:WaitForChild("Backpack", 30)
+	local assets = ReplicatedStorage:WaitForChild("ShelfBookAssets", 30)
+	if not backpack or not assets then
+		warn("Could not restore book inventory for " .. player.Name .. ": backpack or book assets were unavailable.")
+		return false
+	end
+
+	local toolCount = 0
+	for _, container in pairs({backpack, player.Character}) do
+		if container then
+			for _, child in ipairs(container:GetChildren()) do
+				if child:IsA("Tool") then
+					toolCount += 1
+				end
+			end
+		end
+	end
+	if type(savedSources) == "table" then
+		for _, sourceName in ipairs(savedSources) do
+			local toolName = if type(sourceName) == "string" then bookInventoryToolNames[sourceName] else nil
+			local source = if toolName then assets:FindFirstChild(sourceName) else nil
+			if toolCount >= bookInventoryMaxTools then
+				break
+			end
+			if toolName and source and source:IsA("BasePart") then
+				local toolOk, tool = pcall(BookCarry.makeTool, source, toolName)
+				if toolOk and tool then
+					tool:SetAttribute("BookSourcePart", sourceName)
+					tool.Parent = backpack
+					toolCount += 1
+				else
+					warn("Could not restore " .. toolName .. " for " .. player.Name .. ":", tool)
+					return false
+				end
+			elseif toolName then
+				warn("Could not find book asset " .. sourceName .. " while restoring " .. player.Name .. "'s inventory.")
+				return false
+			end
+		end
+	end
+	bookInventorySaveAllowed[userId] = true
+	return true
+end
+
 local function resetPlayerProgress(player)
 	local userId = player.UserId
+	local wasProgressReady = player:GetAttribute("Land1ProgressReady") == true
 	resettingUsers[userId] = true
+	if wasProgressReady then
+		player:SetAttribute("Land1ProgressReady", false)
+	end
 	player:SetAttribute("Land1SpaceProgress", 0)
-	player:SetAttribute("Yen", 0)
+	player:SetAttribute("Yen", startingYen)
 	firstPlotClaimBonusGranted[userId] = false
-	while saveLocks[userId] or yenSaveLocks[userId] do
+	while saveLocks[userId] or yenSaveLocks[userId] or bookInventorySaveLocks[userId] do
 		task.wait()
 	end
 	saveLocks[userId] = true
@@ -339,10 +660,9 @@ local function resetPlayerProgress(player)
 	local yenOk, yenError
 	for attempt = 1, 3 do
 		yenOk, yenError = pcall(function()
-			yenStore:UpdateAsync(tostring(userId), function(current)
-				local currentRecord = type(current) == "table" and current or {}
+			yenStore:UpdateAsync(tostring(userId), function()
 				return {
-					Balance = 0,
+					Balance = startingYen,
 					FirstPlotClaimBonusGranted = false,
 				}
 			end)
@@ -354,10 +674,37 @@ local function resetPlayerProgress(player)
 			task.wait(1)
 		end
 	end
+	local inventoryOk, inventoryError
+	for attempt = 1, 3 do
+		inventoryOk, inventoryError = pcall(function()
+			bookInventoryStore:RemoveAsync(tostring(userId))
+		end)
+		if inventoryOk then
+			break
+		end
+		if attempt < 3 then
+			task.wait(1)
+		end
+	end
+	if inventoryOk then
+		for _, container in pairs({player:FindFirstChildOfClass("Backpack"), player.Character}) do
+			if container then
+				for _, child in ipairs(container:GetChildren()) do
+					if child:IsA("Tool") and child:GetAttribute("IsBook") == true then
+						child:Destroy()
+					end
+				end
+			end
+		end
+	end
 	saveLocks[userId] = nil
 	yenSaveLocks[userId] = nil
+	bookInventorySaveAllowed[userId] = inventoryOk
 	resettingUsers[userId] = nil
-	if not progressOk or not yenOk then
+	if wasProgressReady then
+		player:SetAttribute("Land1ProgressReady", true)
+	end
+	if not progressOk or not yenOk or not inventoryOk then
 		local errors = {}
 		if not progressOk then
 			warn("Could not reset plot progress for " .. player.Name .. " after 3 attempts:", progressError)
@@ -366,6 +713,10 @@ local function resetPlayerProgress(player)
 		if not yenOk then
 			warn("Could not reset Yen for " .. player.Name .. " after 3 attempts:", yenError)
 			table.insert(errors, "Yen: " .. tostring(yenError))
+		end
+		if not inventoryOk then
+			warn("Could not reset book inventory for " .. player.Name .. " after 3 attempts:", inventoryError)
+			table.insert(errors, "book inventory: " .. tostring(inventoryError))
 		end
 		return false, table.concat(errors, " | ")
 	end
@@ -441,11 +792,16 @@ local function queueYenSave(player)
 end
 
 local function loadPlayerProgress(player)
+	if playerDataLoadStarted[player.UserId] then
+		return
+	end
+	playerDataLoadStarted[player.UserId] = true
 	player:SetAttribute("Land1ProgressReady", false)
 	while player.Parent and not freshStartReady do
 		task.wait()
 	end
 	if not player.Parent then
+		playerDataLoadStarted[player.UserId] = nil
 		return
 	end
 	local ok, savedProgress = pcall(function()
@@ -453,6 +809,8 @@ local function loadPlayerProgress(player)
 	end)
 	if not ok then
 		warn("Could not load plot progress for " .. player.Name .. "; progress will be session-only if storage is unavailable.")
+		savedProgress = 0
+	elseif savedProgress == nil then
 		savedProgress = 0
 	end
 	local tutorialOk, savedTutorialStage = pcall(function()
@@ -469,45 +827,27 @@ local function loadPlayerProgress(player)
 		warn("Could not load Yen for " .. player.Name .. "; Yen will be session-only if storage is unavailable.")
 		savedYen = nil
 	end
-	local yenBalance = type(savedYen) == "table" and normalizeYen(savedYen.Balance) or 0
+	local yenBalance = if type(savedYen) == "table" and savedYen.Balance ~= nil
+		then normalizeYen(savedYen.Balance) else startingYen
 	firstPlotClaimBonusGranted[player.UserId] = type(savedYen) == "table" and savedYen.FirstPlotClaimBonusGranted == true or false
-	local joinBonus = usernameYenJoinBonuses[string.lower(player.Name)]
-	local shouldSaveYenAfterLoad = false
-	if joinBonus then
-		local grantOk, grantRecord = pcall(function()
-			return yenStore:UpdateAsync(tostring(player.UserId), function(current)
-				local record = type(current) == "table" and current or {}
-				local balance = record.Balance == nil and yenBalance or normalizeYen(record.Balance)
-				return {
-					Balance = normalizeYen(balance + joinBonus),
-					FirstPlotClaimBonusGranted = record.FirstPlotClaimBonusGranted == true,
-				}
-			end)
-		end)
-		if grantOk and type(grantRecord) == "table" then
-			yenBalance = normalizeYen(grantRecord.Balance)
-		else
-			yenBalance = normalizeYen(yenBalance + joinBonus)
-			shouldSaveYenAfterLoad = true
-			warn("Could not persist the Yen join bonus for " .. player.Name .. "; granting it for this server session:", grantRecord)
-		end
-	end
 	player:SetAttribute("Land1SpaceProgress", normalizeProgress(savedProgress))
-	local tutorialStage = if tutorialStageOrder[savedTutorialStage] ~= nil
+	local tutorialStage = if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") ~= true
+		then "Completed"
+		elseif tutorialStageOrder[savedTutorialStage] ~= nil
 		and tutorialStageOrder[savedTutorialStage] >= tutorialStageOrder.ComputerReached
 		then savedTutorialStage else "NotStarted"
+	player:SetAttribute("TutorialCustomerHasBook", false)
 	player:SetAttribute("CleaningTutorialStage", tutorialStage)
 	player:SetAttribute("CleaningTutorialCompleted", tutorialStage == "Completed")
 	player:SetAttribute("Yen", yenBalance)
+	loadBookInventory(player)
+	watchBookInventory(player)
 	player:GetAttributeChangedSignal("Land1SpaceProgress"):Connect(function()
 		queueProgressSave(player)
 	end)
 	player:GetAttributeChangedSignal("Yen"):Connect(function()
 		queueYenSave(player)
 	end)
-	if shouldSaveYenAfterLoad then
-		task.spawn(saveYen, player.UserId, yenBalance)
-	end
 	player:SetAttribute("Land1ProgressReady", true)
 end
 
@@ -515,6 +855,14 @@ Players.PlayerAdded:Connect(loadPlayerProgress)
 Players.PlayerRemoving:Connect(function(player)
 	saveProgress(player.UserId, player:GetAttribute("Land1SpaceProgress"))
 	saveYen(player.UserId, player:GetAttribute("Yen"))
+	saveBookInventory(player)
+	for _, connection in ipairs(bookInventoryConnections[player.UserId] or {}) do
+		connection:Disconnect()
+	end
+	bookInventoryConnections[player.UserId] = nil
+	bookInventorySaveAllowed[player.UserId] = nil
+	bookInventorySaveScheduled[player.UserId] = nil
+	playerDataLoadStarted[player.UserId] = nil
 end)
 
 for _, player in ipairs(Players:GetPlayers()) do
@@ -525,6 +873,7 @@ game:BindToClose(function()
 	for _, player in ipairs(Players:GetPlayers()) do
 		task.spawn(saveProgress, player.UserId, player:GetAttribute("Land1SpaceProgress"))
 		task.spawn(saveYen, player.UserId, player:GetAttribute("Yen"))
+		task.spawn(saveBookInventory, player)
 	end
 	task.wait(2)
 end)

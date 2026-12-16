@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local cleanedStarterItemsStore = DataStoreService:GetDataStore("Land1CleanedStarterItems_v1")
 local plotBuildStore = DataStoreService:GetDataStore("Land1PlacedFurniture_v1")
+local startingPlotStore = DataStoreService:GetDataStore("Land1StartingPlot_v1")
 local cleanedStarterItemsByUserId = {}
 local persistPlotBuild
 
@@ -61,13 +62,8 @@ end
 local origin = land:GetAttribute("LandOrigin")
 local plot1Center = land:GetAttribute("Plot1Center")
 local plotBoundaryX = land:GetAttribute("PlotBoundaryX")
-local portalPosition = land:GetAttribute("FurnituresPortalPosition")
-assert(typeof(origin) == "Vector3" and typeof(plot1Center) == "Vector3" and typeof(plotBoundaryX) == "number" and typeof(portalPosition) == "Vector3", "Land1 layout is missing Furnitures placement data")
+assert(typeof(origin) == "Vector3" and typeof(plot1Center) == "Vector3" and typeof(plotBoundaryX) == "number", "Land1 layout is missing Furnitures placement data")
 
-local oldPortal = land:FindFirstChild("Land1ToFurnituresPortal")
-if oldPortal then
-	oldPortal:Destroy()
-end
 local oldFurnitureLand = Workspace:FindFirstChild("Furnitures")
 if oldFurnitureLand then
 	oldFurnitureLand:Destroy()
@@ -1024,7 +1020,6 @@ if tokyoTimesNewspaper and tokyoTimesNewspaper:IsA("BasePart") then
 		end
 	end
 end
-
 local mainichiNewsModel = periodicalsNewspaper:Clone()
 mainichiNewsModel.Name = "Mainichi News Newspaper"
 mainichiNewsModel.Parent = bookProductsArea
@@ -1158,116 +1153,6 @@ local function isFurnitureShowroomArea(area)
 	return area == furnitureLand or area == bookProductsArea
 end
 
-local portalFrameColor = Color3.fromRGB(255, 180, 225)
-local portalGlowColor = Color3.fromRGB(255, 85, 190)
-local portalTriggerSize = Vector3.new(3, 6, 6)
-
-local function makePortal(parent, name, position, destination, maxDistance)
-	local model = Instance.new("Model")
-	model.Name = name
-	model.Parent = parent
-
-	local trigger = Instance.new("Part")
-	trigger.Name = "TeleportTrigger"
-	trigger.Anchored = true
-	trigger.CanCollide = false
-	trigger.Transparency = 1
-	trigger.Size = portalTriggerSize
-	trigger.Position = position + Vector3.new(0, trigger.Size.Y / 2, 0)
-	trigger.Parent = model
-
-	for _, zOffset in ipairs({-1.1, 1.1}) do
-		local post = Instance.new("Part")
-		post.Name = "PortalFramePost"
-		post.Anchored = true
-		post.CanCollide = false
-		post.Size = Vector3.new(0.55, 6, 0.4)
-		post.Position = position + Vector3.new(0, 3, zOffset * 2.5)
-		post.Material = Enum.Material.SmoothPlastic
-		post.Color = portalFrameColor
-		post.Parent = model
-	end
-
-	local top = Instance.new("Part")
-	top.Name = "PortalFrameTop"
-	top.Anchored = true
-	top.CanCollide = false
-	top.Size = Vector3.new(0.55, 0.5, 5.9)
-	top.Position = position + Vector3.new(0, 6.25, 0)
-	top.Material = Enum.Material.SmoothPlastic
-	top.Color = portalFrameColor
-	top.Parent = model
-
-	local field = Instance.new("Part")
-	field.Name = "PortalField"
-	field.Anchored = true
-	field.CanCollide = false
-	field.CanTouch = false
-	field.CanQuery = false
-	field.Size = Vector3.new(0.18, 6, 5.1)
-	field.Position = position + Vector3.new(0, 3, 0)
-	field.Material = Enum.Material.Neon
-	field.Color = portalGlowColor
-	field.Transparency = 0.42
-	field.Parent = model
-
-	local label = Instance.new("BillboardGui")
-	label.Name = "PortalName"
-	label.Adornee = top
-	label.Size = UDim2.fromOffset(280, 56)
-	label.StudsOffset = Vector3.new(0, 2, 0)
-	label.MaxDistance = maxDistance
-	label.AlwaysOnTop = true
-	label.Parent = model
-
-	local textLabel = Instance.new("TextLabel")
-	textLabel.BackgroundTransparency = 1
-	textLabel.Size = UDim2.fromScale(1, 1)
-	textLabel.Font = Enum.Font.GothamBold
-	textLabel.Text = destination
-	textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	textLabel.TextScaled = true
-	textLabel.TextStrokeColor3 = Color3.fromRGB(82, 28, 64)
-	textLabel.TextStrokeTransparency = 0.12
-	textLabel.Parent = label
-
-	return model, trigger
-end
-
-local portal, portalBase = makePortal(land, "Land1ToFurnituresPortal", portalPosition, "FURNITURES", 35)
-
--- Share a cooldown across both portals so arriving at the opposite portal cannot
--- immediately send the player back again.
-local teleporting = {}
-local inPortal = {}
-portalBase.Touched:Connect(function(hit)
-	local character = hit:FindFirstAncestorOfClass("Model")
-	local player = character and Players:GetPlayerFromCharacter(character)
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if not player or not humanoid or humanoid.Health <= 0 then
-		return
-	end
-	if inPortal[player] or teleporting[player] then
-		return
-	end
-	inPortal[player] = true
-	teleporting[player] = true
-	task.delay(0.2, function()
-		if inPortal[player] and teleporting[player] then
-			character:PivotTo(CFrame.new(floor.Position + Vector3.new(0, floor.Size.Y / 2 + 4, 0)))
-		end
-		inPortal[player] = nil
-		task.delay(1.5, function() teleporting[player] = nil end)
-	end)
-end)
-portalBase.TouchEnded:Connect(function(hit)
-	local character = hit:FindFirstAncestorOfClass("Model")
-	local player = character and Players:GetPlayerFromCharacter(character)
-	if player then
-		inPortal[player] = nil
-	end
-end)
-
 -- Rotate the area's compass so its DOWN edge points toward Land1 (+X).
 local furnitureOrientation = CFrame.Angles(0, math.rad(90), 0)
 local floatingTextMaxDistance = 200
@@ -1372,7 +1257,7 @@ local function bindWindowSlideAnimation(windowModel)
 	end
 	windowModel:SetAttribute("Open", false)
 	windowModel:SetAttribute("OpenSide", nil)
-	local function openWindow(hit, requestedSide)
+	local function openWindow(hit, requestedSide, isCustomer)
 		local player
 		local ancestor = hit
 		while ancestor and not player do
@@ -1382,7 +1267,8 @@ local function bindWindowSlideAnimation(windowModel)
 			ancestor = ancestor.Parent
 		end
 		local now = os.clock()
-		if not player or now - lastTouchTime < 0.9 then
+		if not isCustomer and (not player or now - lastTouchTime < 0.9
+			or windowModel:GetAttribute("CustomerUsingDoor")) then
 			return
 		end
 		lastTouchTime = now
@@ -1434,6 +1320,27 @@ local function bindWindowSlideAnimation(windowModel)
 		windowModel:SetAttribute("Open", false)
 		windowModel:SetAttribute("OpenSide", nil)
 	end
+	local openForCustomer = Instance.new("BindableFunction")
+	openForCustomer.Name = "OpenForCustomer"
+	-- Placed clones bind their own callbacks. Cloning a BindableFunction
+	-- would leave an unbound duplicate that never returns from Invoke.
+	openForCustomer.Archivable = false
+	openForCustomer.OnInvoke = function(rootPart, requestedSide)
+		if isOpen then
+			return true
+		end
+		openWindow(rootPart, requestedSide, true)
+		return isOpen
+	end
+	openForCustomer.Parent = windowModel
+	local closeForCustomer = Instance.new("BindableFunction")
+	closeForCustomer.Name = "CloseForCustomer"
+	closeForCustomer.Archivable = false
+	closeForCustomer.OnInvoke = function()
+		closeWindowForMoveCallbacks[windowModel](true)
+		return true
+	end
+	closeForCustomer.Parent = windowModel
 
 	for _, descendant in ipairs(windowModel:GetDescendants()) do
 		if descendant:IsA("BasePart") then
@@ -1497,38 +1404,6 @@ local function makeWindowSlideOnTouch(windowModel, movableParts, movingSide, sli
 	end
 	bindWindowSlideAnimation(windowModel)
 end
-
--- Return portal: sends players back to Land1's portal.
-local returnPortal, returnBase = makePortal(furnitureLand, "FurnituresToLand1Portal", floor.Position + Vector3.new(0, floor.Size.Y / 2, 0), "NEIGHBOURHOOD", 200)
-
-local inReturnPortal = {}
-returnBase.Touched:Connect(function(hit)
-	local character = hit:FindFirstAncestorOfClass("Model")
-	local player = character and Players:GetPlayerFromCharacter(character)
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if not player or not humanoid or humanoid.Health <= 0 then
-		return
-	end
-	if inReturnPortal[player] or teleporting[player] then
-		return
-	end
-	inReturnPortal[player] = true
-	teleporting[player] = true
-	task.delay(0.2, function()
-		if inReturnPortal[player] and teleporting[player] then
-			character:PivotTo(CFrame.new(portalPosition + Vector3.new(0, 4, 0)))
-		end
-		inReturnPortal[player] = nil
-		task.delay(1.5, function() teleporting[player] = nil end)
-	end)
-end)
-returnBase.TouchEnded:Connect(function(hit)
-	local character = hit:FindFirstAncestorOfClass("Model")
-	local player = character and Players:GetPlayerFromCharacter(character)
-	if player then
-		inReturnPortal[player] = nil
-	end
-end)
 
 local directions = {
 	{Text = "UP  â†‘", Offset = Vector3.new(0, 10, -39)},
@@ -1744,7 +1619,65 @@ local monitorX, monitorZ = 1.5, 0.48
 addCashRegisterPart("MonitorStandBase", Vector3.new(0.72, 0.06, 0.42), Vector3.new(monitorX, 2.64, monitorZ), registerDarkColor, Enum.Material.SmoothPlastic)
 addCashRegisterPart("MonitorStandNeck", Vector3.new(0.14, 0.38, 0.14), Vector3.new(monitorX, 2.85, monitorZ), registerTrimColor, Enum.Material.Metal)
 addCashRegisterPart("MonitorFrame", Vector3.new(1.65, 1.15, 0.12), Vector3.new(monitorX, 3.57, monitorZ), registerDarkColor, Enum.Material.SmoothPlastic)
-addCashRegisterPart("MonitorScreen", Vector3.new(1.45, 0.93, 0.025), Vector3.new(monitorX, 3.57, monitorZ + 0.073), Color3.fromRGB(100, 158, 185), Enum.Material.SmoothPlastic, 0, false)
+local checkoutMonitorScreen = addCashRegisterPart(
+	"MonitorScreen",
+	Vector3.new(1.45, 0.93, 0.025),
+	Vector3.new(monitorX, 3.57, monitorZ + 0.073),
+	Color3.fromRGB(100, 158, 185),
+	Enum.Material.SmoothPlastic,
+	0,
+	false
+)
+local checkoutMonitorSurface = Instance.new("SurfaceGui")
+checkoutMonitorSurface.Name = "CheckoutMonitorSurface"
+checkoutMonitorSurface.Face = Enum.NormalId.Back
+checkoutMonitorSurface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+checkoutMonitorSurface.PixelsPerStud = 180
+checkoutMonitorSurface.LightInfluence = 0
+checkoutMonitorSurface.Parent = checkoutMonitorScreen
+
+local checkoutMonitorDisplay = Instance.new("Frame")
+checkoutMonitorDisplay.Name = "MonitorDisplay"
+checkoutMonitorDisplay.Size = UDim2.fromScale(1, 1)
+checkoutMonitorDisplay.BackgroundColor3 = Color3.fromRGB(12, 22, 25)
+checkoutMonitorDisplay.BorderSizePixel = 0
+checkoutMonitorDisplay.Parent = checkoutMonitorSurface
+
+local checkoutMonitorHeader = Instance.new("TextLabel")
+checkoutMonitorHeader.Name = "CheckoutMonitorHeader"
+checkoutMonitorHeader.Position = UDim2.fromScale(0.04, 0.08)
+checkoutMonitorHeader.Size = UDim2.new(0.92, 0, 0.24, 0)
+checkoutMonitorHeader.BackgroundTransparency = 1
+checkoutMonitorHeader.Font = Enum.Font.GothamBold
+checkoutMonitorHeader.Text = "TOTAL"
+checkoutMonitorHeader.TextColor3 = Color3.fromRGB(190, 218, 202)
+checkoutMonitorHeader.TextScaled = true
+checkoutMonitorHeader.TextXAlignment = Enum.TextXAlignment.Left
+checkoutMonitorHeader.Parent = checkoutMonitorDisplay
+
+local checkoutMonitorTotal = Instance.new("TextLabel")
+checkoutMonitorTotal.Name = "CheckoutMonitorTotal"
+checkoutMonitorTotal.Position = UDim2.fromScale(0.04, 0.31)
+checkoutMonitorTotal.Size = UDim2.new(0.92, 0, 0.45, 0)
+checkoutMonitorTotal.BackgroundTransparency = 1
+checkoutMonitorTotal.Font = Enum.Font.GothamBold
+checkoutMonitorTotal.Text = utf8.char(165) .. "0"
+checkoutMonitorTotal.TextColor3 = Color3.fromRGB(152, 255, 190)
+checkoutMonitorTotal.TextScaled = true
+checkoutMonitorTotal.TextXAlignment = Enum.TextXAlignment.Left
+checkoutMonitorTotal.Parent = checkoutMonitorDisplay
+
+local checkoutMonitorStatus = Instance.new("TextLabel")
+checkoutMonitorStatus.Name = "CheckoutMonitorStatus"
+checkoutMonitorStatus.Position = UDim2.fromScale(0.04, 0.79)
+checkoutMonitorStatus.Size = UDim2.new(0.92, 0, 0.16, 0)
+checkoutMonitorStatus.BackgroundTransparency = 1
+checkoutMonitorStatus.Font = Enum.Font.GothamMedium
+checkoutMonitorStatus.Text = "READY"
+checkoutMonitorStatus.TextColor3 = Color3.fromRGB(190, 218, 202)
+checkoutMonitorStatus.TextScaled = true
+checkoutMonitorStatus.TextXAlignment = Enum.TextXAlignment.Left
+checkoutMonitorStatus.Parent = checkoutMonitorDisplay
 
 local registerAssetLoadOk, registerAssetLoadError = pcall(function()
 	local loadedAsset = AssetService:LoadAssetAsync(4633815418)
@@ -1965,24 +1898,12 @@ if productAreaComputerTop and productAreaComputerTop:IsA("BasePart") then
 end
 
 local floor1StarterItems = {
-	{ Name = "Trashcans1", Label = "Trash Cans", Offset = Vector3.new(-5, 0, 0) },
-	{ Name = "Dirt1", Label = "Dirt", Offset = Vector3.new(6, 0, -6) },
-	{ Name = "Trash1", Label = "Trash", Offset = Vector3.new(6, 0, 6) },
 }
 local floor2StarterItems = {
-	{ Name = "DirtyBasket", CleanKey = "Floor2DirtyBasket", Label = "Dirty Basket", ForwardFromGate = 4.45, AwayFromGate = 46 },
-	{ Name = "Dirt1", CleanKey = "Floor2Dirt1A", Label = "Dirt", ForwardFromGate = 12, AwayFromGate = 44 },
-	{ Name = "Dirt1", CleanKey = "Floor2Dirt1B", Label = "Dirt", ForwardFromGate = 10, AwayFromGate = 37 },
-	{ Name = "Dumpster2", CleanKey = "Floor2GarbageDump", Label = "Garbage Dump", ForwardFromGate = 20, AwayFromGate = 51, TargetSize = 12 },
 }
 local floor3StarterItems = {
-	{ Name = "Dumpster", CleanKey = "Floor3Dumpster", Label = "Dumpster", TouchTallWall = true, AwayFromGate = 3 },
-	{ Name = "Trash1", CleanKey = "Floor3Trash", Label = "Trash", ForwardFromGate = 44, AwayFromGate = 11 },
 }
 local floor4StarterItems = {
-	{ Name = "DirtyBasket", CleanKey = "Floor4DirtyBasket", Label = "Dirty Basket", ForwardFromGate = 40, AwayFromGate = 36 },
-	{ Name = "Dirt1", CleanKey = "Floor4Dirt", Label = "Dirt", ForwardFromGate = 52, AwayFromGate = 36 },
-	{ Name = "Trashcans1", CleanKey = "Floor4TrashCans", Label = "Trash Cans", ForwardFromGate = 45, AwayFromGate = 42 },
 }
 local cleanableStarterItems = {}
 for _, itemInfo in ipairs(floor1StarterItems) do
@@ -2761,14 +2682,14 @@ end
 setTallWallWindowOpening(tallWall, false)
 
 local function addSeamlessWoodGrain(wallPart)
-	local pixelsPerStud = 32
+	local pixelsPerStud = 12
 	local darkGrain = wallPart.Color:Lerp(Color3.fromRGB(105, 68, 43), 0.32)
 	local lightGrain = wallPart.Color:Lerp(Color3.fromRGB(255, 226, 190), 0.24)
 	local tileWidth = 2
 	local tileCount = math.max(1, math.ceil(wallPart.Size.X / tileWidth))
 	local boardsPerTile = 3
-	local strokesPerBoard = 4
-	local verticalSegments = 12
+	local strokesPerBoard = 2
+	local verticalSegments = 4
 	for _, face in ipairs({Enum.NormalId.Front, Enum.NormalId.Back}) do
 		local surfaceGui = Instance.new("SurfaceGui")
 		surfaceGui.Name = "SeamlessWoodGrain"
@@ -2814,7 +2735,7 @@ local function addSeamlessWoodGrain(wallPart)
 					local isDark = strokeIndex == 2 or strokeIndex == 4
 					local lineColor = if isDark then darkGrain else lightGrain
 					local lineTransparency = if isDark then 0.62 else 0.75
-					local lineWidth = if isDark then 0.018 else 0.011
+					local lineWidth = if isDark then 0.009 else 0.0055
 					for segmentIndex = 0, verticalSegments - 1 do
 						local y = segmentIndex / verticalSegments
 						local midY = y + 0.5 / verticalSegments
@@ -3925,6 +3846,8 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 	local placementBoundsSize = if itemName == "Sitting Cushion"
 		then Vector3.new(4, sourceBoundsSize.Y, 2)
 	elseif itemName == "Checkout Counter" then Vector3.new(6, sourceBoundsSize.Y, 8)
+	elseif itemName == "Single Wooden Shelf" then Vector3.new(2, sourceBoundsSize.Y, 4)
+	elseif itemName == "Double Wooden Shelf" then Vector3.new(2, sourceBoundsSize.Y, 6)
 	elseif itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then Vector3.new(4, sourceBoundsSize.Y, 0.1)
 		else sourceBoundsSize
 	local placementRotation = CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
@@ -3947,8 +3870,10 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		gridOriginX = furnitureFloor.Position.X - furnitureFloor.Size.X / 2
 		gridOriginZ = furnitureFloor.Position.Z - furnitureFloor.Size.Z / 2
 	else
-		gridOriginX = (tonumber(plot:GetAttribute("PlotCenterX")) or plot:GetPivot().Position.X) + 1
-		gridOriginZ = tonumber(plot:GetAttribute("PlotCenterZ")) or plot:GetPivot().Position.Z
+		local plotCenterX = tonumber(plot:GetAttribute("PlotCenterX")) or plot:GetPivot().Position.X
+		local plotCenterZ = tonumber(plot:GetAttribute("PlotCenterZ")) or plot:GetPivot().Position.Z
+		gridOriginX = plotCenterX - (tonumber(plot:GetAttribute("PlotWidth")) or 64) / 2
+		gridOriginZ = plotCenterZ - (tonumber(plot:GetAttribute("PlotDepth")) or 64) / 2
 	end
 	local wallOffsetX, wallOffsetZ
 	if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
@@ -4027,13 +3952,6 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 	local isWallItem = itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall"
 	local function isInsideBuildFloor(candidate, point)
 		local localPoint = candidate.CFrame:PointToObjectSpace(point)
-		local baseSize = candidate:GetAttribute("BaseBuildFloorSize")
-		local basePosition = candidate:GetAttribute("BaseBuildFloorPosition")
-		if not isWallItem and typeof(baseSize) == "Vector3" and typeof(basePosition) == "Vector3" then
-			local baseCenter = candidate.CFrame:PointToObjectSpace(Vector3.new(basePosition.X, candidate.Position.Y, basePosition.Z))
-			return math.abs(localPoint.X - baseCenter.X) <= baseSize.X / 2 + 0.01
-				and math.abs(localPoint.Z - baseCenter.Z) <= baseSize.Z / 2 + 0.01
-		end
 		return math.abs(localPoint.X) <= candidate.Size.X / 2
 			and math.abs(localPoint.Z) <= candidate.Size.Z / 2
 	end
@@ -4120,8 +4038,9 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			and (part.Name == "PlotWallBarrier" or part.Name == "PlotLowWallCourse"
 				or part.Name == "PlotLowWallJoint" or part.Name == "PlotWallJoint"
 				or part.Name == "PlotGateBarrier")
+		local isThinPlotDivider = isPlotBoundaryPart and (part.Size.X <= 0.11 or part.Size.Z <= 0.11)
 		local plotBoundaryOverlapAllowed = isPlotBoundaryPart
-			and (itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall")
+			and ((itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall") or isThinPlotDivider)
 		local wallOverlapAllowed = partOfWoodWall and itemName ~= "Checkout Counter"
 		local partOfMovingModel = movingModel ~= nil and part:IsDescendantOf(movingModel)
 		if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfWindow and not partOfDoor and not partOfTatamiFloor and not plotBoundaryOverlapAllowed
@@ -5247,6 +5166,115 @@ local function getLegacyPlotBuildFrame(plot)
 	return CFrame.new(plot:GetPivot().Position)
 end
 
+local startingPlotBuildData
+local startingPlotBuildUserId
+local startingPlotBuildRetryAt = 0
+local ensureDefaultStartingBooks
+local function isStartingPlotData(data)
+	return type(data) == "table" and data.Version == 2 and type(data.Models) == "table"
+end
+
+local function getStartingPlotBuildData()
+	if startingPlotBuildData then
+		return startingPlotBuildData
+	end
+	if os.clock() < startingPlotBuildRetryAt then
+		return nil
+	end
+	local snapshotOk, snapshot = pcall(function()
+		return startingPlotStore:GetAsync("Default")
+	end)
+	if not snapshotOk then
+		startingPlotBuildRetryAt = os.clock() + 30
+		warn("Could not load the saved Starting Plot:", snapshot)
+		return nil
+	end
+	if snapshot ~= nil then
+		if not isStartingPlotData(snapshot) then
+			startingPlotBuildRetryAt = os.clock() + 30
+			warn("The saved Starting Plot has an invalid format.")
+			return nil
+		end
+		if ensureDefaultStartingBooks(snapshot) then
+			local saveOk, savedSnapshot = pcall(function()
+				return startingPlotStore:UpdateAsync("Default", function(current)
+					if not isStartingPlotData(current) then
+						current = snapshot
+					end
+					ensureDefaultStartingBooks(current)
+					return current
+				end)
+			end)
+			if not saveOk then
+				startingPlotBuildRetryAt = os.clock() + 30
+				warn("Could not save the Default Starting Plot books:", savedSnapshot)
+				return nil
+			end
+			if not isStartingPlotData(savedSnapshot) then
+				startingPlotBuildRetryAt = os.clock() + 30
+				warn("The updated Default Starting Plot has an invalid format.")
+				return nil
+			end
+			snapshot = savedSnapshot
+		end
+		startingPlotBuildData = snapshot
+		return startingPlotBuildData
+	end
+
+	if not startingPlotBuildUserId then
+		local userIdOk, userId = pcall(function()
+			return Players:GetUserIdFromNameAsync("rhyzeeel")
+		end)
+		if not userIdOk then
+			startingPlotBuildRetryAt = os.clock() + 30
+			warn("Could not resolve the Starting Plot template user:", userId)
+			return nil
+		end
+		startingPlotBuildUserId = userId
+	end
+	local dataOk, data = pcall(function()
+		return plotBuildStore:GetAsync(tostring(startingPlotBuildUserId))
+	end)
+	if not dataOk then
+		startingPlotBuildRetryAt = os.clock() + 30
+		warn("Could not load the Starting Plot objects:", data)
+		return nil
+	end
+	if not isStartingPlotData(data) then
+		startingPlotBuildRetryAt = os.clock() + 30
+		warn("The Starting Plot template user has no version 2 saved plot build.")
+		return nil
+	end
+
+	local startingPlotSnapshot = {
+		Name = "Starting Plot",
+		Version = data.Version,
+		Models = data.Models,
+	}
+	ensureDefaultStartingBooks(startingPlotSnapshot)
+	local saveOk, savedSnapshot = pcall(function()
+		return startingPlotStore:UpdateAsync("Default", function(current)
+			if isStartingPlotData(current) then
+				ensureDefaultStartingBooks(current)
+				return current
+			end
+			return startingPlotSnapshot
+		end)
+	end)
+	if not saveOk then
+		startingPlotBuildRetryAt = os.clock() + 30
+		warn("Could not save the Starting Plot snapshot:", savedSnapshot)
+		return nil
+	end
+	if not isStartingPlotData(savedSnapshot) then
+		startingPlotBuildRetryAt = os.clock() + 30
+		warn("The saved Starting Plot snapshot has an invalid format.")
+		return nil
+	end
+	startingPlotBuildData = savedSnapshot
+	return startingPlotBuildData
+end
+
 local shelfBookSourceParts = {
 	MagazineCover = magazineCover,
 	Newspaper = newspaper,
@@ -5271,6 +5299,101 @@ local shelfBookCellWidth = 0.15
 local function getShelfBookCellCount(board)
 	local usableWidth = board.Size.Z - (board.Name == "Bottom" and 0.36 or 0)
 	return math.max(1, math.floor((usableWidth + 1e-4) / shelfBookCellWidth))
+end
+
+ensureDefaultStartingBooks = function(data)
+	if not isStartingPlotData(data) then return false end
+	local desiredCount = 20
+	local targetShelf
+	local targetCells
+	local missingCount
+	local hasMagazine
+	local hasNewspaper
+	for _, entry in ipairs(data.Models) do
+		if type(entry) ~= "table" or (entry.Name ~= "Single Wooden Shelf"
+			and entry.Name ~= "Double Wooden Shelf") then
+			continue
+		end
+		local sourceShelf = furnitureLand:FindFirstChild(entry.Name)
+		if not sourceShelf or not sourceShelf:IsA("Model") then continue end
+		local savedBooks = if type(entry.ShelfBooks) == "table" then entry.ShelfBooks else {}
+		local occupied = {}
+		for _, savedBook in ipairs(savedBooks) do
+			if type(savedBook) == "table" and type(savedBook.Board) == "string"
+				and type(savedBook.Cell) == "number" then
+				occupied[savedBook.Board .. ":" .. tostring(savedBook.Cell)] = true
+			end
+		end
+		local existingSources = {}
+		for _, savedBook in ipairs(savedBooks) do
+			if type(savedBook) == "table" and type(savedBook.Source) == "string" then
+				existingSources[savedBook.Source] = true
+			end
+		end
+		local bookCount = 0
+		for _, savedBook in ipairs(savedBooks) do
+			if type(savedBook) == "table"
+				and (savedBook.Source == "MagazineCover" or savedBook.Source == "Newspaper") then
+				bookCount += 1
+			end
+		end
+		local requiredCells = math.max(0, desiredCount - bookCount)
+		local availableCells = {}
+		for _, boardName in ipairs({"Bottom", "Shelf1"}) do
+			local board = sourceShelf:FindFirstChild(boardName, true)
+			if not board or not board:IsA("BasePart") then continue end
+			for cellIndex = 1, getShelfBookCellCount(board) do
+				if not occupied[boardName .. ":" .. tostring(cellIndex)] then
+					table.insert(availableCells, {Board = boardName, Cell = cellIndex})
+				end
+			end
+		end
+		if #availableCells >= requiredCells then
+			targetShelf = entry
+			targetCells = availableCells
+			missingCount = requiredCells
+			hasMagazine = existingSources.MagazineCover == true
+			hasNewspaper = existingSources.Newspaper == true
+			break
+		end
+	end
+	if not targetShelf or not targetCells then
+		warn("Could not stock 20 default magazine and newspaper books: no shelf has enough free cells.")
+		return false
+	end
+
+	local savedBooks = if type(targetShelf.ShelfBooks) == "table" then targetShelf.ShelfBooks else {}
+	for index = #targetCells, 2, -1 do
+		local randomIndex = math.random(index)
+		targetCells[index], targetCells[randomIndex] = targetCells[randomIndex], targetCells[index]
+	end
+	local sourcesToAdd = {}
+	if not hasMagazine then table.insert(sourcesToAdd, "MagazineCover") end
+	if not hasNewspaper then table.insert(sourcesToAdd, "Newspaper") end
+	local productSources = {"MagazineCover", "Newspaper"}
+	while #sourcesToAdd < missingCount do
+		table.insert(sourcesToAdd, productSources[math.random(#productSources)])
+	end
+	for index = 1, missingCount do
+		local cell = targetCells[index]
+		table.insert(savedBooks, {
+			Board = cell.Board,
+			Cell = cell.Cell,
+			Source = sourcesToAdd[index],
+		})
+	end
+	targetShelf.ShelfBooks = savedBooks
+	return missingCount > 0
+end
+
+local function getShelfBookCellCFrame(board, book, cellIndex)
+	local cellCount = getShelfBookCellCount(board)
+	local gridWidth = cellCount * shelfBookCellWidth
+	local localZ = -gridWidth / 2 + (cellIndex - 0.5) * shelfBookCellWidth
+	local localX = board.Size.X / 2 - 0.5
+	return board.CFrame
+		* CFrame.new(localX, board.Size.Y / 2 + book.Size.Y / 2, localZ)
+		* CFrame.Angles(0, math.rad(180), 0)
 end
 
 local function isShelfBookCellOccupied(shelf, boardName, cellIndex)
@@ -5319,12 +5442,7 @@ local function createPlacedShelfBook(shelf, boardName, cellIndex, sourceName)
 			descendant:Destroy()
 		end
 	end
-	local gridWidth = cellCount * shelfBookCellWidth
-	local localZ = -gridWidth / 2 + (cellIndex - 0.5) * shelfBookCellWidth
-	local localX = board.Size.X / 2 - 0.5
-	book.CFrame = board.CFrame
-		* CFrame.new(localX, board.Size.Y / 2 + book.Size.Y / 2, localZ)
-		* CFrame.Angles(0, math.rad(180), 0)
+	book.CFrame = getShelfBookCellCFrame(board, book, cellIndex)
 	book:SetAttribute("IsPlacedShelfBook", true)
 	book:SetAttribute("ShelfBookBoard", boardName)
 	book:SetAttribute("ShelfBookCell", cellIndex)
@@ -5340,6 +5458,64 @@ if not createShelfBookFunction then
 	createShelfBookFunction.Parent = ReplicatedStorage
 end
 createShelfBookFunction.OnInvoke = createPlacedShelfBook
+
+local restoreShelfBookFunction = ReplicatedStorage:FindFirstChild("RestorePlacedShelfBook")
+if not restoreShelfBookFunction then
+	restoreShelfBookFunction = Instance.new("BindableFunction")
+	restoreShelfBookFunction.Name = "RestorePlacedShelfBook"
+	restoreShelfBookFunction.Parent = ReplicatedStorage
+elseif not restoreShelfBookFunction:IsA("BindableFunction") then
+	error("RestorePlacedShelfBook must be a BindableFunction.")
+end
+
+restoreShelfBookFunction.OnInvoke = function(shelf, book, preferredBoardName, preferredCellIndex)
+	if typeof(shelf) ~= "Instance" or not shelf:IsA("Model")
+		or not shelf.Parent or not getCanonicalShelfName(shelf.Name) or typeof(book) ~= "Instance"
+		or not book:IsA("BasePart") or book.Parent ~= nil
+		or book:GetAttribute("IsPlacedShelfBook") ~= true then
+		return false
+	end
+
+	local function isValidShelfBookCell(board, cellIndex)
+		return type(cellIndex) == "number" and cellIndex == cellIndex
+			and math.abs(cellIndex) < math.huge and cellIndex % 1 == 0
+			and cellIndex >= 1 and cellIndex <= getShelfBookCellCount(board)
+	end
+
+	local function tryPlace(boardName, cellIndex)
+		if boardName ~= "Bottom" and boardName ~= "Shelf1" then
+			return false
+		end
+		local board = shelf:FindFirstChild(boardName, true)
+		if not board or not board:IsA("BasePart")
+			or not isValidShelfBookCell(board, cellIndex)
+			or isShelfBookCellOccupied(shelf, boardName, cellIndex) then
+			return false
+		end
+		book:SetAttribute("ShelfBookBoard", boardName)
+		book:SetAttribute("ShelfBookCell", cellIndex)
+		book.CFrame = getShelfBookCellCFrame(board, book, cellIndex)
+		book.Parent = shelf
+		return true
+	end
+
+	if type(preferredBoardName) == "string" and type(preferredCellIndex) == "number"
+		and tryPlace(preferredBoardName, preferredCellIndex) then
+		return true
+	end
+
+	for _, boardName in ipairs({"Bottom", "Shelf1"}) do
+		local board = shelf:FindFirstChild(boardName, true)
+		if board and board:IsA("BasePart") then
+			for cellIndex = 1, getShelfBookCellCount(board) do
+				if tryPlace(boardName, cellIndex) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
 
 local function restoreShelfBooks(shelf, savedBooks)
 	if type(savedBooks) ~= "table" then
@@ -5434,37 +5610,7 @@ persistPlotBuild = function(plot)
 	return ok
 end
 
-local function loadSavedPlotBuild(player, plot)
-	if not player or not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then
-		return false, "player does not own this plot"
-	end
-	local ok, savedModels = pcall(function()
-		return plotBuildStore:GetAsync(tostring(player.UserId))
-	end)
-	if not ok then
-		warn("Could not load the Build Mode plot for " .. player.Name .. ":", savedModels)
-		return false, tostring(savedModels)
-	end
-	if type(savedModels) ~= "table" then
-		return true
-	end
-	local modelEntries
-	if savedModels.Version == 2 and type(savedModels.Models) == "table" then
-		modelEntries = savedModels.Models
-	else
-		modelEntries = savedModels
-		local oldFrame = getLegacyPlotBuildFrame(plot)
-		local roadFacingFrame = getStablePlotBuildFrame(plot)
-		for _, entry in ipairs(modelEntries) do
-			if type(entry) == "table" and type(entry.Pivot) == "table" and #entry.Pivot == 12 then
-				local oldWorldPivot = oldFrame * CFrame.new(table.unpack(entry.Pivot))
-				entry.Pivot = {roadFacingFrame:ToObjectSpace(oldWorldPivot):GetComponents()}
-			end
-		end
-		pcall(function()
-			plotBuildStore:SetAsync(tostring(player.UserId), {Version = 2, Models = modelEntries})
-		end)
-	end
+local function restorePlotBuildEntries(plot, modelEntries, placedByUserId)
 	local placedFurniture = plot:FindFirstChild("PlacedFurniture")
 	if not placedFurniture then
 		placedFurniture = Instance.new("Folder")
@@ -5488,7 +5634,7 @@ local function loadSavedPlotBuild(player, plot)
 			if source:IsA("Model") then
 				local model = source:Clone()
 				model.Name = entry.Name
-				model:SetAttribute("PlacedByUserId", player.UserId)
+				model:SetAttribute("PlacedByUserId", placedByUserId)
 				model:SetAttribute("PlacedRotationY", tonumber(entry.RotationY) or 0)
 				model:SetAttribute("BuildSaveId", tostring(entry.Id or HttpService:GenerateGUID(false)))
 				applyPlacedObjectColor(model, tonumber(entry.ColorIndex) or 1)
@@ -5556,6 +5702,62 @@ local function loadSavedPlotBuild(player, plot)
 	return true
 end
 
+local function loadDefaultPlotBuild(plot)
+	if not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= 0 then
+		return false, "plot is not unclaimed"
+	end
+	local savedModels = getStartingPlotBuildData()
+	if not savedModels then
+		return false, "Starting Plot template is unavailable"
+	end
+	return restorePlotBuildEntries(plot, savedModels.Models, 0)
+end
+
+local function loadSavedPlotBuild(player, plot)
+	if not player or not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then
+		return false, "player does not own this plot"
+	end
+	local ok, savedModels = pcall(function()
+		return plotBuildStore:GetAsync(tostring(player.UserId))
+	end)
+	if not ok then
+		warn("Could not load the Build Mode plot for " .. player.Name .. ":", savedModels)
+		return false, tostring(savedModels)
+	end
+	local initializeFromDefault = savedModels == nil
+	if savedModels == nil then
+		savedModels = getStartingPlotBuildData()
+		if not savedModels then
+			return true
+		end
+	end
+	if type(savedModels) ~= "table" then
+		return true
+	end
+	local modelEntries
+	if savedModels.Version == 2 and type(savedModels.Models) == "table" then
+		modelEntries = savedModels.Models
+	else
+		modelEntries = savedModels
+		local oldFrame = getLegacyPlotBuildFrame(plot)
+		local roadFacingFrame = getStablePlotBuildFrame(plot)
+		for _, entry in ipairs(modelEntries) do
+			if type(entry) == "table" and type(entry.Pivot) == "table" and #entry.Pivot == 12 then
+				local oldWorldPivot = oldFrame * CFrame.new(table.unpack(entry.Pivot))
+				entry.Pivot = {roadFacingFrame:ToObjectSpace(oldWorldPivot):GetComponents()}
+			end
+		end
+		pcall(function()
+			plotBuildStore:SetAsync(tostring(player.UserId), {Version = 2, Models = modelEntries})
+		end)
+	end
+	local restored = restorePlotBuildEntries(plot, modelEntries, player.UserId)
+	if restored and initializeFromDefault then
+		persistPlotBuild(plot)
+	end
+	return restored
+end
+
 local function resetSavedPlotBuild(player)
 	if not player then
 		return false, "player is unavailable"
@@ -5595,6 +5797,7 @@ exposePlotBuildFunction("SaveSavedPlotBuild", function(player, plot)
 	return persistPlotBuild(plot)
 end)
 exposePlotBuildFunction("LoadSavedPlotBuild", loadSavedPlotBuild)
+exposePlotBuildFunction("LoadDefaultPlotBuild", loadDefaultPlotBuild)
 exposePlotBuildFunction("ResetSavedPlotBuild", resetSavedPlotBuild)
 
 local function playerCanEditPlot(plot, player)
@@ -5641,5 +5844,509 @@ game:BindToClose(function()
 		task.wait()
 	end
 end)
+
+local bikeAssetId = 10669419850
+local bikeLoadOk, bikeLoadError = pcall(function()
+	local loadedAsset = AssetService:LoadAssetAsync(bikeAssetId)
+	local japaneseBike
+	if loadedAsset:IsA("Model") then
+		japaneseBike = loadedAsset
+	else
+		japaneseBike = Instance.new("Model")
+		loadedAsset.Parent = japaneseBike
+	end
+	japaneseBike.Name = "Japanese Bike"
+
+	for _, descendant in ipairs(japaneseBike:GetDescendants()) do
+		if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
+			descendant:Destroy()
+		elseif descendant:IsA("BasePart") then
+			descendant.Anchored = true
+			descendant.CanCollide = false
+			descendant.CanTouch = false
+			descendant.CanQuery = false
+		end
+	end
+
+	if not japaneseBike:FindFirstChildWhichIsA("BasePart", true) then
+		error("Creator Store bike asset contains no visible parts")
+	end
+
+	local _, sourceSize = japaneseBike:GetBoundingBox()
+	local largestDimension = math.max(sourceSize.X, sourceSize.Y, sourceSize.Z)
+	if largestDimension <= 0 then
+		error("Creator Store bike asset has no measurable size")
+	end
+	local targetLargestDimension = 6
+	local bikeScaleFactor = targetLargestDimension / largestDimension
+	japaneseBike:ScaleTo(bikeScaleFactor)
+
+	local sourcePivot = japaneseBike:GetPivot()
+	local sourceBoundsCFrame, boundsSize = japaneseBike:GetBoundingBox()
+	local boundsRelativeToPivot = sourcePivot:ToObjectSpace(sourceBoundsCFrame)
+	local displayCollider = Instance.new("Part")
+	displayCollider.Name = "BikeDisplayCollider"
+	displayCollider.Size = boundsSize + Vector3.new(0.2, 0.2, 0.2)
+	displayCollider.CFrame = sourceBoundsCFrame
+	displayCollider.Transparency = 1
+	displayCollider.Anchored = true
+	displayCollider.CanCollide = true
+	displayCollider.CanTouch = false
+	displayCollider.CanQuery = true
+	displayCollider.Parent = japaneseBike
+
+	local overlapParams = OverlapParams.new()
+	overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+	overlapParams.FilterDescendantsInstances = {floor, furnitureGridFolder, japaneseBike}
+	overlapParams.RespectCanCollide = true
+	overlapParams.MaxParts = 1
+
+	local floorTopY = floor.Position.Y + floor.Size.Y / 2
+	local bikeOrientation = furnitureOrientation
+	local bikePlacement
+	local querySize = boundsSize + Vector3.new(0.5, 0.3, 0.5)
+	for radius = 0, 40, 10 do
+		for localX = -radius, radius, 10 do
+			for localZ = -radius, radius, 10 do
+				if radius > 0 and math.abs(localX) ~= radius and math.abs(localZ) ~= radius then
+					continue
+				end
+				local floorFrame = floor.CFrame
+					* CFrame.new(localX, floor.Size.Y / 2, localZ)
+					* bikeOrientation
+				local targetBounds = floorFrame * CFrame.new(0, boundsSize.Y / 2, 0)
+				if #Workspace:GetPartBoundsInBox(targetBounds, querySize, overlapParams) == 0 then
+					bikePlacement = targetBounds * boundsRelativeToPivot:Inverse()
+					break
+				end
+			end
+			if bikePlacement then break end
+		end
+		if bikePlacement then break end
+	end
+	if not bikePlacement then
+		warn("Could not find a clear display spot for the requested bike; placing it at the furniture floor center.")
+		local floorFrame = floor.CFrame * CFrame.new(0, floor.Size.Y / 2, 0) * bikeOrientation
+		local targetBounds = floorFrame * CFrame.new(0, boundsSize.Y / 2, 0)
+		bikePlacement = targetBounds * boundsRelativeToPivot:Inverse()
+	end
+
+	japaneseBike:PivotTo(bikePlacement)
+	japaneseBike.Parent = furnitureLand
+
+	local riderLoadOk, riderLoadError = pcall(function()
+		local riderUserId = Players:GetUserIdFromNameAsync("Arifureta31")
+		local description = Players:GetHumanoidDescriptionFromUserIdAsync(riderUserId)
+		local createOk, riderOrError = pcall(function()
+			return Players:CreateHumanoidModelFromDescriptionAsync(description, Enum.HumanoidRigType.R15)
+		end)
+		description:Destroy()
+		if not createOk then
+			error(riderOrError)
+		end
+
+		local rider = riderOrError
+		rider.Name = "Arifureta31BikeRider"
+		local humanoid = rider:FindFirstChildOfClass("Humanoid")
+		local root = rider:FindFirstChild("HumanoidRootPart")
+		if not humanoid or not root or not root:IsA("BasePart") then
+			rider:Destroy()
+			error("The Arifureta31 avatar rig is incomplete")
+		end
+		local waist = rider:FindFirstChild("Waist", true)
+		if waist and waist:IsA("Motor6D") then
+			waist.C0 *= CFrame.Angles(math.rad(-25), 0, 0)
+		else
+			warn("Could not bend the Arifureta31 rider forward; the R15 waist joint is missing")
+		end
+		humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		humanoid.AutoRotate = false
+		humanoid.WalkSpeed = 0
+		humanoid.JumpPower = 0
+
+		for _, descendant in ipairs(rider:GetDescendants()) do
+			if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
+				descendant:Destroy()
+			elseif descendant:IsA("BasePart") then
+				descendant.CanCollide = false
+				descendant.CanTouch = false
+				descendant.CanQuery = false
+				descendant.Massless = true
+			end
+		end
+
+		local bikeBoundsCFrame, bikeBoundsSize = japaneseBike:GetBoundingBox()
+		local bikeLength = math.max(bikeBoundsSize.X, bikeBoundsSize.Z)
+		local bikeForward = if bikeBoundsSize.X >= bikeBoundsSize.Z
+			then bikeBoundsCFrame.RightVector
+			else -bikeBoundsCFrame.LookVector
+		local saddlePart
+		for _, descendant in ipairs(japaneseBike:GetDescendants()) do
+			if descendant:IsA("BasePart") then
+				local name = string.lower(descendant.Name)
+				if name == "seat" or name == "saddle" or name == "bikeseat" then
+					saddlePart = descendant
+					break
+				end
+			end
+		end
+
+		local seatSize = Vector3.new(1.2, 0.2, 0.8) * (targetLargestDimension / 4.5)
+		local seatPosition
+		if saddlePart then
+			seatPosition = saddlePart.Position + Vector3.new(
+				0,
+				saddlePart.Size.Y / 2 - seatSize.Y / 2 + 0.02,
+				0
+			)
+		else
+			seatPosition = bikeBoundsCFrame.Position
+				- bikeForward * (bikeLength * 0.16)
+				+ Vector3.new(0, -bikeBoundsSize.Y / 2 + bikeBoundsSize.Y * 0.72 - seatSize.Y / 2, 0)
+		end
+
+		local riderSeat = Instance.new("Seat")
+		riderSeat.Name = "Arifureta31BikeSeat"
+		riderSeat.Size = seatSize
+		riderSeat.CFrame = CFrame.lookAt(seatPosition, seatPosition + bikeForward)
+		riderSeat.Transparency = 1
+		riderSeat.Anchored = true
+		riderSeat.CanCollide = false
+		riderSeat.CanTouch = true
+		riderSeat.CanQuery = false
+		riderSeat.Parent = japaneseBike
+
+		local animator = humanoid:FindFirstChildOfClass("Animator")
+		if not animator then
+			animator = Instance.new("Animator")
+			animator.Parent = humanoid
+		end
+		local sitAnimation = Instance.new("Animation")
+		sitAnimation.AnimationId = "rbxassetid://2506281703"
+		local animationOk, sitTrack = pcall(function()
+			return animator:LoadAnimation(sitAnimation)
+		end)
+		sitAnimation:Destroy()
+		if not animationOk then
+			warn("Could not load the bike rider sitting animation:", sitTrack)
+		else
+			sitTrack.Priority = Enum.AnimationPriority.Action
+			sitTrack.Looped = true
+		end
+
+		rider.Parent = furnitureLand
+		local riderStart = seatPosition + Vector3.new(0, 3, 0)
+		rider:PivotTo(CFrame.lookAt(riderStart, riderStart + bikeForward))
+		riderSeat:Sit(humanoid)
+		task.wait()
+		if animationOk and riderSeat.Occupant == humanoid then
+			sitTrack:Play()
+		end
+		local bikeSide = bikeForward:Cross(Vector3.yAxis).Unit
+		local bikeBottomY = bikeBoundsCFrame.Position.Y - bikeBoundsSize.Y / 2
+		local gripAttachments = {}
+		local gripParts = {}
+		local handlebarPart
+		for _, descendant in ipairs(japaneseBike:GetDescendants()) do
+			local name = string.lower(descendant.Name)
+			if descendant:IsA("Attachment")
+				and (string.find(name, "grip", 1, true) or string.find(name, "handle", 1, true)) then
+				table.insert(gripAttachments, descendant.WorldPosition)
+			elseif descendant:IsA("BasePart") then
+				local isHandlePart = string.find(name, "handle", 1, true)
+					and not string.find(name, "bar", 1, true)
+					and not string.find(name, "stem", 1, true)
+				if string.find(name, "grip", 1, true) or isHandlePart then
+					table.insert(gripParts, descendant.Position)
+				elseif not handlebarPart and string.find(name, "handlebar", 1, true) then
+					handlebarPart = descendant
+				end
+			end
+		end
+		local function orderHandleTargets(targets)
+			table.sort(targets, function(left, right)
+				return (left - bikeBoundsCFrame.Position):Dot(bikeSide)
+					< (right - bikeBoundsCFrame.Position):Dot(bikeSide)
+			end)
+			return targets[1], targets[#targets]
+		end
+		local leftHandlePosition
+		local rightHandlePosition
+		if #gripAttachments >= 2 then
+			leftHandlePosition, rightHandlePosition = orderHandleTargets(gripAttachments)
+		elseif #gripParts >= 2 then
+			leftHandlePosition, rightHandlePosition = orderHandleTargets(gripParts)
+		elseif handlebarPart then
+			local halfWidth = math.abs(handlebarPart.CFrame.RightVector:Dot(bikeSide)) * handlebarPart.Size.X / 2
+				+ math.abs(handlebarPart.CFrame.UpVector:Dot(bikeSide)) * handlebarPart.Size.Y / 2
+				+ math.abs(handlebarPart.CFrame.LookVector:Dot(bikeSide)) * handlebarPart.Size.Z / 2
+			leftHandlePosition = handlebarPart.Position - bikeSide * halfWidth * 0.85
+			rightHandlePosition = handlebarPart.Position + bikeSide * halfWidth * 0.85
+		else
+			local handlebarCenter = seatPosition + bikeForward * (bikeLength * 0.2)
+			handlebarCenter = Vector3.new(
+				handlebarCenter.X,
+				bikeBottomY + bikeBoundsSize.Y * 0.88,
+				handlebarCenter.Z
+			)
+			local handSpacing = math.clamp(math.min(bikeBoundsSize.X, bikeBoundsSize.Z) * 0.36, 0.35, 0.7)
+			leftHandlePosition = handlebarCenter - bikeSide * handSpacing
+			rightHandlePosition = handlebarCenter + bikeSide * handSpacing
+		end
+		local handlebarCenter = (leftHandlePosition + rightHandlePosition) / 2
+		local handInset = math.clamp(bikeLength * 0.025, 0.12, 0.2)
+		local leftTowardCenter = handlebarCenter - leftHandlePosition
+		local rightTowardCenter = handlebarCenter - rightHandlePosition
+		if leftTowardCenter.Magnitude > 0.001 then
+			leftHandlePosition += leftTowardCenter.Unit * handInset
+		end
+		if rightTowardCenter.Magnitude > 0.001 then
+			rightHandlePosition += rightTowardCenter.Unit * handInset
+		end
+		local function attachHandToHandle(handName, side)
+			local upperArm = rider:FindFirstChild(handName .. "UpperArm")
+			local hand = rider:FindFirstChild(handName .. "Hand")
+			if not upperArm or not hand then
+				warn("Could not place " .. handName .. " hand on the bike handle; avatar rig part is missing")
+				return
+			end
+			local target = Instance.new("Attachment")
+			target.Name = "Bike" .. handName .. "HandTarget"
+			local targetPosition = if side > 0 then rightHandlePosition else leftHandlePosition
+			target.Position = riderSeat.CFrame:PointToObjectSpace(targetPosition)
+			target.Parent = riderSeat
+			local handIK = Instance.new("IKControl")
+			handIK.Name = "Bike" .. handName .. "HandIK"
+			handIK.Type = Enum.IKControlType.Position
+			handIK.ChainRoot = upperArm
+			handIK.EndEffector = hand
+			handIK.Target = target
+			handIK.Weight = 1
+			handIK.SmoothTime = 0.12
+			handIK.Priority = 10
+			handIK.Parent = humanoid
+		end
+		attachHandToHandle("Right", 1)
+		attachHandToHandle("Left", -1)
+
+		local pedalParts = {}
+		for _, descendant in ipairs(japaneseBike:GetDescendants()) do
+			local name = string.lower(descendant.Name)
+			if descendant:IsA("BasePart")
+				and string.find(name, "pedal", 1, true)
+				and not string.find(name, "crank", 1, true) then
+				table.insert(pedalParts, descendant)
+			end
+		end
+		table.sort(pedalParts, function(left, right)
+			return (left.Position - bikeBoundsCFrame.Position):Dot(bikeSide)
+				< (right.Position - bikeBoundsCFrame.Position):Dot(bikeSide)
+		end)
+
+		local pedalPositions
+		if #pedalParts >= 2 then
+			pedalPositions = {
+				Left = pedalParts[1].Position + Vector3.new(0, pedalParts[1].Size.Y / 2 + 0.08, 0),
+				Right = pedalParts[#pedalParts].Position + Vector3.new(0, pedalParts[#pedalParts].Size.Y / 2 + 0.08, 0),
+			}
+		else
+			local pedalCenter = bikeBoundsCFrame.Position + bikeForward * (bikeLength * 0.02)
+			local pedalY = bikeBottomY + bikeBoundsSize.Y * 0.3
+			local pedalSpacing = math.clamp(math.min(bikeBoundsSize.X, bikeBoundsSize.Z) * 0.2, 0.22, 0.45)
+			local pedalOffset = math.clamp(bikeLength * 0.025, 0.12, 0.28)
+			pedalPositions = {
+				Left = Vector3.new(pedalCenter.X, pedalY, pedalCenter.Z)
+					- bikeForward * pedalOffset - bikeSide * pedalSpacing,
+				Right = Vector3.new(pedalCenter.X, pedalY, pedalCenter.Z)
+					+ bikeForward * pedalOffset + bikeSide * pedalSpacing,
+			}
+		end
+
+		local function attachFootToPedal(footName, side)
+			local upperLeg = rider:FindFirstChild(footName:gsub("Foot", "UpperLeg"))
+			local foot = rider:FindFirstChild(footName)
+			if not upperLeg or not foot then
+				warn("Could not place " .. footName .. " on the bike pedal; avatar rig part is missing")
+				return
+			end
+			local target = Instance.new("Attachment")
+			target.Name = "Bike" .. footName .. "Target"
+			target.Position = riderSeat.CFrame:PointToObjectSpace(pedalPositions[side])
+			target.Parent = riderSeat
+			local footIK = Instance.new("IKControl")
+			footIK.Name = "Bike" .. footName .. "IK"
+			footIK.Type = Enum.IKControlType.Position
+			footIK.ChainRoot = upperLeg
+			footIK.EndEffector = foot
+			footIK.Target = target
+			footIK.Weight = 1
+			footIK.SmoothTime = 0.12
+			footIK.Priority = 10
+			footIK.Parent = humanoid
+		end
+		attachFootToPedal("LeftFoot", "Left")
+		attachFootToPedal("RightFoot", "Right")
+		print("Loaded Arifureta31 as the Japanese Bike rider")
+	end)
+	if not riderLoadOk then
+		warn("Could not add Arifureta31 as the Japanese Bike rider:", riderLoadError)
+	end
+
+	local cartonLoadOk, cartonLoadError = pcall(function()
+		if not japaneseBookCarton or not japaneseBookCarton:IsA("Model") then
+			error("The Japanese book carton template is unavailable")
+		end
+		local carton = japaneseBookCarton:Clone()
+		carton.Name = "BikeRearCarton"
+		for _, descendant in ipairs(carton:GetDescendants()) do
+			if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
+				descendant:Destroy()
+			elseif descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.CanCollide = false
+				descendant.CanTouch = false
+				descendant.CanQuery = false
+			end
+		end
+
+		local bikeBoundsCFrame, bikeBoundsSize = japaneseBike:GetBoundingBox()
+		local bikeLength = math.max(bikeBoundsSize.X, bikeBoundsSize.Z)
+		local bikeForward = if bikeBoundsSize.X >= bikeBoundsSize.Z
+			then bikeBoundsCFrame.RightVector
+			else -bikeBoundsCFrame.LookVector
+		local cartonPivot = carton:GetPivot()
+		local cartonBoundsCFrame, cartonBoundsSize = carton:GetBoundingBox()
+		local cartonBoundsRelativeToPivot = cartonPivot:ToObjectSpace(cartonBoundsCFrame)
+		local bikeSeat = japaneseBike:FindFirstChild("Arifureta31BikeSeat", true)
+		if not bikeSeat or not bikeSeat:IsA("BasePart") then
+			bikeSeat = nil
+		end
+		for _, descendant in ipairs(japaneseBike:GetDescendants()) do
+			if not bikeSeat and descendant:IsA("BasePart") then
+				local name = string.lower(descendant.Name)
+				if name == "seat" or name == "saddle" or name == "bikeseat" then
+					bikeSeat = descendant
+				end
+			end
+		end
+
+		local cartonRearOffset = math.min(cartonBoundsSize.Z * 0.8, bikeLength * 0.3)
+		local cartonCenter
+		if bikeSeat then
+			local seatHalfHeight = math.abs(bikeSeat.CFrame.RightVector.Y) * bikeSeat.Size.X / 2
+				+ math.abs(bikeSeat.CFrame.UpVector.Y) * bikeSeat.Size.Y / 2
+				+ math.abs(bikeSeat.CFrame.LookVector.Y) * bikeSeat.Size.Z / 2
+			local seatProjection = (bikeSeat.Position - bikeBoundsCFrame.Position):Dot(bikeForward)
+			local cartonProjection = seatProjection - cartonRearOffset
+			cartonCenter = Vector3.new(
+				bikeBoundsCFrame.Position.X + bikeForward.X * cartonProjection,
+				bikeSeat.Position.Y + seatHalfHeight + cartonBoundsSize.Y / 2,
+				bikeBoundsCFrame.Position.Z + bikeForward.Z * cartonProjection
+			)
+		else
+			local bikeBottomY = bikeBoundsCFrame.Position.Y - bikeBoundsSize.Y / 2
+			local cartonProjection = -bikeLength * 0.3 - cartonRearOffset
+			cartonCenter = Vector3.new(
+				bikeBoundsCFrame.Position.X + bikeForward.X * cartonProjection,
+				bikeBottomY + bikeBoundsSize.Y * 0.62 + 0.12 + cartonBoundsSize.Y / 2,
+				bikeBoundsCFrame.Position.Z + bikeForward.Z * cartonProjection
+			)
+		end
+		local targetCartonBounds = CFrame.lookAt(cartonCenter, cartonCenter + bikeForward)
+		carton:PivotTo(targetCartonBounds * cartonBoundsRelativeToPivot:Inverse())
+		carton.Parent = japaneseBike
+	end)
+	if not cartonLoadOk then
+		warn("Could not place a carton on the back of the Japanese Bike:", cartonLoadError)
+	end
+
+	print("Loaded Japanese Bike asset " .. tostring(bikeAssetId))
+end)
+if not bikeLoadOk then
+	warn("Could not load Japanese Bike asset " .. tostring(bikeAssetId) .. ": " .. tostring(bikeLoadError))
+end
+local function findClearDonationSpawn(character)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root or not root:IsA("BasePart") then
+		return nil
+	end
+
+	local landLayout = Workspace:WaitForChild("LandLayout", 10)
+	local donationPlot = landLayout and landLayout:WaitForChild("DonationPlot", 10)
+	local donationFloor = donationPlot and donationPlot:WaitForChild("TunnelFloor", 10)
+	if not donationFloor or not donationFloor:IsA("BasePart") then
+		warn("Could not find the donation-area floor for rhyzeeel's spawn.")
+		return nil
+	end
+
+	local overlapParams = OverlapParams.new()
+	overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+	overlapParams.FilterDescendantsInstances = {donationFloor, character}
+	overlapParams.RespectCanCollide = true
+	overlapParams.MaxParts = 1
+
+	local maxRadius = math.max(0, math.min(donationFloor.Size.X / 2 - 3, donationFloor.Size.Z / 2 - 3))
+	for radius = 0, maxRadius, 5 do
+		for localX = -radius, radius, 5 do
+			for localZ = -radius, radius, 5 do
+				if radius > 0 and math.abs(localX) ~= radius and math.abs(localZ) ~= radius then
+					continue
+				end
+				local candidate = donationFloor.CFrame
+					* CFrame.new(
+						localX,
+						donationFloor.Size.Y / 2 + humanoid.HipHeight + root.Size.Y / 2,
+						localZ
+					)
+				if #Workspace:GetPartBoundsInBox(candidate, Vector3.new(4, 6, 4), overlapParams) == 0 then
+					return candidate
+				end
+			end
+		end
+	end
+
+	warn("Could not find a clear donation-area spawn for rhyzeeel; using the floor center.")
+	return donationFloor.CFrame
+		* CFrame.new(0, donationFloor.Size.Y / 2 + humanoid.HipHeight + root.Size.Y / 2, 0)
+end
+
+local function spawnRhyzeeelInDonationArea(player, character)
+	if string.lower(player.Name) ~= "rhyzeeel" then
+		return
+	end
+	task.defer(function()
+		local root = character:WaitForChild("HumanoidRootPart", 10)
+		if not root or player.Character ~= character or not character.Parent then
+			return
+		end
+		local spawnFrame = findClearDonationSpawn(character)
+		if not spawnFrame then
+			warn("Could not spawn rhyzeeel in the donation area because the character rig or floor is unavailable.")
+			return
+		end
+		local pivotToRoot = character:GetPivot():ToObjectSpace(root.CFrame)
+		character:PivotTo(spawnFrame * pivotToRoot:Inverse())
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end)
+end
+
+local function bindRhyzeeelSpawn(player)
+	if string.lower(player.Name) ~= "rhyzeeel" then
+		return
+	end
+	player.CharacterAdded:Connect(function(character)
+		spawnRhyzeeelInDonationArea(player, character)
+	end)
+	if player.Character then
+		spawnRhyzeeelInDonationArea(player, player.Character)
+	end
+end
+
+Players.PlayerAdded:Connect(bindRhyzeeelSpawn)
+for _, player in ipairs(Players:GetPlayers()) do
+	bindRhyzeeelSpawn(player)
+end
 
 print("Furnitures loaded.")

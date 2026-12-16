@@ -164,10 +164,30 @@ if not donationPromptEvent then
 	donationPromptEvent.Parent = ReplicatedStorage
 end
 
+local nearestLightPosition
+local nearestLightDistance = math.huge
+for _, descendant in ipairs(map:GetDescendants()) do
+	if descendant:IsA("PointLight") and descendant.Parent:IsA("BasePart") then
+		local lightPosition = descendant.Parent.Position
+		local offset = Vector2.new(
+			lightPosition.X - boardCFrame.Position.X,
+			lightPosition.Z - boardCFrame.Position.Z
+		)
+		if offset.Magnitude < nearestLightDistance then
+			nearestLightDistance = offset.Magnitude
+			nearestLightPosition = lightPosition
+		end
+	end
+end
+if not nearestLightPosition then
+	warn("Could not find a light to position the tip jar between it and the leaderboard.")
+	return
+end
+
 local tableCenter = Vector3.new(
-	spawnTunnelFloor.Position.X - halfWidth + 1.55,
+	(boardCFrame.Position.X + nearestLightPosition.X) / 2,
 	floorTopY,
-	spawnTunnelFloor.Position.Z
+	(boardCFrame.Position.Z + nearestLightPosition.Z) / 2
 )
 local tipTable = Instance.new("Model")
 tipTable.Name = "TipJarTable"

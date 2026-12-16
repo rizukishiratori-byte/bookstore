@@ -51,6 +51,10 @@ repeat
 	end
 until land and land:GetAttribute("Land1Ready") == true
 
+while ReplicatedStorage:GetAttribute("PlayerProgressResetReady") ~= true do
+	task.wait(0.25)
+end
+
 local plots = {}
 local owners = {}
 local playerClaims = {}
@@ -84,11 +88,6 @@ local function applySpaceProgress(plot, progress)
 		if spaceModel then
 			if step <= progress then
 				spaceModel:Destroy()
-			else
-				local prompt = spaceModel:FindFirstChild("SpaceInteractionPrompt", true)
-				if prompt then
-					prompt.Enabled = step == progress + 1
-				end
 			end
 		end
 	end
@@ -353,7 +352,8 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 		playerClaims[player.UserId] = plotNumber
 		player:SetAttribute("ClaimedPlot", plotNumber)
 		local firstClaimBonusGiven = tryGrantFirstPlotClaimYen(player)
-		if player:GetAttribute("CleaningTutorialCompleted") ~= true then
+		if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") == true
+			and player:GetAttribute("CleaningTutorialCompleted") ~= true then
 			task.delay(1, function()
 				if player.Parent and player:GetAttribute("ClaimedPlot") == plotNumber
 					and plot:GetAttribute("OwnerUserId") == player.UserId then
@@ -367,7 +367,7 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 		soundEvent:FireClient(player, "PlotClaimed")
 		local claimNotice = "Plot " .. plotNumber .. " successfully claimed"
 		if firstClaimBonusGiven then
-			claimNotice ..= " — +" .. yenSymbol .. "250 starter bonus"
+			claimNotice ..= " — +" .. yenSymbol .. "10,000 starter bonus"
 		end
 		noticeEvent:FireClient(player, claimNotice, 2.5)
 		busy[player.UserId] = nil
@@ -415,6 +415,35 @@ for plotNumber = 1, 6 do
 			end
 		end
 	end
+end
+
+local function applyDefaultPlotBuild(plotNumber, plot)
+	if (owners[plotNumber] or 0) ~= 0 then
+		return
+	end
+	local hook = ReplicatedStorage:FindFirstChild("LoadDefaultPlotBuild")
+		or ReplicatedStorage:WaitForChild("LoadDefaultPlotBuild", 30)
+	if not hook or not hook:IsA("BindableFunction") then
+		warn("Default plot build handler was not available for " .. plot.Name .. ".")
+		return
+	end
+	local ok, result, detail = pcall(function()
+		return hook:Invoke(plot)
+	end)
+	if not ok or result ~= true then
+		warn("Could not apply the default plot build to " .. plot.Name .. ":", if ok then detail else result)
+	end
+end
+
+for plotNumber, plot in pairs(plots) do
+	if (owners[plotNumber] or 0) == 0 then
+		applyDefaultPlotBuild(plotNumber, plot)
+	end
+	plot:GetAttributeChangedSignal("OwnerUserId"):Connect(function()
+		if (owners[plotNumber] or 0) == 0 then
+			task.defer(applyDefaultPlotBuild, plotNumber, plot)
+		end
+	end)
 end
 
 local function loadPlayerClaim(player)
@@ -585,12 +614,13 @@ resetProgressEvent.OnServerEvent:Connect(function(player)
 	local cleanedItemsResetOk, cleanedItemsResetError = invokeResetFunction("ResetSavedCleanedStarterItems")
 	local buildResetOk, buildResetError = invokeResetFunction("ResetSavedPlotBuild")
 	local tutorialResetOk, tutorialResetError = invokeResetFunction("ResetCleaningTutorialProgress")
+	local shopStatusResetOk, shopStatusResetError = invokeResetFunction("ResetPlayerShopStatus")
 	busy[player.UserId] = nil
 
 	if plotNumber then
 		soundEvent:FireClient(player, "PlotUnclaimed")
 	end
-	if progressResetOk and cleanedItemsResetOk and buildResetOk and tutorialResetOk then
+	if progressResetOk and cleanedItemsResetOk and buildResetOk and tutorialResetOk and shopStatusResetOk then
 		noticeEvent:FireClient(player, "Your progress was reset. You can start fresh.", 3)
 	else
 		local unclearedData = {}
@@ -605,6 +635,9 @@ resetProgressEvent.OnServerEvent:Connect(function(player)
 		end
 		if not tutorialResetOk then
 			table.insert(unclearedData, "tutorial progress: " .. tostring(tutorialResetError))
+		end
+		if not shopStatusResetOk then
+			table.insert(unclearedData, "store status: " .. tostring(shopStatusResetError))
 		end
 		noticeEvent:FireClient(player, "Reset incomplete. " .. table.concat(unclearedData, " | "), 6)
 	end

@@ -55,7 +55,8 @@ local function canPlayerUseCarton(player, carton)
 	if typeof(carton) == "Instance" and carton:IsA("Model")
 		and carton:IsDescendantOf(Workspace)
 		and carton:GetAttribute("IsDeliveryCarton") == true
-		and tonumber(carton:GetAttribute("DeliveryOwnerUserId")) == player.UserId then
+		and tonumber(carton:GetAttribute("DeliveryOwnerUserId")) == player.UserId
+		and carton:GetAttribute("DeliveryReceived") == true then
 		return true, true
 	end
 	return false, false
@@ -105,6 +106,9 @@ local function getTappedCell(base, hitPosition)
 end
 
 local function placeBookInCarton(player, carton, hitPosition)
+	if player:GetAttribute("Land1ProgressReady") ~= true then
+		return rejectPlacement(player, "Your inventory is still loading. Try again shortly.")
+	end
 	local canUseCarton, isDeliveryCarton = canPlayerUseCarton(player, carton)
 	if not canUseCarton or typeof(hitPosition) ~= "Vector3" then
 		return rejectPlacement(player, "Tap the carton to put your book inside.")
@@ -211,6 +215,10 @@ end
 placeBookInCartonEvent.OnServerEvent:Connect(placeBookInCarton)
 
 takeBookFromCarton = function(player, book)
+	if player:GetAttribute("Land1ProgressReady") ~= true then
+		bookPickupNoticeEvent:FireClient(player, "InventoryLoading")
+		return
+	end
 	local carton = getCarton()
 	if typeof(book) ~= "Instance" or not book:IsA("BasePart")
 		or not book.Parent or not book.Parent:IsA("Model")
@@ -223,6 +231,10 @@ takeBookFromCarton = function(player, book)
 		or tonumber(bookCarton:GetAttribute("DeliveryOwnerUserId")) ~= player.UserId
 		or tonumber(book:GetAttribute("DeliveryOwnerUserId")) ~= player.UserId))
 		or (not isDeliveryBook and bookCarton ~= carton) then
+		return
+	end
+	if isDeliveryBook and bookCarton:GetAttribute("DeliveryReceived") ~= true then
+		bookPickupNoticeEvent:FireClient(player, "DeliveryNotReceived")
 		return
 	end
 	local character = player.Character

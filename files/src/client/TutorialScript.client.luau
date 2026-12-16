@@ -8,16 +8,19 @@ local localPlayer = Players.LocalPlayer
 local tutorialEvent = ReplicatedStorage:WaitForChild("StartPlotCleaningTutorial")
 local resetTutorialEvent = ReplicatedStorage:WaitForChild("ResetPlotCleaningTutorial")
 local setTutorialStageEvent = ReplicatedStorage:WaitForChild("SetCleaningTutorialStage")
+local tutorialCompletionEvent = ReplicatedStorage:WaitForChild("TutorialCompletionCelebration")
 local tutorialHasStarted = false
 local buildModeTutorialStarted = false
 local tutorialGeneration = 0
 local activeTutorialBarrier
 local activeTutorialMessage
+local activeCustomerWaitMessage
 local playerControls
 local activeTutorialPlot
 local buttonInputStates
 local promptEnabledStates = setmetatable({}, { __mode = "k" })
 local tutorialPromptAllowlist = setmetatable({}, { __mode = "k" })
+local tutorialCompletionShown = false
 
 local function isTutorialPromptAllowed(prompt)
 	if tutorialPromptAllowlist[prompt] then
@@ -60,13 +63,14 @@ end)
 localPlayer:GetAttributeChangedSignal("CleaningTutorialActive"):Connect(updateTutorialPromptVisibility)
 
 local function showTutorialCompletion()
-	if localPlayer:GetAttribute("CleaningTutorialCompleted") ~= true then
+	if tutorialCompletionShown then
 		return
 	end
 	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
 	if not playerGui or playerGui:FindFirstChild("TutorialCompletionGui") then
 		return
 	end
+	tutorialCompletionShown = true
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "TutorialCompletionGui"
@@ -141,7 +145,11 @@ local function showTutorialCompletion()
 	end)
 end
 
-localPlayer:GetAttributeChangedSignal("CleaningTutorialCompleted"):Connect(showTutorialCompletion)
+tutorialCompletionEvent.OnClientEvent:Connect(function()
+	if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") == true then
+		showTutorialCompletion()
+	end
+end)
 
 local function allowOnlyTutorialButton(targetButton)
 	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
@@ -157,7 +165,9 @@ local function allowOnlyTutorialButton(targetButton)
 		buttonInputStates = {}
 	end
 	for _, descendant in ipairs(playerGui:GetDescendants()) do
-		if descendant:IsA("GuiButton") and buttonInputStates[descendant] == nil then
+		-- The catalog owns its Back controls across page changes and reopens.
+		if descendant:IsA("GuiButton") and not descendant:GetAttribute("CatalogBackButton")
+			and buttonInputStates[descendant] == nil then
 			buttonInputStates[descendant] = descendant.Active
 		end
 	end
@@ -224,6 +234,7 @@ local function resetTutorialState()
 	localPlayer:SetAttribute("CleaningTutorialCompleted", false)
 	localPlayer:SetAttribute("TutorialComputerCatalog", false)
 	localPlayer:SetAttribute("TutorialCushionLock", false)
+	localPlayer:SetAttribute("TutorialCustomerHasBook", false)
 	updateTutorialPromptVisibility()
 	restoreButtonInputs()
 	setPlayerMovementEnabled(true)
@@ -240,7 +251,7 @@ local function resetTutorialState()
 	for _, instance in ipairs(Workspace:GetDescendants()) do
 		if instance.Name == "FirstClaimCleanupArrow" or instance.Name == "TutorialComputerArrow"
 			or instance.Name == "TutorialButtonArrow" or instance.Name == "TutorialDeliveryCartonArrow"
-			or instance.Name == "TutorialBookShelfArrow" then
+			or instance.Name == "TutorialBookShelfArrow" or instance.Name == "TutorialCheckoutRegisterArrow" then
 			instance:Destroy()
 		end
 	end
@@ -252,12 +263,38 @@ local function resetTutorialState()
 		activeTutorialMessage:Destroy()
 		activeTutorialMessage = nil
 	end
+	if activeCustomerWaitMessage then
+		activeCustomerWaitMessage:Destroy()
+		activeCustomerWaitMessage = nil
+	end
 	for prompt in pairs(tutorialPromptAllowlist) do
 		tutorialPromptAllowlist[prompt] = nil
 	end
 end
 
-resetTutorialEvent.OnClientEvent:Connect(resetTutorialState)
+local function disableTutorialMode()
+	resetTutorialState()
+	localPlayer:SetAttribute("CleaningTutorialStage", "Completed")
+	localPlayer:SetAttribute("CleaningTutorialCompleted", true)
+end
+
+resetTutorialEvent.OnClientEvent:Connect(function()
+	if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") == true then
+		resetTutorialState()
+	else
+		disableTutorialMode()
+	end
+end)
+
+ReplicatedStorage:GetAttributeChangedSignal("CleaningTutorialsEnabled"):Connect(function()
+	if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") ~= true then
+		disableTutorialMode()
+	end
+end)
+
+if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") ~= true then
+	task.defer(disableTutorialMode)
+end
 
 local function createTutorialBarrier(plot)
 	local gateFrontX = tonumber(plot:GetAttribute("PlotGateFrontX"))
@@ -325,6 +362,23 @@ local function createTutorialMessage()
 	return screenGui
 end
 
+local function setCustomerWaitMessage(isVisible)
+	if not isVisible then
+		if activeCustomerWaitMessage then
+			activeCustomerWaitMessage:Destroy()
+			activeCustomerWaitMessage = nil
+		end
+		return
+	end
+	if not activeCustomerWaitMessage or not activeCustomerWaitMessage.Parent then
+		activeCustomerWaitMessage = createTutorialMessage()
+	end
+	local message = activeCustomerWaitMessage:FindFirstChild("TutorialInstruction", true)
+	if message and message:IsA("TextLabel") then
+		message.Text = "Wait for your first customer to arrive."
+	end
+end
+
 local function addComputerWorldArrow(plot)
 	localPlayer:SetAttribute("TutorialComputerCatalog", false)
 	local computer = plot:FindFirstChild("Computer Table", true)
@@ -358,7 +412,8 @@ end
 
 local function clearPostOrderTutorialArrows()
 	for _, instance in ipairs(Workspace:GetDescendants()) do
-		if instance.Name == "TutorialDeliveryCartonArrow" or instance.Name == "TutorialBookShelfArrow" then
+		if instance.Name == "TutorialDeliveryCartonArrow" or instance.Name == "TutorialBookShelfArrow"
+			or instance.Name == "TutorialCheckoutRegisterArrow" then
 			instance:Destroy()
 		end
 	end
@@ -404,10 +459,12 @@ end
 
 local function updatePostOrderTutorialArrows(plot)
 	clearPostOrderTutorialArrows()
+	local stage = localPlayer:GetAttribute("CleaningTutorialStage")
+	local customerHasBook = localPlayer:GetAttribute("TutorialCustomerHasBook") == true
+	setCustomerWaitMessage(stage == "CustomerCheckout" and not customerHasBook)
 	if not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= localPlayer.UserId then
 		return
 	end
-	local stage = localPlayer:GetAttribute("CleaningTutorialStage")
 	if stage == "BooksDelivered" then
 		for _, descendant in ipairs(plot:GetDescendants()) do
 			if descendant:IsA("Model") and descendant:GetAttribute("IsDeliveryCarton") == true
@@ -433,10 +490,19 @@ local function updatePostOrderTutorialArrows(plot)
 				return
 			end
 		end
+	elseif stage == "CustomerCheckout" and customerHasBook then
+		local placedFurniture = plot:FindFirstChild("PlacedFurniture")
+		local checkoutCounter = placedFurniture and placedFurniture:FindFirstChild("Checkout Counter")
+		if checkoutCounter and checkoutCounter:IsA("Model") then
+			addPostOrderArrow(checkoutCounter, "TutorialCheckoutRegisterArrow")
+		end
 	end
 end
 
 localPlayer:GetAttributeChangedSignal("CleaningTutorialStage"):Connect(function()
+	updatePostOrderTutorialArrows(activeTutorialPlot)
+end)
+localPlayer:GetAttributeChangedSignal("TutorialCustomerHasBook"):Connect(function()
 	updatePostOrderTutorialArrows(activeTutorialPlot)
 end)
 
@@ -557,8 +623,8 @@ local function startComputerCatalogTutorial()
 	if localPlayer:GetAttribute("TutorialComputerCatalog") ~= true then
 		return
 	end
-	local categoryButton = waitForVisibleButtonAny({"FreeUnlockButton", "OpenCategoryActionButton"})
-	if not categoryButton then
+	local catalogButton = waitForVisibleButton("CatalogHomeButton")
+	if not catalogButton then
 		return
 	end
 	local function guideCatalogSteps()
@@ -578,16 +644,23 @@ local function startComputerCatalogTutorial()
 			showButtonSpotlight(newspapersButton, guideCatalogSteps, true)
 		end
 	end
-	if categoryButton.Name == "FreeUnlockButton" then
-		showButtonSpotlight(categoryButton, function()
-			local openCategoryButton = waitForVisibleButton("OpenCategoryActionButton")
-			if openCategoryButton then
-				showButtonSpotlight(openCategoryButton, openNewspapersPage, true)
-			end
-		end, true)
-	else
-		showButtonSpotlight(categoryButton, openNewspapersPage, true)
+	local function guidePeriodicalsUnlock()
+		local categoryButton = waitForVisibleButtonAny({"FreeUnlockButton", "OpenCategoryActionButton"})
+		if not categoryButton then
+			return
+		end
+		if categoryButton.Name == "FreeUnlockButton" then
+			showButtonSpotlight(categoryButton, function()
+				local openCategoryButton = waitForVisibleButton("OpenCategoryActionButton")
+				if openCategoryButton then
+					showButtonSpotlight(openCategoryButton, openNewspapersPage, true)
+				end
+			end, true)
+		else
+			showButtonSpotlight(categoryButton, openNewspapersPage, true)
+		end
 	end
+	showButtonSpotlight(catalogButton, guidePeriodicalsUnlock, true)
 end
 
 localPlayer:GetAttributeChangedSignal("TutorialComputerCatalog"):Connect(function()
@@ -799,6 +872,10 @@ local function addBuildModeSpotlight(plot, tutorialBarrier, tutorialMessage)
 end
 
 local function startFloorOneTutorial(plot)
+	if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") ~= true then
+		disableTutorialMode()
+		return
+	end
 	if tutorialHasStarted then
 		return
 	end
@@ -812,7 +889,8 @@ local function startFloorOneTutorial(plot)
 		tutorialHasStarted = true
 		addComputerWorldArrow(plot)
 		return
-	elseif savedStage == "BooksDelivered" or savedStage == "BookCollected" or savedStage == "Completed" then
+	elseif savedStage == "BooksDelivered" or savedStage == "BookCollected"
+		or savedStage == "CustomerCheckout" or savedStage == "Completed" then
 		tutorialHasStarted = true
 		updatePostOrderTutorialArrows(plot)
 		return

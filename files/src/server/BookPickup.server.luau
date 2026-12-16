@@ -56,6 +56,10 @@ local function canPlayerTakeBook(player, displayPart, maximumDistance)
 	if not player:IsA("Player") or not displayPart:IsA("BasePart") or not displayPart.Parent then
 		return nil
 	end
+	if player:GetAttribute("Land1ProgressReady") ~= true then
+		noticeRemote:FireClient(player, "InventoryLoading")
+		return nil
+	end
 	local character = player.Character
 	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -75,86 +79,12 @@ local function canPlayerTakeBook(player, displayPart, maximumDistance)
 	return character, backpack
 end
 
-local function detachBookFromChest(tool, character)
-	local bookVisual = tool:FindFirstChild("BookVisual")
-	local chest = character and (character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso"))
-	local chestWeld = bookVisual and bookVisual:FindFirstChild("ChestBookWeld")
-	if chestWeld then
-		chestWeld:Destroy()
-	end
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local rightHandIK = humanoid and humanoid:FindFirstChild("BookRightHandIK")
-	if rightHandIK then
-		rightHandIK:Destroy()
-	end
-	local handTarget = chest and chest:FindFirstChild("BookRightHandTarget")
-	if handTarget then
-		handTarget:Destroy()
-	end
-	if bookVisual and bookVisual:IsA("BasePart") then
-		bookVisual.Anchored = true
-	end
-end
-
-local function attachBookToChest(tool, character)
-	local bookVisual = tool:FindFirstChild("BookVisual")
-	local chest = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
-	if not bookVisual or not bookVisual:IsA("BasePart") or not chest or not chest:IsA("BasePart") then
-		return
-	end
-	local existingWeld = bookVisual:FindFirstChild("ChestBookWeld")
-	if existingWeld then
-		existingWeld:Destroy()
-	end
-	bookVisual.Anchored = false
-	local frontOffset = chest.Size.Z / 2 + bookVisual.Size.Z / 2 + 0.70
-	bookVisual.CFrame = chest.CFrame * CFrame.new(0, 0.16, -frontOffset) *
-		CFrame.Angles(math.rad(-14), 0, 0) * CFrame.Angles(0, math.rad(180), 0)
-	local weld = Instance.new("WeldConstraint")
-	weld.Name = "ChestBookWeld"
-	weld.Part0 = chest
-	weld.Part1 = bookVisual
-	weld.Parent = bookVisual
-
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local rightUpperArm = character:FindFirstChild("RightUpperArm") or character:FindFirstChild("Torso")
-	local rightHand = character:FindFirstChild("RightHand") or character:FindFirstChild("Right Arm")
-	local holdPoint = bookVisual:FindFirstChild("RightHandHoldPoint")
-	if humanoid and rightUpperArm and rightHand and holdPoint and holdPoint:IsA("Attachment") then
-		local existingIK = humanoid:FindFirstChild("BookRightHandIK")
-		if existingIK then
-			existingIK:Destroy()
-		end
-		local existingTarget = chest:FindFirstChild("BookRightHandTarget")
-		if existingTarget then
-			existingTarget:Destroy()
-		end
-		local handTargetFrontOffset = chest.Size.Z / 2 + bookVisual.Size.Z / 2 + 0.67
-		local handTargetBookCFrame = chest.CFrame * CFrame.new(0, 0.16, -handTargetFrontOffset) *
-			CFrame.Angles(math.rad(-14), 0, 0) * CFrame.Angles(0, math.rad(180), 0)
-		local handTarget = Instance.new("Attachment")
-		handTarget.Name = "BookRightHandTarget"
-		handTarget.Position = chest.CFrame:PointToObjectSpace(
-			handTargetBookCFrame:PointToWorldSpace(holdPoint.Position)
-		)
-		handTarget.Parent = chest
-		local rightHandIK = Instance.new("IKControl")
-		rightHandIK.Name = "BookRightHandIK"
-		rightHandIK.Type = Enum.IKControlType.Position
-		rightHandIK.ChainRoot = rightUpperArm
-		rightHandIK.EndEffector = rightHand
-		rightHandIK.Target = handTarget
-		rightHandIK.Weight = 1
-		rightHandIK.SmoothTime = 0.12
-		rightHandIK.Priority = 10
-		rightHandIK.Parent = humanoid
-	end
-end
+local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
 
 local function updateCharacterBookDisplay(character)
 	for _, child in ipairs(character:GetChildren()) do
 		if child:IsA("Tool") and child:GetAttribute("IsBook") == true then
-			attachBookToChest(child, character)
+			BookCarry.attach(child, character)
 		end
 	end
 end
@@ -167,72 +97,11 @@ local function bindCharacter(character)
 	end)
 	character.ChildRemoved:Connect(function(child)
 		if child:IsA("Tool") and child:GetAttribute("IsBook") == true then
-			detachBookFromChest(child, character)
+			BookCarry.detach(child, character)
 			task.defer(updateCharacterBookDisplay, character)
 		end
 	end)
 	task.defer(updateCharacterBookDisplay, character)
-end
-
-local function makeBookTool(displayPart, toolName)
-	local tool = Instance.new("Tool")
-	tool.Name = toolName
-	tool.ToolTip = toolName
-	tool.RequiresHandle = false
-	tool.CanBeDropped = false
-	tool:SetAttribute("IsBook", true)
-	local lowerToolName = string.lower(toolName)
-	local bookSourcePart = displayPart:GetAttribute("ShelfBookSource") or displayPart.Name
-	if string.find(lowerToolName, "weekly magazine", 1, true) then
-		bookSourcePart = "MagazineCover"
-	elseif string.find(lowerToolName, "tokyo times", 1, true) then
-		bookSourcePart = "TokyoTimesNewspaper"
-	elseif string.find(lowerToolName, "mainichi news", 1, true) then
-		bookSourcePart = "MainichiNewspaper"
-	end
-	tool:SetAttribute("BookSourcePart", bookSourcePart)
-
-	local bookVisual = displayPart:Clone()
-	bookVisual.Name = "BookVisual"
-	bookVisual.Anchored = true
-	bookVisual.CanCollide = false
-	bookVisual.CanTouch = false
-	bookVisual.CanQuery = false
-	bookVisual.Massless = true
-	-- The book is turned 180 degrees on the player's chest, so its local X and Z sides are reversed.
-	local positionMarkers = {
-		RightHandHoldPoint = Vector3.new(
-			-bookVisual.Size.X * 0.42,
-			-bookVisual.Size.Y * 0.4,
-			bookVisual.Size.Z / 2 + 0.06
-		),
-		PlayerUp = Vector3.new(0, bookVisual.Size.Y / 2, 0),
-		PlayerDown = Vector3.new(0, -bookVisual.Size.Y / 2, 0),
-		PlayerLeft = Vector3.new(bookVisual.Size.X / 2, 0, 0),
-		PlayerRight = Vector3.new(-bookVisual.Size.X / 2, 0, 0),
-		PlayerFront = Vector3.new(0, 0, -bookVisual.Size.Z / 2 - 0.2),
-		PlayerBack = Vector3.new(0, 0, bookVisual.Size.Z / 2 + 0.2),
-		FrontCoverCenter = Vector3.new(0, 0, -bookVisual.Size.Z / 2),
-		BackCoverCenter = Vector3.new(0, 0, bookVisual.Size.Z / 2),
-		SpineEdgeCenter = Vector3.new(-bookVisual.Size.X / 2, 0, 0),
-		PageEdgeCenter = Vector3.new(bookVisual.Size.X / 2, 0, 0),
-	}
-	local markerAttachments = {}
-	for markerName, position in pairs(positionMarkers) do
-		local marker = Instance.new("Attachment")
-		marker.Name = markerName
-		marker.Position = position
-		marker.Parent = bookVisual
-		markerAttachments[markerName] = marker
-	end
-	for _, descendant in ipairs(bookVisual:GetDescendants()) do
-		if descendant:IsA("BillboardGui") or descendant:IsA("ProximityPrompt")
-			or descendant:IsA("ClickDetector") then
-			descendant:Destroy()
-		end
-	end
-	bookVisual.Parent = tool
-	return tool
 end
 
 local shelfToolNamesBySource = {
@@ -302,7 +171,8 @@ local function bindPlacedShelfBook(book)
 	book.CanQuery = true
 	clickDetector.Parent = book
 	clickDetector.MouseClick:Connect(function(player)
-		if book.Parent ~= shelf or book:GetAttribute("IsPlacedShelfBook") ~= true then
+		if book.Parent ~= shelf or book:GetAttribute("IsPlacedShelfBook") ~= true
+			or book:GetAttribute("CustomerHoldingBook") then
 			return
 		end
 		local character, backpack = canPlayerTakeBook(player, book, pickupDistance)
@@ -323,7 +193,7 @@ local function bindPlacedShelfBook(book)
 			return
 		end
 		lastPickupAt[player.UserId] = now
-		local ok, tool = pcall(makeBookTool, book, toolName)
+		local ok, tool = pcall(BookCarry.makeTool, book, toolName)
 		if not ok then
 			warn("Could not create shelf book tool for " .. player.Name .. ":", tool)
 			return
@@ -382,7 +252,7 @@ local function addPickupPrompt(area, definition)
 				return
 			end
 			lastPickupAt[player.UserId] = now
-			local ok, tool = pcall(makeBookTool, displayPart, definition.ToolName)
+			local ok, tool = pcall(BookCarry.makeTool, displayPart, definition.ToolName)
 			if not ok then
 				warn("Could not create book tool " .. definition.ToolName .. " for " .. player.Name .. ":", tool)
 				return

@@ -4,6 +4,7 @@ local Workspace = game:GetService("Workspace")
 
 local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 local scaleByGuiObject = {}
+local scaleByInteractionButton = {}
 local updateScale
 local minimumScaledTextSize = 17
 
@@ -95,10 +96,27 @@ local function bindGuiObject(guiObject)
 	end
 end
 
+local function bindInteractionButton(button)
+	if not button:IsA("GuiButton") or button:GetAttribute("IgnoreResolutionScale") == true
+		or scaleByInteractionButton[button] then
+		return
+	end
+	local buttonScale = Instance.new("UIScale")
+	buttonScale.Name = "SmallScreenInteractionScale"
+	buttonScale.Parent = button
+	scaleByInteractionButton[button] = buttonScale
+	if updateScale then
+		updateScale()
+	end
+end
+
 local function bindScreenGui(screenGui)
 	local function bindResponsiveDescendant(descendant)
 		if descendant:IsA("GuiObject") and descendant:GetAttribute("UseResolutionScale") == true then
 			bindGuiObject(descendant)
+		end
+		if descendant:IsA("GuiButton") then
+			bindInteractionButton(descendant)
 		end
 		bindTextObject(descendant)
 	end
@@ -132,12 +150,20 @@ updateScale = function()
 	local safeInsets = GuiService:GetGuiInset()
 	local usableHeight = math.max(1, viewport.Y - safeInsets.Y)
 	local scale = math.clamp(math.min(viewport.X / 1280, usableHeight / 720), 0.72, 1.15)
+	local interactionButtonScale = math.clamp(0.85 + (scale - 0.72) * (0.15 / 0.28), 0.85, 1)
 	playerGui:SetAttribute("BookProductsThumbnailColumns", 3)
 	for guiObject, uiScale in pairs(scaleByGuiObject) do
 		if guiObject.Parent and uiScale.Parent == guiObject then
 			uiScale.Scale = scale
 		else
 			scaleByGuiObject[guiObject] = nil
+		end
+	end
+	for button, uiScale in pairs(scaleByInteractionButton) do
+		if button.Parent and uiScale.Parent == button then
+			uiScale.Scale = interactionButtonScale
+		else
+			scaleByInteractionButton[button] = nil
 		end
 	end
 

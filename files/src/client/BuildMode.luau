@@ -808,61 +808,6 @@ function BuildMode.init(context)
 	end
 	clearBuildGrid()
 
-	local function getFloorWallInsets(plot, floorPart)
-		local outerThickness = tonumber(plot:GetAttribute("PlotWallThickness")) or 0.6
-		local innerThickness = tonumber(plot:GetAttribute("PlotInnerWallThickness")) or 2
-		local centerX = tonumber(plot:GetAttribute("PlotCenterX"))
-		local centerZ = tonumber(plot:GetAttribute("PlotCenterZ"))
-		local halfX, halfZ = floorPart.Size.X / 2, floorPart.Size.Z / 2
-		local function findInset(axis, side, defaultInset)
-			local normalEdge = axis == "X" and side * halfX or side * halfZ
-			local tangentHalf = axis == "X" and halfZ or halfX
-			local largestInset = defaultInset
-			for _, descendant in ipairs(plot:GetDescendants()) do
-				if descendant:IsA("BasePart")
-					and (descendant.Name == "PlotWallBarrier" or descendant.Name == "PlotLowWallCourse") then
-					local ancestor = descendant.Parent
-					local wallWasClaimed = false
-					while ancestor and ancestor ~= plot do
-						if (tonumber(ancestor:GetAttribute("ClaimedByUserId")) or 0) > 0 then
-							wallWasClaimed = true
-							break
-						end
-						ancestor = ancestor.Parent
-					end
-					if wallWasClaimed then
-						continue
-					end
-					local wallLocal = floorPart.CFrame:PointToObjectSpace(descendant.Position)
-					local normalSize = axis == "X" and descendant.Size.X or descendant.Size.Z
-					local tangentCenter = axis == "X" and wallLocal.Z or wallLocal.X
-					local tangentSize = axis == "X" and descendant.Size.Z or descendant.Size.X
-					local normalCenter = axis == "X" and wallLocal.X or wallLocal.Z
-					local tangentOverlaps = tangentCenter + tangentSize / 2 > -tangentHalf
-						and tangentCenter - tangentSize / 2 < tangentHalf
-					if normalSize <= innerThickness + 0.2
-						and math.abs(normalCenter - normalEdge) <= normalSize / 2 + 0.15
-						and tangentOverlaps then
-						local inset = side < 0
-							and normalCenter + normalSize / 2 - normalEdge
-							or normalEdge - (normalCenter - normalSize / 2)
-						largestInset = math.max(largestInset, inset)
-					end
-				end
-			end
-			return math.max(0, largestInset)
-		end
-		local minXIsDivider = centerX and math.abs(floorPart.Position.X - halfX - centerX) < 0.05 or false
-		local maxXIsDivider = centerX and math.abs(floorPart.Position.X + halfX - centerX) < 0.05 or false
-		local minZIsDivider = centerZ and math.abs(floorPart.Position.Z - halfZ - centerZ) < 0.05 or false
-		local maxZIsDivider = centerZ and math.abs(floorPart.Position.Z + halfZ - centerZ) < 0.05 or false
-		local minXInset = findInset("X", -1, minXIsDivider and 0 or outerThickness / 2)
-		local maxXInset = findInset("X", 1, maxXIsDivider and 0 or outerThickness / 2)
-		local minZInset = findInset("Z", -1, minZIsDivider and 0 or outerThickness)
-		local maxZInset = findInset("Z", 1, maxZIsDivider and 0 or outerThickness)
-		return minXInset, maxXInset, minZInset, maxZInset, minXIsDivider, maxXIsDivider, minZIsDivider, maxZIsDivider
-	end
-
 	local function createBuildGrid(plot)
 		local spaceProgress = tonumber(plot:GetAttribute("Land1SpaceProgress")) or 0
 		local claimedWallCount = 0
@@ -885,9 +830,6 @@ function BuildMode.init(context)
 		gridFolder:SetAttribute("ClaimedWallCount", claimedWallCount)
 		gridFolder.Parent = Workspace
 		activeBuildGridFolder = gridFolder
-		local gridOriginX = (tonumber(plot:GetAttribute("PlotCenterX")) or plot:GetPivot().Position.X) + buildGridCellSize / 2
-		local gridOriginZ = tonumber(plot:GetAttribute("PlotCenterZ")) or plot:GetPivot().Position.Z
-
 		local function addGridLine(floorPart, lineSize, localX, localZ)
 			local line = Instance.new("Part")
 			line.Name = "BuildGridLine"
@@ -896,67 +838,45 @@ function BuildMode.init(context)
 			line.CanTouch = false
 			line.CanQuery = false
 			line.Material = Enum.Material.Neon
-			line.Color = Color3.fromRGB(238, 255, 250)
+			line.Color = Color3.new(1, 1, 1)
 			line.Transparency = 0.3
 			line.Size = lineSize
 			line.CFrame = floorPart.CFrame * CFrame.new(localX, floorPart.Size.Y / 2 + 0.035, localZ)
 			line.Parent = gridFolder
 		end
 
+		local requiredProgressBySquare = {
+			Square1 = 0,
+			Square2 = 2,
+			Square3 = 1,
+			Square4 = 3,
+		}
 		for _, square in ipairs(plot:GetChildren()) do
 			local floorPart = square:FindFirstChild("SquareFloor")
-			local requiredProgress = ({Square1 = 0, Square2 = 2, Square3 = 1, Square4 = 3})[square.Name]
-			if requiredProgress ~= nil and spaceProgress >= requiredProgress
-				and floorPart and floorPart:IsA("BasePart") then
-				local _, _, _, _, minXIsDivider, maxXIsDivider, minZIsDivider, maxZIsDivider = getFloorWallInsets(plot, floorPart)
-				-- Keep the full floor grid beneath walls. Wall geometry hides it, and it
-				-- is ready to show as soon as a claimed wall is removed.
-				local minX = floorPart.Position.X - floorPart.Size.X / 2
-				local maxX = floorPart.Position.X + floorPart.Size.X / 2
-				local minZ = floorPart.Position.Z - floorPart.Size.Z / 2
-				local maxZ = floorPart.Position.Z + floorPart.Size.Z / 2
-				local usableX = floorPart.Size.X
-				local usableZ = floorPart.Size.Z
-				local lineCenterX = 0
-				local lineCenterZ = 0
-				-- Close the grid only at outer plot edges. Interior divider edges stay
-				-- on the same 2-stud rhythm as the rest of the floor.
-				if not minXIsDivider then
-					addGridLine(floorPart, Vector3.new(0.035, 0.025, usableZ), -floorPart.Size.X / 2, lineCenterZ)
+			local requiredProgress = requiredProgressBySquare[square.Name]
+			if floorPart and floorPart:IsA("BasePart")
+				and requiredProgress ~= nil and spaceProgress >= requiredProgress then
+				local halfFloorX = floorPart.Size.X / 2
+				local halfFloorZ = floorPart.Size.Z / 2
+				local lineCountX = math.floor(floorPart.Size.X / buildGridCellSize + 0.001)
+				local lineCountZ = math.floor(floorPart.Size.Z / buildGridCellSize + 0.001)
+				for index = 0, lineCountX do
+					local localX = -halfFloorX + index * buildGridCellSize
+					addGridLine(
+						floorPart,
+						Vector3.new(0.035, 0.025, floorPart.Size.Z),
+						localX,
+						0
+					)
 				end
-				if not maxXIsDivider then
-					addGridLine(floorPart, Vector3.new(0.035, 0.025, usableZ), floorPart.Size.X / 2, lineCenterZ)
-				end
-				if not minZIsDivider then
-					addGridLine(floorPart, Vector3.new(usableX, 0.025, 0.035), lineCenterX, -floorPart.Size.Z / 2)
-				end
-				if not maxZIsDivider then
-					addGridLine(floorPart, Vector3.new(usableX, 0.025, 0.035), lineCenterX, floorPart.Size.Z / 2)
-				elseif maxZIsDivider then
-					-- The center seam is a 2-stud grid boundary; draw its visual line
-					-- once from the lower row of squares without changing placement snapping.
-					local centerLineZ = floorPart.CFrame:PointToObjectSpace(
-						Vector3.new(floorPart.Position.X, floorPart.Position.Y, gridOriginZ)
-					).Z
-					addGridLine(floorPart, Vector3.new(usableX, 0.025, 0.035), lineCenterX, centerLineZ)
-				end
-				local lineZ = floorPart.Position.Z
-				local x = gridOriginX + math.ceil((minX - gridOriginX + 0.001) / buildGridCellSize) * buildGridCellSize
-				while x < maxX - 0.001 do
-					if x > minX + 0.001 then
-						local localPoint = floorPart.CFrame:PointToObjectSpace(Vector3.new(x, floorPart.Position.Y, lineZ))
-						addGridLine(floorPart, Vector3.new(0.035, 0.025, usableZ), localPoint.X, lineCenterZ)
-					end
-					x += buildGridCellSize
-				end
-				local lineX = floorPart.Position.X
-				local z = gridOriginZ + math.ceil((minZ - gridOriginZ + 0.001) / buildGridCellSize) * buildGridCellSize
-				while z < maxZ - 0.001 do
-					if z > minZ + 0.001 then
-						local localPoint = floorPart.CFrame:PointToObjectSpace(Vector3.new(lineX, floorPart.Position.Y, z))
-						addGridLine(floorPart, Vector3.new(usableX, 0.025, 0.035), lineCenterX, localPoint.Z)
-					end
-					z += buildGridCellSize
+				for index = 0, lineCountZ do
+					local localZ = -halfFloorZ + index * buildGridCellSize
+					addGridLine(
+						floorPart,
+						Vector3.new(floorPart.Size.X, 0.025, 0.035),
+						0,
+						localZ
+					)
 				end
 			end
 		end
@@ -1045,6 +965,10 @@ function BuildMode.init(context)
 		elseif itemName == "Checkout Counter" then
 			-- One 2-stud row on each side plus the counter's two depth rows.
 			return Vector3.new(6, boundsSize.Y, 8)
+		elseif itemName == "Single Wooden Shelf" then
+			return Vector3.new(2, boundsSize.Y, 4)
+		elseif itemName == "Double Wooden Shelf" then
+			return Vector3.new(2, boundsSize.Y, 6)
 		elseif itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
 			return Vector3.new(4, boundsSize.Y, 0.1)
 		end
@@ -1100,35 +1024,21 @@ function BuildMode.init(context)
 	local function isWallBuildItem(itemName)
 		return itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall"
 	end
-	local function isPositionOnBuildFloor(floorPart, position, allowOuterWallBuildGrid)
+	local function isPositionOnBuildFloor(floorPart, position, _allowOuterWallBuildGrid)
 		local localPosition = floorPart.CFrame:PointToObjectSpace(position)
-		local baseSize = floorPart:GetAttribute("BaseBuildFloorSize")
-		local basePosition = floorPart:GetAttribute("BaseBuildFloorPosition")
-		if not allowOuterWallBuildGrid and typeof(baseSize) == "Vector3" and typeof(basePosition) == "Vector3" then
-			local baseCenter = floorPart.CFrame:PointToObjectSpace(Vector3.new(basePosition.X, floorPart.Position.Y, basePosition.Z))
-			return math.abs(localPosition.X - baseCenter.X) <= baseSize.X / 2 + 0.01
-				and math.abs(localPosition.Z - baseCenter.Z) <= baseSize.Z / 2 + 0.01
-		end
 		return math.abs(localPosition.X) <= floorPart.Size.X / 2
 			and math.abs(localPosition.Z) <= floorPart.Size.Z / 2
 	end
-	local function getGroundFloorBounds(groundFloors, fallbackFloor, allowOuterWallBuildGrid)
+	local function getGroundFloorBounds(groundFloors, fallbackFloor, _allowOuterWallBuildGrid)
 		local minX, maxX = math.huge, -math.huge
 		local minZ, maxZ = math.huge, -math.huge
 		for _, groundFloor in ipairs(groundFloors) do
-			local baseSize = not allowOuterWallBuildGrid and groundFloor:GetAttribute("BaseBuildFloorSize") or nil
-			local basePosition = not allowOuterWallBuildGrid and groundFloor:GetAttribute("BaseBuildFloorPosition") or nil
-			local sizeX = if typeof(baseSize) == "Vector3" and typeof(basePosition) == "Vector3" then baseSize.X else groundFloor.Size.X
-			local sizeZ = if typeof(baseSize) == "Vector3" and typeof(basePosition) == "Vector3" then baseSize.Z else groundFloor.Size.Z
-			local center = if typeof(basePosition) == "Vector3"
-				then groundFloor.CFrame:PointToObjectSpace(Vector3.new(basePosition.X, groundFloor.Position.Y, basePosition.Z))
-				else Vector3.zero
 			for _, xSign in ipairs({-1, 1}) do
 				for _, zSign in ipairs({-1, 1}) do
 					local corner = groundFloor.CFrame:PointToWorldSpace(Vector3.new(
-						center.X + xSign * sizeX / 2,
+						xSign * groundFloor.Size.X / 2,
 						0,
-						center.Z + zSign * sizeZ / 2
+						zSign * groundFloor.Size.Z / 2
 					))
 					minX = math.min(minX, corner.X)
 					maxX = math.max(maxX, corner.X)
@@ -1805,7 +1715,8 @@ function BuildMode.init(context)
 					and (part.Name == "PlotWallBarrier" or part.Name == "PlotLowWallCourse"
 						or part.Name == "PlotLowWallJoint" or part.Name == "PlotWallJoint"
 						or part.Name == "PlotGateBarrier")
-				local plotBoundaryOverlapAllowed = isPlotBoundaryPart and isWallItem
+				local isThinPlotDivider = isPlotBoundaryPart and (part.Size.X <= 0.11 or part.Size.Z <= 0.11)
+				local plotBoundaryOverlapAllowed = isPlotBoundaryPart and (isWallItem or isThinPlotDivider)
 				local wallOverlapAllowed = partOfWoodWall and data.ItemName ~= "Checkout Counter"
 				local partOfMovingModel = data.MovingModel ~= nil and part:IsDescendantOf(data.MovingModel)
 				if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfBoundDoorWall and not partOfWindow and not partOfDoor and not partOfTatamiFloor and not plotBoundaryOverlapAllowed
@@ -1828,6 +1739,9 @@ function BuildMode.init(context)
 			columns, rows = if quarterTurned then 1 else 2, if quarterTurned then 2 else 1
 		elseif data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall" then
 			columns, rows = 2, 2
+		elseif data.ItemName == "Single Wooden Shelf" or data.ItemName == "Double Wooden Shelf" then
+			columns = math.round(footprintX / cellSize)
+			rows = math.round(footprintZ / cellSize)
 		else
 			columns = math.max(1, math.ceil(footprintX / cellSize - 0.001))
 			rows = math.max(1, math.ceil(footprintZ / cellSize - 0.001))
@@ -1852,6 +1766,8 @@ function BuildMode.init(context)
 		end
 		local gridColor = isSafePlacement and Color3.fromRGB(72, 255, 120) or Color3.fromRGB(255, 58, 58)
 		local floorTopY = data.FloorPart.Position.Y + data.FloorPart.Size.Y / 2
+		local isWoodenShelf = data.ItemName == "Single Wooden Shelf" or data.ItemName == "Double Wooden Shelf"
+		local highlightHeight = if isWoodenShelf then 0.06 else 0.22
 		local cellIndex = 0
 		for column = 1, columns do
 			for row = 1, rows do
@@ -1860,7 +1776,7 @@ function BuildMode.init(context)
 				cell.Color = gridColor
 				cell.Position = Vector3.new(
 					data.BoundsCenter.X + (column - (columns + 1) / 2) * cellSize,
-					floorTopY + 0.22,
+					floorTopY + highlightHeight,
 					data.BoundsCenter.Z + (row - (rows + 1) / 2) * cellSize
 				)
 			end
@@ -1917,6 +1833,12 @@ function BuildMode.init(context)
 			return
 		end
 
+		if itemName == "Ceiling Light" and existingModel then
+			local selectionHitbox = existingModel:FindFirstChild("BuildModeCeilingLightSelectHitbox")
+			if selectionHitbox then
+				selectionHitbox:Destroy()
+			end
+		end
 		local plot
 		local placementArea
 		for attempt = 1, 10 do
@@ -2026,8 +1948,10 @@ function BuildMode.init(context)
 					table.insert(floors, floorPart)
 				end
 			end
-			gridOriginX = (tonumber(placementArea:GetAttribute("PlotCenterX")) or placementArea:GetPivot().Position.X) + 1
-			gridOriginZ = tonumber(placementArea:GetAttribute("PlotCenterZ")) or placementArea:GetPivot().Position.Z
+			local plotCenterX = tonumber(placementArea:GetAttribute("PlotCenterX")) or placementArea:GetPivot().Position.X
+			local plotCenterZ = tonumber(placementArea:GetAttribute("PlotCenterZ")) or placementArea:GetPivot().Position.Z
+			gridOriginX = plotCenterX - (tonumber(placementArea:GetAttribute("PlotWidth")) or 64) / 2
+			gridOriginZ = plotCenterZ - (tonumber(placementArea:GetAttribute("PlotDepth")) or 64) / 2
 		end
 		local groundFloors = table.clone(floors)
 		local tabletops = getBuildTabletops(placementArea)

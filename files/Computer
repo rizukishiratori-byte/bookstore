@@ -1,0 +1,56 @@
+we will add now new page to the computer screen.
+
+Homescreen Page
+- Catalog Icon = Book Shop
+- Plot Icon
+- Customer Icon
+
+Plot Icon
+- Claim Space 2 = 25,000 yen
+- Claim Space 3 = 45,000 yen
+- Claim Space 4 = 65,,000 yen
+- Extend Plot (COMING SOON!)
+-prompt a message if the player is sure about buying the spaces
+
+Plot Icon UI
+- add icon in each buttons to the right side
+
+add icon to computer UI:
+- Open (Green)
+- Close (Red)
+
+switch if tap by a player .
+- if the shop is open spawn the cutomers
+
+to the computer UI add the Renters Live Details
+
+- Customer Type
+- Product
+- Qty.
+- Rent Price (Total)
+- Remaining Time
+
+Order Details
+- just add another button beside the cart button name it "Orders" orange color. add icon into it
+
+To the Product Details
+- add Order button (Green)
+
+Delivery Details
+- Method
+- Products
+- Qty.
+- Price
+- Status = In Transit / Needs to Sign / Delivered (this should be updated real time)
+- save the 10 latest records of player delivery. 
+
+Sound effects
+- add wood thud sound effects when the delivery rider releases the books in the carton
+- add sound effects every succesful delivery
+
+Prompt Message and a Warning Sound Effects
+- if a player already has in transit/needs to sign status delivery and tries to order a product again
+- if players tries to buy a book with not enough Yen coins
+
+- Order All button in the cart page should only appear if there's 2 or more products added to cart
+
