@@ -66,3 +66,72 @@ for _, descendant in ipairs(Workspace:GetDescendants()) do
 	watchPrompt(descendant)
 end
 Workspace.DescendantAdded:Connect(watchPrompt)
+
+local confirmUnclaim = game:GetService("ReplicatedStorage"):WaitForChild("ConfirmPlotUnclaim")
+local dialog = Instance.new("ScreenGui")
+dialog.Name = "UnclaimPlotConfirmation"
+dialog.Enabled = false
+dialog.ResetOnSpawn = false
+dialog.DisplayOrder = 150
+dialog.Parent = localPlayer:WaitForChild("PlayerGui")
+
+local shade = Instance.new("TextButton")
+shade.Size = UDim2.fromScale(1, 1)
+shade.BackgroundTransparency = 1
+shade.Text = ""
+shade.Modal = true
+shade.AutoButtonColor = false
+shade.Parent = dialog
+
+local card = Instance.new("Frame")
+card.AnchorPoint = Vector2.new(0.5, 0.5)
+card.Position = UDim2.fromScale(0.5, 0.5)
+card.Size = UDim2.new(0.9, 0, 0, 188)
+card.BackgroundColor3 = Color3.fromRGB(255, 240, 246)
+card.Parent = dialog
+Instance.new("UISizeConstraint", card).MaxSize = Vector2.new(420, 188)
+Instance.new("UICorner", card).CornerRadius = UDim.new(0, 14)
+
+local warning = Instance.new("TextLabel")
+warning.Position = UDim2.fromOffset(20, 12)
+warning.Size = UDim2.new(1, -40, 0, 98)
+warning.BackgroundTransparency = 1
+warning.Font = Enum.Font.GothamBold
+warning.TextSize = 18
+warning.TextColor3 = Color3.fromRGB(78, 41, 56)
+warning.TextWrapped = true
+warning.Text = "Unclaiming your plot will cause customers to request refunds."
+warning.Parent = card
+
+local pendingId
+local function answer(accepted)
+	if not pendingId then return end
+	local id = pendingId
+	pendingId = nil
+	dialog.Enabled = false
+	confirmUnclaim:FireServer(id, accepted)
+end
+
+for _, accepted in ipairs({false, true}) do
+	local button = Instance.new("TextButton")
+	button.Name = if accepted then "Yes" else "No"
+	button.Text = button.Name
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 18
+	button.TextColor3 = Color3.new(1, 1, 1)
+	button.BackgroundColor3 = if accepted then Color3.fromRGB(185, 54, 83) else Color3.fromRGB(98, 85, 110)
+	button.Size = UDim2.new(0.5, -26, 0, 48)
+	button.Position = if accepted then UDim2.new(0.5, 6, 1, -68) else UDim2.new(0, 20, 1, -68)
+	button.Parent = card
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 9)
+	button.Activated:Connect(function() answer(accepted) end)
+end
+
+confirmUnclaim.OnClientEvent:Connect(function(id)
+	pendingId = id
+	dialog.Enabled = true
+	task.delay(60, function()
+		if pendingId == id then answer(false) end
+	end)
+end)
+localPlayer:GetAttributeChangedSignal("ClaimedPlot"):Connect(function() answer(false) end)

@@ -1,4 +1,6 @@
 local Navigation = require(script.Parent:WaitForChild("CustomerNavigation"))
+local TableBooks = require(script.Parent:WaitForChild("TableBooks"))
+local RentalPayments = require(script.Parent:WaitForChild("RentalPayments"))
 local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
 local Checkout = require(script.Parent:WaitForChild("CustomerCheckout"))
 local seatReservations = {}
@@ -11,7 +13,8 @@ local shopStatusStore = DataStoreService:GetDataStore("Land1PlayerShopStatus_v1"
 
 local customerCollisionGroup = "BookstoreCustomers"
 local playerCollisionGroup = "BookstorePlayers"
-for _, groupName in ipairs({customerCollisionGroup, playerCollisionGroup}) do
+local reservedSeatCollisionGroup = "BookstoreReservedSeats"
+for _, groupName in ipairs({customerCollisionGroup, playerCollisionGroup, reservedSeatCollisionGroup}) do
 	if not PhysicsService:IsCollisionGroupRegistered(groupName) then
 		PhysicsService:RegisterCollisionGroup(groupName)
 	end
@@ -21,6 +24,9 @@ PhysicsService:CollisionGroupSetCollidable(customerCollisionGroup, "Default", tr
 PhysicsService:CollisionGroupSetCollidable(playerCollisionGroup, playerCollisionGroup, true)
 PhysicsService:CollisionGroupSetCollidable(playerCollisionGroup, "Default", true)
 PhysicsService:CollisionGroupSetCollidable(customerCollisionGroup, playerCollisionGroup, false)
+PhysicsService:CollisionGroupSetCollidable(reservedSeatCollisionGroup, customerCollisionGroup, true)
+PhysicsService:CollisionGroupSetCollidable(reservedSeatCollisionGroup, playerCollisionGroup, false)
+PhysicsService:CollisionGroupSetCollidable(reservedSeatCollisionGroup, "Default", true)
 
 local function setPlayerCharacterCollisionGroup(character)
 	local function setCollisionGroup(descendant)
@@ -51,6 +57,10 @@ local restoreShelfBookFunction = ReplicatedStorage:WaitForChild("RestorePlacedSh
 if not restoreShelfBookFunction:IsA("BindableFunction") then
 	error("RestorePlacedShelfBook must be a BindableFunction.")
 end
+local emptyShopRefund = Instance.new("RemoteEvent")
+emptyShopRefund.Name = "EmptyShopRefund"
+emptyShopRefund.Parent = ReplicatedStorage
+
 local shopControlRemote = ReplicatedStorage:FindFirstChild("BookstoreShopControl")
 if not shopControlRemote then
 	shopControlRemote = Instance.new("RemoteFunction")
@@ -68,12 +78,24 @@ elseif not rentersLiveDetailsRemote:IsA("RemoteFunction") then
 	error("GetRentersLiveDetails must be a RemoteFunction.")
 end
 local spawnInterval = 12
-local maxCustomerSpawnsPerWindow = 100
-local customerSpawnWindow = 3600
+local customerExitTimeout = 30
 local sessions = {}
-local customerSpawnTimes = setmetatable({}, { __mode = "k" })
 local reservations = {}
-local checkoutQueues = setmetatable({}, { __mode = "k" })
+local CheckoutLine = require(script.Parent:WaitForChild("CheckoutLine"))
+local crowdedMessages = {
+	"It's too crowded in here!",
+	"This shop is packed!",
+	"There are too many people!",
+	"There's no room inside!",
+	"It's a bit too crowded for me.",
+	"I'll come back later.",
+	"Too busy! Maybe next time.",
+	"I can barely move in there!",
+	"Looks like the shop is full.",
+	"I'll visit when it's less crowded.",
+	"Wow, it's busy today!",
+	"There's barely any space left!",
+}
 local renterSequences = setmetatable({}, { __mode = "k" })
 local friendLists = setmetatable({}, { __mode = "k" })
 local friendDescriptions = setmetatable({}, { __mode = "k" })
@@ -117,7 +139,7 @@ local function selectCustomerType()
 	error("Customer weights must cover 100 rolls")
 end
 
-local renterPattern = { true, true, false, true, true, false, true, true, false, true }
+local renterPattern = { true, true, true, true, true, true, true, true, true, false }
 local function selectRenter(player, tutorial)
 	if tutorial then return true end
 	local sequence = renterSequences[player]
@@ -164,6 +186,7 @@ local function getOwnedPlot(player)
 end
 
 local updateSession
+local stopSession
 
 local function loadShopStatus(player)
 	if shopStatusReady[player] then
@@ -279,7 +302,7 @@ rentersLiveDetailsRemote.OnServerInvoke = function(player)
 end
 
 shopControlRemote.OnServerInvoke = function(player, action, shouldOpen)
-	if action ~= "Status" and action ~= "SetOpen" then
+	if action ~= "Status" and action ~= "SetOpen" and action ~= "EmptyShop" then
 		return false, "Invalid shop setting."
 	end
 	if action == "SetOpen" and type(shouldOpen) ~= "boolean" then
@@ -317,6 +340,22 @@ shopControlRemote.OnServerInvoke = function(player, action, shouldOpen)
 	if not root or not root:IsA("BasePart") or not computer or not computer:IsA("Model")
 		or (computer:GetPivot().Position - root.Position).Magnitude > 14 then
 		return false, "Use the computer from beside it in your plot."
+	end
+	if action == "EmptyShop" then
+		local kickedCount = 0
+		local session = sessions[player]
+		if session then
+			for visit in pairs(session.visits) do
+				if not visit.released then
+					kickedCount += 1
+				end
+			end
+		end
+		stopSession(player, false, true)
+		if savedStatus then
+			updateSession(player, spawnInterval)
+		end
+		return true, kickedCount
 	end
 	local wasOpen = plot:GetAttribute("ShopOpen") == true
 	if wasOpen == shouldOpen then
@@ -463,31 +502,6 @@ local function addTypeLabel(character, profile)
 	end
 end
 
-local function addReadingTimerLabel(character)
-	local head = character:FindFirstChild("Head")
-	if not head then return nil, nil end
-	local billboard = Instance.new("BillboardGui")
-	billboard.Name = "CustomerReadingTimerLabel"
-	billboard.Adornee = head
-	billboard.StudsOffsetWorldSpace = Vector3.new(0, head.Size.Y / 2 + 2.4, 0)
-	billboard.Size = UDim2.fromOffset(220, 26)
-	billboard.MaxDistance = 55
-	billboard.LightInfluence = 0
-	billboard.Parent = head
-
-	local label = Instance.new("TextLabel")
-	label.Name = "ReadingTimer"
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.GothamBold
-	label.TextSize = 16
-	label.TextColor3 = Color3.fromRGB(255, 255, 255)
-	label.TextStrokeColor3 = Color3.fromRGB(18, 20, 32)
-	label.TextStrokeTransparency = 0.1
-	label.Parent = billboard
-	return billboard, label
-end
-
 local function addCustomerBubble(character, name, messages)
 	local head = character:FindFirstChild("Head")
 	if not head then return end
@@ -521,6 +535,7 @@ local function addCustomerBubble(character, name, messages)
 	label.Size = UDim2.fromScale(1, 1)
 	label.Font = Enum.Font.GothamMedium
 	label.Text = messages[math.random(#messages)]
+	label.TextWrapped = true
 	label.TextColor3 = Color3.fromRGB(255, 255, 255)
 	label.TextSize = 14
 	label.Parent = bubble
@@ -529,72 +544,16 @@ local function addCustomerBubble(character, name, messages)
 	end)
 end
 
-local function addNoSeatBubble(character)
-	addCustomerBubble(character, "CustomerNoSeatBubble", noSeatMessages)
+local function addNoSeatBubble(character, reason)
+	addCustomerBubble(character, "CustomerNoSeatBubble", if reason then {reason} else noSeatMessages)
 end
 
 local function addNoBooksBubble(character)
 	addCustomerBubble(character, "CustomerNoBooksBubble", noBooksMessages)
 end
 
-local function leaveCheckoutLine(visit)
-	local line = visit.checkoutLine
-	if not line then return end
-	local index = table.find(line.entries, visit)
-	if index then table.remove(line.entries, index) end
-	visit.checkoutLine = nil
-	if #line.entries == 0 then
-		checkoutQueues[visit.player] = nil
-	end
-end
-
-local function joinCheckoutLine(visit, nav, counter)
-	local line = checkoutQueues[visit.player]
-	if not line then
-		local frame, size = counter:GetBoundingBox()
-		-- The checkout monitor faces the counter's local +Z side.
-		local direction = Vector3.new(-frame.LookVector.X, 0, -frame.LookVector.Z)
-		if direction.Magnitude < 0.01 then return false end
-		direction = direction.Unit
-		local extent = (
-			math.abs(direction:Dot(frame.RightVector)) * size.X
-			+ math.abs(direction:Dot(frame.LookVector)) * size.Z
-		) / 2
-		local frontGoal = Vector3.new(frame.Position.X, nav.y, frame.Position.Z)
-			+ direction * (extent + 2.25)
-		line = { entries = {}, frontGoal = frontGoal, direction = direction }
-		checkoutQueues[visit.player] = line
-	end
-
-	table.insert(line.entries, visit)
-	visit.checkoutLine = line
-	while nav.active() and visit.checkoutLine == line do
-		local index = table.find(line.entries, visit)
-		if not index then return false end
-		if visit.checkoutPosition ~= index then
-			local previous = index > 1 and line.entries[index - 1]
-			if not previous or previous.checkoutPosition == index - 1 then
-				local slot = line.frontGoal + line.direction * ((index - 1) * 3)
-				local moveDeadline = os.clock() + 30
-				local reached = false
-				repeat
-					reached = nav:walk(nav:floors(), {slot})
-					if not reached then task.wait(0.25) end
-				until reached or not nav.active() or visit.checkoutLine ~= line
-					or os.clock() >= moveDeadline
-				if not reached then return false end
-				if visit.checkoutLine == line and table.find(line.entries, visit) == index then
-					visit.checkoutPosition = index
-					if counter.Parent then nav:face(counter:GetPivot().Position) end
-				end
-			end
-		end
-		if line.entries[1] == visit and visit.checkoutPosition == 1 then
-			return counter.Parent ~= nil
-		end
-		task.wait(0.1)
-	end
-	return false
+local function crowded(visit)
+	addCustomerBubble(visit.character, "CustomerCrowdedBubble", crowdedMessages)
 end
 
 local function createCustomer(player, isTutorial, visit)
@@ -676,6 +635,10 @@ local function createCustomer(player, isTutorial, visit)
 			sitTrack:Stop(0.15)
 		end
 	end)
+	-- Include carried books and accessories added after the rig is built.
+	character.DescendantAdded:Connect(function(part)
+		if part:IsA("BasePart") then part.CollisionGroup = customerCollisionGroup end
+	end)
 	-- Seats start the automatic weld on touch. Keep the body collidable,
 	-- but don't let limbs or accessories trigger seats or snag on the world.
 	for _, descendant in ipairs(character:GetDescendants()) do
@@ -699,61 +662,54 @@ local function savePlot(player, plot)
 	end
 end
 
-local function hasSnappedTable(model, seat, furniture)
-	if model.Name == "Wooden Chair" then return true end
-	local tableName = if model.Name == "Sitting Cushion" then "Small Table" else nil
-	if not tableName then return false end
+local findSeatTable = Navigation.seatTable
 
-	for _, candidate in ipairs(furniture:GetChildren()) do
-		if not candidate:IsA("Model") or candidate.Name ~= tableName then continue end
-		local tableBounds, tableSize = candidate:GetBoundingBox()
-		local chairBounds, chairSize = model:GetBoundingBox()
-		local chairInTable = tableBounds:PointToObjectSpace(chairBounds.Position)
-		local chairRight = tableBounds:VectorToObjectSpace(chairBounds.RightVector)
-		local chairLook = tableBounds:VectorToObjectSpace(chairBounds.LookVector)
-		local chairHalfWidth = (
-			math.abs(chairRight.X) * chairSize.X + math.abs(chairLook.X) * chairSize.Z
-		) / 2
-		local chairHalfDepth = (
-			math.abs(chairRight.Z) * chairSize.X + math.abs(chairLook.Z) * chairSize.Z
-		) / 2
-		local gapX = math.max(0, math.abs(chairInTable.X) - tableSize.X / 2 - chairHalfWidth)
-		local gapZ = math.max(0, math.abs(chairInTable.Z) - tableSize.Z / 2 - chairHalfDepth)
-		if Vector2.new(gapX, gapZ).Magnitude <= 2.25 then
-			return true
-		end
-	end
-	return false
-end
-
-local function reserveSeat(visit, nav, furniture)
+local function reserveSeat(visit, furniture)
 	if not visit.isRenter then return nil end
+	local availableSeats = {}
+	local hasSeat, hasPair, needsCleanup = false, false, false
 	for _, model in ipairs(furniture:GetChildren()) do
 		if model.Name ~= "Wooden Chair" and model.Name ~= "Sitting Cushion" then continue end
 		local seat = model:FindFirstChildWhichIsA("Seat", true)
-		if not seat or seat.Disabled or seat.Occupant or seatReservations[seat]
-			or not hasSnappedTable(model, seat, furniture) then
-			continue
-		end
-		local route = nav:route(nav:floors(), nav:approachGoals(model))
-		-- Route searches can yield while a different shopper takes this seat.
-		if route and nav.active() and model.Parent == furniture and seat.Parent
-			and not seat.Disabled and not seat.Occupant and not seatReservations[seat]
-			and hasSnappedTable(model, seat, furniture) then
-			visit.seat = seat
-			seatReservations[seat] = visit
-			visit.seatOccupantConnection = seat:GetPropertyChangedSignal("Occupant"):Connect(function()
-				if seatReservations[seat] ~= visit then return end
-				local occupant = seat.Occupant
-				local customerHumanoid = visit.character and visit.character:FindFirstChildOfClass("Humanoid")
-				if occupant and occupant ~= customerHumanoid then
-					occupant.Sit = false
-					occupant:ChangeState(Enum.HumanoidStateType.Running)
-				end
-			end)
-			return model
+		if not seat then continue end
+		hasSeat = true
+		local matchedTable = findSeatTable(model, furniture)
+		if not matchedTable then continue end
+		hasPair = true
+		if seat.Disabled or seat.Occupant or seatReservations[seat] then continue end
+		if TableBooks.hasBooksAtSeat(matchedTable, seat) then
+			needsCleanup = true
+		else
+			table.insert(availableSeats, {Model = model, Seat = seat, Table = matchedTable})
 		end
 	end
+
+	local function reserve(model, seat)
+		visit.seat = seat
+		seatReservations[seat] = visit
+		visit.seatCollisionGroup = seat.CollisionGroup
+		seat.CollisionGroup = reservedSeatCollisionGroup
+		visit.seatOccupantConnection = seat:GetPropertyChangedSignal("Occupant"):Connect(function()
+			if seatReservations[seat] ~= visit then return end
+			local occupant = seat.Occupant
+			local customerHumanoid = visit.character and visit.character:FindFirstChildOfClass("Humanoid")
+			if occupant and occupant ~= customerHumanoid then
+				occupant.Sit = false
+				occupant:ChangeState(Enum.HumanoidStateType.Running)
+			end
+		end)
+		return model
+	end
+
+	-- The trip to the seat starts at checkout, not at the shop entrance.
+	-- Selection and reservation do not yield, so two visits cannot claim it.
+	if #availableSeats > 0 then
+		local candidate = availableSeats[math.random(1, #availableSeats)]
+		visit.readingTable = candidate.Table
+		return reserve(candidate.Model, candidate.Seat)
+	end
+	if needsCleanup then return nil, "Please clear the books from the table." end
+	if hasSeat and not hasPair then return nil, "I need a seat with a table." end
 	return nil
 end
 
@@ -764,6 +720,10 @@ local function releaseSeat(visit)
 			visit.seatOccupantConnection = nil
 		end
 		seatReservations[visit.seat] = nil
+		if visit.seat.Parent and visit.seatCollisionGroup then
+			visit.seat.CollisionGroup = visit.seatCollisionGroup
+		end
+		visit.seatCollisionGroup = nil
 		visit.seat = nil
 	end
 end
@@ -782,60 +742,90 @@ local function holdBook(visit, item)
 	BookCarry.attach(tool, character)
 end
 
+local function leaveRentalStack(visit)
+	local model, base = visit.readingTable, visit.readingStackFrame
+	if visit.leftBooksOnTable or not model or not base or not visit.plot
+		or not model:IsDescendantOf(visit.plot) then return end
+	if not model:FindFirstChild("TableTop") then return end
+	local height = 0
+	for _, rental in ipairs(visit.items) do
+		local book = rental.book
+		if reservations[book] == visit and rental.acquired and not book.Parent then
+			book.Transparency = rental.transparency
+			TableBooks.place(model, book, book:GetAttribute("ShelfBookSource"), base, height)
+			height += book.Size.Z
+			reservations[book] = nil
+			visit.shelfNeedsSave = true
+			visit.leftBooksOnTable = true
+		end
+	end
+end
+
 local function readBooks(visit, nav, chair)
 	local seat = visit.seat
 	local furniture = nav.plot:FindFirstChild("PlacedFurniture")
-	if not nav:approach(chair) or not nav.active() or not seat.Parent or seat.Disabled or seat.Occupant
-		or not furniture or chair.Parent ~= furniture then
+	local matchedTable = furniture and findSeatTable(chair, furniture)
+	if not matchedTable or matchedTable ~= visit.readingTable or TableBooks.hasBooksAtSeat(matchedTable, seat)
+		or not nav:approach(chair, matchedTable) or not nav.active()
+		or not seat.Parent or seat.Disabled or seat.Occupant or chair.Parent ~= furniture then
 		return false
 	end
-	if not hasSnappedTable(chair, seat, furniture) then
+	if seatReservations[seat] ~= visit or not seat:IsDescendantOf(chair)
+		or findSeatTable(chair, furniture) ~= matchedTable or TableBooks.hasBooksAtSeat(matchedTable, seat) then
 		return false
 	end
 	local humanoid, character = nav.humanoid, nav.character
 	local facing = nav.root.CFrame.LookVector
 	local approach = nav:position()
 	visit.readingSeat = seat
-	humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-	seat:Sit(humanoid)
+	if not nav:enterSeat(seat) then
+		visit.readingSeat = nil
+		return false
+	end
+	-- Remember the place setting until the last book is physically returned.
+	-- The seat itself is released as soon as the reader stands up.
+	local top = matchedTable:FindFirstChild("TableTop")
+	if top then
+		local base = TableBooks.stackFrame(top, top.CFrame:PointToObjectSpace(seat.Position))
+		visit.pendingStackFrame = base
+		if seat.Occupant == humanoid then visit.readingStackFrame = base end
+	end
 	task.wait(0.3)
-	local seated = nav.active() and seat.Occupant == humanoid
-	local timerBillboard
+	local function stillSeated()
+		return nav.active() and seat.Occupant == humanoid and findSeatTable(chair, furniture) == matchedTable
+	end
+	local seated = stillSeated()
 	if seated then
-		local timerLabel
-		timerBillboard, timerLabel = addReadingTimerLabel(character)
+		visit.readingStackFrame = visit.pendingStackFrame
 		for index, item in ipairs(visit.items) do
-			if not nav.active() or seat.Occupant ~= humanoid or not item.acquired then break end
+			if not stillSeated() or not item.acquired then break end
 			if index > 1 then holdBook(visit, item) end
 			character:SetAttribute("ReadingBookIndex", index)
 			local restorePose = BookCarry.readingPose(character, visit.carried, chair.Name)
 			local finish = os.clock() + visit.profile.seconds
 			visit.readingBookIndex = index
 			visit.readingEndsAt = finish
-			local lastDisplayedSecond
-			while nav.active() and seat.Occupant == humanoid and item.acquired do
+			while stillSeated() and item.acquired do
 				local remaining = finish - os.clock()
 				if remaining <= 0 then break end
-				local remainingSeconds = math.ceil(remaining)
-				if timerLabel and remainingSeconds ~= lastDisplayedSecond then
-					timerLabel.Text = string.format(
-						"Reading %d/%d - %02d:%02d",
-						index,
-						#visit.items,
-						math.floor(remainingSeconds / 60),
-						remainingSeconds % 60
-					)
-					lastDisplayedSecond = remainingSeconds
-				end
 				task.wait(math.min(remaining, 0.1))
 			end
+			if index == #visit.items and os.clock() >= finish then
+				RentalPayments.finish(visit)
+			end
 			restorePose()
+			if index == #visit.items and os.clock() >= finish and stillSeated()
+				and visit.readingStackFrame and matchedTable:FindFirstChild("TableTop") and math.random(1, 100) <= 80 then
+				leaveRentalStack(visit)
+				BookCarry.detach(visit.carried, character)
+				visit.carried:Destroy()
+				visit.carried = nil
+			end
 		end
 		visit.readingBookIndex = nil
 		visit.readingEndsAt = nil
 		if character.Parent then character:SetAttribute("ReadingBookIndex", nil) end
 	end
-	if timerBillboard then timerBillboard:Destroy() end
 	visit.readingSeat = nil
 	if nav.active() then
 		nav:dismount(seat, chair, approach, facing)
@@ -849,15 +839,26 @@ local function restoreItem(visit, item)
 	reservations[book] = nil
 	local restored = false
 	if item.acquired and not item.consumed and not book.Parent and item.shelf.Parent then
-		restored = restoreShelfBookFunction:Invoke(
-			item.shelf,
-			book,
-			book:GetAttribute("ShelfBookBoard"),
-			book:GetAttribute("ShelfBookCell")
-		)
+		local restoreOk, restoreResult = pcall(function()
+			return restoreShelfBookFunction:Invoke(
+				item.shelf,
+				book,
+				book:GetAttribute("ShelfBookBoard"),
+				book:GetAttribute("ShelfBookCell")
+			)
+		end)
+		if restoreOk then
+			restored = restoreResult == true
+		else
+			warn("Shelf restoration failed for renter " .. visit.player.Name .. ":", restoreResult)
+		end
 		if not restored then
-			warn("No available shelf grid cell for a returned renter book in " .. item.shelf:GetFullName()
-				.. "; restoring it to its original position.")
+			if restoreOk then
+				warn("No available shelf grid cell for a returned renter book in " .. item.shelf:GetFullName()
+					.. "; restoring it to its original position.")
+			else
+				warn("Using the original shelf position for a returned renter book in " .. item.shelf:GetFullName())
+			end
 			book.Parent = item.shelf
 			book.CFrame = item.shelf:GetPivot() * item.shelfLocalCFrame
 			restored = true
@@ -872,15 +873,24 @@ local function restoreItem(visit, item)
 end
 
 local function releaseVisit(visit)
+	if visit.released then
+		return
+	end
+	visit.released = true
+	if visit.player.Parent ~= Players then RentalPayments.refundUnfinished(visit.player) end
+	RentalPayments.finish(visit)
+	if visit.player.Parent ~= Players and visit.readingStackFrame then
+		leaveRentalStack(visit)
+	end
 	Checkout.cancel(visit)
-	leaveCheckoutLine(visit)
+	CheckoutLine.leave(visit)
 	releaseSeat(visit)
 	visit.readingBookIndex = nil
 	visit.readingEndsAt = nil
 	for _, item in ipairs(visit.items) do
 		restoreItem(visit, item)
 	end
-	if visit.shelfNeedsSave and visit.plot and visit.plot.Parent and visit.player.Parent == Players then
+	if visit.shelfNeedsSave and not visit.finalPlotSave and visit.plot and visit.plot.Parent and visit.player.Parent == Players then
 		savePlot(visit.player, visit.plot)
 		visit.shelfNeedsSave = nil
 	end
@@ -914,14 +924,32 @@ local function stockedShelves(visit, furniture)
 end
 
 local function collectBooks(visit, nav, furniture, shelves, count)
+	local rentedTitles = if visit.isRenter then {} else nil
+	local function selectable(book)
+		if not available(book, visit.tutorial) then return false end
+		local source = book:GetAttribute("ShelfBookSource")
+		return not rentedTitles or not rentedTitles[bookNames[source] or source]
+	end
 	while #shelves > 0 and nav.active() do
 		local shelf = table.remove(shelves, math.random(#shelves))
+		if rentedTitles and #visit.items > 0 then
+			local hasNewTitle = false
+			for _, book in ipairs(shelf:GetChildren()) do
+				if selectable(book) then
+					hasNewTitle = true
+					break
+				end
+			end
+			if not hasNewTitle then continue end
+		end
 		if not nav:approachShelfFront(shelf) or shelf.Parent ~= furniture or not nav.active() then continue end
 		-- Check again after walking. Another customer may have picked these up.
 		for _, book in ipairs(shelf:GetChildren()) do
-			if not available(book, visit.tutorial) then continue end
+			if not selectable(book) then continue end
+			local source = book:GetAttribute("ShelfBookSource")
+			if rentedTitles then rentedTitles[bookNames[source] or source] = true end
 			local item = {
-				book = book, shelf = shelf, price = bookPrices[book:GetAttribute("ShelfBookSource")],
+				book = book, shelf = shelf, price = bookPrices[source],
 				transparency = book.Transparency, canQuery = book.CanQuery,
 				shelfLocalCFrame = shelf:GetPivot():ToObjectSpace(book.CFrame),
 			}
@@ -951,6 +979,7 @@ local function returnBooks(visit, nav)
 			end
 			lastShelf = item.shelf
 		end
+		if not nav.active() then return end
 		restoreItem(visit, item)
 	end
 end
@@ -965,21 +994,19 @@ local function shop(visit, nav)
 		end
 		return
 	end
+	if not CheckoutLine.available(furniture) then
+		crowded(visit)
+		return
+	end
 	local chair
 	if visit.isRenter then
-		chair = reserveSeat(visit, nav, furniture)
+		local reason
+		chair, reason = reserveSeat(visit, furniture)
 		if not nav.active() then return end
 		if not chair then
-			addNoSeatBubble(visit.character)
+			addNoSeatBubble(visit.character, reason)
 			return
 		end
-	end
-
-	local counter = furniture:FindFirstChild("Checkout Counter")
-	local counterTop = counter and counter:FindFirstChild("CounterTop")
-	if not counterTop or not counterTop:IsA("BasePart") then
-		warn("Customer cannot shop because " .. nav.plot.Name .. " has no Checkout Counter")
-		return
 	end
 
 	local shelves = stockedShelves(visit, furniture)
@@ -1006,17 +1033,21 @@ local function shop(visit, nav)
 		visit.rentalStatus = "Checkout"
 	end
 	visit.character:SetAttribute("BookCount", #visit.items)
-	if not joinCheckoutLine(visit, nav, counter) then
-		if nav.active() then warn("Customer could not reach the Checkout Counter queue in " .. nav.plot.Name) end
+	local counterTop = CheckoutLine.join(visit, nav, furniture)
+	if not counterTop then
+		if nav.active() then crowded(visit) end
 		return
 	end
-	if not nav.active() or counter.Parent ~= furniture then return end
+	local counter = counterTop.Parent
+	if not nav.active() or not counter or counter.Parent ~= furniture then return end
 
 	local player = visit.player
 	local function validOrder()
 		if not nav.active() or furniture.Parent ~= nav.plot or counter.Parent ~= furniture
+			or not visit.checkoutLine or counterTop.CFrame ~= visit.checkoutLine.frame
 			or counterTop.Parent ~= counter then return false end
 		if chair and (chair.Parent ~= furniture or not visit.seat.Parent
+			or findSeatTable(chair, furniture) ~= visit.readingTable or TableBooks.hasBooksAtSeat(visit.readingTable, visit.seat)
 			or visit.seat.Disabled or visit.seat.Occupant) then return false end
 		for _, item in ipairs(visit.items) do
 			if reservations[item.book] ~= visit or not item.acquired
@@ -1027,9 +1058,13 @@ local function shop(visit, nav)
 	local total = Checkout.waitForPrint(visit, visit.isRenter, counterTop, validOrder)
 	if not total then return end
 	if visit.isRenter then
-		player:SetAttribute("Yen", player:GetAttribute("Yen") + total)
+		local top = visit.readingTable:FindFirstChild("TableTop")
+		if top then
+			visit.readingStackFrame = TableBooks.stackFrame(top, top.CFrame:PointToObjectSpace(visit.seat.Position))
+		end
+		RentalPayments.pay(visit, total)
 		Checkout.paid(visit)
-		leaveCheckoutLine(visit)
+		CheckoutLine.leave(visit)
 		visit.rentalStatus = "Reading"
 		if visit.tutorial then
 			player:SetAttribute("TutorialCustomerPaid", true)
@@ -1042,8 +1077,9 @@ local function shop(visit, nav)
 		releaseSeat(visit)
 		if not nav.active() then return end
 		if not read then
-			player:SetAttribute("Yen", math.max(0, player:GetAttribute("Yen") - total))
+			RentalPayments.refund(visit)
 		end
+		if visit.leftBooksOnTable then return end
 		visit.rentalStatus = "Returning books"
 		returnBooks(visit, nav)
 		return
@@ -1055,7 +1091,7 @@ local function shop(visit, nav)
 	end
 	player:SetAttribute("Yen", (tonumber(player:GetAttribute("Yen")) or 0) + total)
 	Checkout.paid(visit)
-	leaveCheckoutLine(visit)
+	CheckoutLine.leave(visit)
 	savePlot(player, nav.plot)
 end
 
@@ -1067,8 +1103,9 @@ local function runVisit(visit, session, plot)
 		return
 	end
 	visit.character = character
+	local exitDeadline = math.huge
 	local function active()
-		return sessions[player] == session and player.Parent == Players and plot.Parent ~= nil
+		return os.clock() < exitDeadline and sessions[player] == session and player.Parent == Players and plot.Parent ~= nil
 			and tonumber(plot:GetAttribute("OwnerUserId")) == player.UserId
 			and character.Parent == Workspace and humanoid.Health > 0 and root.Parent == character
 	end
@@ -1090,17 +1127,25 @@ local function runVisit(visit, session, plot)
 	releaseVisit(visit)
 	if not ok then warn("Customer shopping failed for " .. player.Name .. ":", err) end
 	local retryDelay = 1
+	-- Navigation checks active() during movement and door waits, too.
+	exitDeadline = os.clock() + customerExitTimeout
+	local warnedExitFailure = false
 	while active() do
 		-- The navigation module only reports success after reaching a street.
 		local moved, result = pcall(nav.leave, nav)
 		if moved and result then
 			humanoid:Move(Vector3.zero)
 			return
-		elseif not moved and retryDelay == 1 then
-			warn("Customer exit failed for " .. player.Name .. ":", result)
+		elseif not warnedExitFailure then
+			warnedExitFailure = true
+			warn("Customer exit failed for " .. player.Name .. ":", if moved then "No route to the street." else result)
 		end
-		task.wait(retryDelay)
+		if not active() then break end
+		task.wait(math.min(retryDelay, math.max(0, exitDeadline - os.clock())))
 		retryDelay = math.min(retryDelay + 1, 5)
+	end
+	if os.clock() >= exitDeadline and character.Parent == Workspace then
+		warn("Customer exit timed out for " .. player.Name .. "; despawning customer.")
 	end
 end
 
@@ -1108,15 +1153,7 @@ local function startVisit(player, session, tutorial)
 	local plot = getOwnedPlot(player)
 	if not plot or not plot.Parent:GetAttribute("Land1Ready") then return end
 	if not tutorial and plot:GetAttribute("ShopOpen") ~= true then return end
-	local now = os.clock()
 	renterVisitSequence += 1
-	local spawnTimes = customerSpawnTimes[player] or {}
-	customerSpawnTimes[player] = spawnTimes
-	while spawnTimes[1] and now - spawnTimes[1] >= customerSpawnWindow do
-		table.remove(spawnTimes, 1)
-	end
-	if #spawnTimes >= maxCustomerSpawnsPerWindow then return end
-	table.insert(spawnTimes, now)
 	local visit = {
 		id = renterVisitSequence,
 		player = player, tutorial = tutorial, items = {},
@@ -1127,24 +1164,76 @@ local function startVisit(player, session, tutorial)
 	session.visits[visit] = true
 	task.spawn(function()
 		local ok, err = pcall(runVisit, visit, session, plot)
-		releaseVisit(visit)
-		if visit.character then visit.character:Destroy() end
+		local cleanupOk, cleanupError = pcall(releaseVisit, visit)
+		if not cleanupOk then
+			warn("Customer cleanup failed for " .. player.Name .. ":", cleanupError)
+		end
+		if visit.character then
+			visit.character:Destroy()
+		end
 		session.visits[visit] = nil
 		if not ok then warn("Customer visit failed for " .. player.Name .. ":", err) end
 	end)
 end
 
-local function stopSession(player)
+local finishingPlots = {}
+stopSession = function(player, finalPlotSave, emptyShop)
+	while finishingPlots[player.UserId] do task.wait() end
 	local session = sessions[player]
 	sessions[player] = nil
 	if not session then return end
-	for visit in pairs(session.visits) do
-		releaseVisit(visit)
-		if visit.character then visit.character:Destroy() end
+	if finalPlotSave or emptyShop then
+		finishingPlots[player.UserId] = true
+		RentalPayments.refundUnfinished(player)
+		if emptyShop then
+			local report = RentalPayments.snapshot(player)
+			if report then emptyShopRefund:FireClient(player, report) end
+		end
+		-- Transfer every reader's books before destroying rigs or yielding to shelf restoration.
+		for visit in pairs(session.visits) do
+			visit.finalPlotSave = finalPlotSave
+			local seat = visit.readingSeat
+			if seat and seat.Occupant and seat.Occupant.Parent == visit.character then
+				visit.readingStackFrame = visit.pendingStackFrame
+			end
+			if visit.readingStackFrame and not visit.released then
+				local ok, err = pcall(leaveRentalStack, visit)
+				if not ok then warn("Could not leave rental books on the table:", err) end
+			end
+		end
 	end
+	for visit in pairs(session.visits) do
+		if visit.character then
+			visit.character:Destroy()
+		end
+		local cleanupOk, cleanupError = pcall(releaseVisit, visit)
+		if not cleanupOk then
+			warn("Customer cleanup failed for " .. player.Name .. ":", cleanupError)
+		end
+	end
+	finishingPlots[player.UserId] = nil
 end
 
-updateSession = function(player)
+local finishCustomers = Instance.new("BindableFunction")
+finishCustomers.Name = "FinishPlotCustomers"
+finishCustomers.OnInvoke = function(plot, resume)
+	local ownerId = tonumber(plot:GetAttribute("OwnerUserId"))
+	while finishingPlots[ownerId] do task.wait() end
+	if resume then
+		local player = Players:GetPlayerByUserId(ownerId)
+		if player then updateSession(player) end
+		return
+	end
+	for player in pairs(sessions) do
+		if player.UserId == ownerId then
+			stopSession(player, true)
+			return
+		end
+	end
+end
+finishCustomers.Parent = script.Parent
+
+updateSession = function(player, initialDelay)
 	local stage = player:GetAttribute("CleaningTutorialStage")
 	local plot = getOwnedPlot(player)
 	local isTutorialCustomer = stage == "CustomerCheckout"
@@ -1153,10 +1242,13 @@ updateSession = function(player)
 	if not isTutorialCustomer and not shopIsOpen then
 		return
 	end
-	if sessions[player] or player.Parent ~= Players then return end
+	if sessions[player] or finishingPlots[player.UserId] or player.Parent ~= Players then return end
 	local session = { visits = {} }
 	sessions[player] = session
 	task.spawn(function()
+		if initialDelay and initialDelay > 0 then
+			task.wait(initialDelay)
+		end
 		while sessions[player] == session do
 			local tutorial = player:GetAttribute("CleaningTutorialStage") == "CustomerCheckout"
 			local currentPlot = getOwnedPlot(player)
@@ -1192,7 +1284,7 @@ end
 
 Players.PlayerAdded:Connect(trackPlayer)
 Players.PlayerRemoving:Connect(function(player)
-	stopSession(player)
+	stopSession(player, true)
 	local plot = getOwnedPlot(player)
 	if plot then
 		plot:SetAttribute("ShopOpen", false)

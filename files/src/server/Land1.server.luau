@@ -103,22 +103,24 @@ Lighting.Brightness = 2
 Lighting.Ambient = Color3.fromRGB(116, 94, 117)
 Lighting.OutdoorAmbient = Color3.fromRGB(151, 120, 145)
 
--- Day lasts 7 real minutes; night lasts 1 minute and 30 seconds.
-local dayLengthSeconds = 7 * 60
-local nightLengthSeconds = 90
+-- One game hour passes every real minute.
+local gameHoursPerRealSecond = 1 / 60
+Lighting:SetAttribute("GameHoursPerSecond", gameHoursPerRealSecond)
+local dayIndex = 1
+local dayNames = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
 Lighting:SetAttribute("DayNightClockTime", Lighting.ClockTime)
+Lighting:SetAttribute("DayNightDayIndex", dayIndex)
 task.spawn(function()
 	while true do
-		task.wait(1)
+		local elapsed = task.wait(1)
 		local currentTime = Lighting.ClockTime
-		local hoursPerSecond
-		if currentTime >= 6 and currentTime < 18 then
-			hoursPerSecond = 12 / dayLengthSeconds
-		else
-			hoursPerSecond = 12 / nightLengthSeconds
+		local nextTime = (currentTime + elapsed * gameHoursPerRealSecond) % 24
+		if nextTime < currentTime then
+			dayIndex = dayIndex % #dayNames + 1
+			Lighting:SetAttribute("DayNightDayIndex", dayIndex)
 		end
-		Lighting.ClockTime = (currentTime + hoursPerSecond) % 24
-		Lighting:SetAttribute("DayNightClockTime", Lighting.ClockTime)
+		Lighting.ClockTime = nextTime
+		Lighting:SetAttribute("DayNightClockTime", nextTime)
 		local daylight = math.clamp(math.sin((Lighting.ClockTime - 6) * math.pi / 12), 0, 1)
 		sky.StarCount = math.floor((1 - daylight) * 3000)
 		clouds.Color = nightCloudColor:Lerp(dayCloudColor, daylight)
@@ -236,11 +238,13 @@ local mainRoadWidth = 30
 local centralGapWidth = mainRoadWidth - plotRoadExtension * 2
 local rowSpacing = plotDepth + roadWidth
 local plotX = mainRoadWidth / 2 + plotWidth / 2 - plotRoadExtension
+-- The last buildable row extends beyond the original plot on both road sides.
+local boundaryX = plotX + plotWidth / 2 + outerWallBuildGridWidth
 local plotZs = {-rowSpacing, 0, rowSpacing}
 map:SetAttribute("LandOrigin", origin)
 map:SetAttribute("Plot1Center", origin + Vector3.new(-plotX, 0, plotZs[3]))
 map:SetAttribute("PlotWidth", plotWidth)
-map:SetAttribute("PlotBoundaryX", plotX + plotWidth / 2)
+map:SetAttribute("PlotBoundaryX", boundaryX)
 local plotColor = Color3.fromRGB(190, 185, 170)
 local plotWallColor = Color3.fromRGB(155, 157, 158)
 local plotWallJointColor = Color3.fromRGB(125, 126, 122)
@@ -965,7 +969,7 @@ for zIndex, z in ipairs(plotZs) do
 		plotModel:SetAttribute("PlotCenterZ", origin.Z + z)
 		plotModel:SetAttribute("PlotWidth", plotWidth)
 		plotModel:SetAttribute("PlotDepth", plotDepth)
-		plotModel:SetAttribute("PlotOuterWallX", xSign * (plotX + plotWidth / 2))
+		plotModel:SetAttribute("PlotOuterWallX", xSign * boundaryX)
 		plotModel:SetAttribute("Land1SpaceProgress", 0)
 		plotModel:SetAttribute("ShopOpen", false)
 		plotModel.Parent = map
@@ -976,10 +980,8 @@ for zIndex, z in ipairs(plotZs) do
 		local gridSpacing = 2
 		local gridThickness = 0.035
 		local gridY = 0.03
-		local gridMinX = xSign * plotX - plotWidth / 2
-			- (if xSign < 0 then outerWallBuildGridWidth else 0)
-		local gridMaxX = xSign * plotX + plotWidth / 2
-			+ (if xSign > 0 then outerWallBuildGridWidth else 0)
+		local gridMinX = if xSign < 0 then -boundaryX else plotX - plotWidth / 2
+		local gridMaxX = if xSign > 0 then boundaryX else -plotX + plotWidth / 2
 		local gridMinZ = z - plotDepth / 2 - outerWallBuildGridWidth
 		local gridMaxZ = z + plotDepth / 2 + outerWallBuildGridWidth
 		local gridWidth = gridMaxX - gridMinX
@@ -1434,7 +1436,6 @@ local tunnelHeight = archSpringHeight + archOuterRadius
 -- Continuous side walls and end walls close the land boundary around the tunnel mouths.
 local wallHeight = 9
 local wallThickness = 1
-local boundaryX = plotX + plotWidth / 2
 local boundaryZ = roadLength / 2 + tunnelApproachLength
 local sideWallLength = boundaryZ * 2
 local endWallLength = boundaryX - tunnelWidth / 2
@@ -1630,7 +1631,7 @@ end
 
 -- Cobblestone streets pass beside each tunnel entrance at the plot ends.
 local endStreetStartX = centralGapWidth / 2
-local endStreetLength = plotX + plotWidth / 2 - endStreetStartX
+local endStreetLength = boundaryX - endStreetStartX
 for _, endSign in ipairs({-1, 1}) do
 	for _, sideSign in ipairs({-1, 1}) do
 		makePart({
@@ -1649,8 +1650,8 @@ for _, z in ipairs({-rowSpacing / 2, rowSpacing / 2}) do
 	for _, xSign in ipairs({-1, 1}) do
 		makePart({
 			Name = "StreetRoad",
-			Size = Vector3.new(plotWidth, 0.3, roadWidth),
-			Position = origin + Vector3.new(xSign * plotX, -0.35, z),
+			Size = Vector3.new(endStreetLength, 0.3, roadWidth),
+			Position = origin + Vector3.new(xSign * (endStreetStartX + endStreetLength / 2), -0.35, z),
 			Color = roadColor,
 			Material = Enum.Material.Cobblestone,
 		})

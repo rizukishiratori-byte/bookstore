@@ -69,7 +69,6 @@ local function canPlayerTakeBook(player, displayPart, maximumDistance)
 		return nil
 	end
 	if character:FindFirstChildOfClass("Tool") then
-		noticeRemote:FireClient(player, "HoldingItem")
 		return nil
 	end
 	if countPlayerTools(player) >= maxInventoryTools then
@@ -144,7 +143,7 @@ local function bindPlacedShelfBook(book)
 	if not book:IsA("BasePart") then
 		return
 	end
-	if book:GetAttribute("IsPlacedShelfBook") ~= true then
+	if not book:GetAttribute("IsTableBook") and book:GetAttribute("IsPlacedShelfBook") ~= true then
 		local layerText, cellText = string.match(book.Name, "^PeriodicalsLayer(%d+)Book(%d+)$")
 		local layerIndex = tonumber(layerText)
 		local cellIndex = tonumber(cellText)
@@ -171,7 +170,7 @@ local function bindPlacedShelfBook(book)
 	book.CanQuery = true
 	clickDetector.Parent = book
 	clickDetector.MouseClick:Connect(function(player)
-		if book.Parent ~= shelf or book:GetAttribute("IsPlacedShelfBook") ~= true
+		if book.Parent ~= shelf or (not book:GetAttribute("IsPlacedShelfBook") and not book:GetAttribute("IsTableBook"))
 			or book:GetAttribute("CustomerHoldingBook") then
 			return
 		end

@@ -1,4 +1,5 @@
 local Workspace = game:GetService("Workspace")
+local floatingTextMaxDistance = 200
 local AssetService = game:GetService("AssetService")
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -1155,7 +1156,6 @@ end
 
 -- Rotate the area's compass so its DOWN edge points toward Land1 (+X).
 local furnitureOrientation = CFrame.Angles(0, math.rad(90), 0)
-local floatingTextMaxDistance = 200
 local function orientOffset(offset)
 	return furnitureOrientation:VectorToWorldSpace(offset)
 end
@@ -2470,6 +2470,7 @@ local function addWoodWallPlanks(wallModel, wallCenter, wallHeight, plankCount, 
 		local plankY = firstPlankCenterY + (plankIndex - 1) * (plankHeight + plankGap)
 		plank.CFrame = CFrame.new(wallCenter.X, plankY, wallCenter.Z) * furnitureOrientation
 		plank.Color = wallWoodColors[((plankIndex - 1) % #wallWoodColors) + 1]
+		plank:SetAttribute("WallBaseColor", plank.Color)
 		plank.Material = Enum.Material.SmoothPlastic
 		plank.Parent = wallModel
 		topPlank = plank
@@ -2585,6 +2586,27 @@ local function setTallWallDoorOpening(wall, isOpen)
 	wall:SetAttribute("HasDoor", isOpen)
 end
 
+local function clearWindowSupports(model, folder)
+	for _, name in ipairs({"BoundTallWall", "SecondTallWall"}) do
+		local binding = model:FindFirstChild(name)
+		if binding and binding:IsA("ObjectValue") then
+			local wall = binding.Value
+			if wall and wall.Parent == folder then setTallWallWindowOpening(wall, false) end
+			binding:Destroy()
+		end
+	end
+end
+
+local function bindWindowSupports(model, walls)
+	for index, wall in ipairs(walls) do
+		local binding = Instance.new("ObjectValue")
+		binding.Name = if index == 1 then "BoundTallWall" else "SecondTallWall"
+		binding.Value = wall
+		binding.Parent = model
+		setTallWallWindowOpening(wall, true)
+	end
+end
+
 deleteBuildObjectFunction.OnServerInvoke = function(player, model)
 	if typeof(model) ~= "Instance" or not model:IsA("Model") then
 		return false, "Select a placed object first."
@@ -2595,6 +2617,9 @@ deleteBuildObjectFunction.OnServerInvoke = function(player, model)
 		return false, "That object cannot be deleted here."
 	end
 	local isDirectPlacement = model.Parent == placedFurniture
+	if model:FindFirstChild("ReturnedBook") then
+		return false, "Pick up the books on this table before deleting it."
+	end
 	local parentModel = model.Parent
 	local isGroupedOpening = parentModel:IsA("Model")
 		and parentModel.Name == "Wooden Tall Wall"
@@ -2650,16 +2675,15 @@ deleteBuildObjectFunction.OnServerInvoke = function(player, model)
 		return false, "Enter this build area to delete the object."
 	end
 
+	if model.Name == "Wooden Tall Wall" and model:GetAttribute("WallLength") == 2 and model:GetAttribute("HasWindow") then
+		return false, "Move or remove the window before deleting its support."
+	end
 	local closeWindow = closeWindowForMoveCallbacks[model]
 	if closeWindow then
 		closeWindow()
 	end
 	if model.Name == "Wooden Grid Door" or model.Name == "Wooden Sliding Glass Window" then
-		local binding = model:FindFirstChild("BoundTallWall")
-		local wall = binding and binding:IsA("ObjectValue") and binding.Value or nil
-		if wall and wall.Parent == placedFurniture then
-			setTallWallWindowOpening(wall, false)
-		end
+		clearWindowSupports(model, placedFurniture)
 	elseif model.Name == "Wooden Door" then
 		local boundWalls = model:FindFirstChild("BoundTallWalls")
 		if boundWalls then
@@ -2681,81 +2705,25 @@ end
 
 setTallWallWindowOpening(tallWall, false)
 
-local function addSeamlessWoodGrain(wallPart)
-	local pixelsPerStud = 12
-	local darkGrain = wallPart.Color:Lerp(Color3.fromRGB(105, 68, 43), 0.32)
-	local lightGrain = wallPart.Color:Lerp(Color3.fromRGB(255, 226, 190), 0.24)
-	local tileWidth = 2
-	local tileCount = math.max(1, math.ceil(wallPart.Size.X / tileWidth))
-	local boardsPerTile = 3
-	local strokesPerBoard = 2
-	local verticalSegments = 4
-	for _, face in ipairs({Enum.NormalId.Front, Enum.NormalId.Back}) do
-		local surfaceGui = Instance.new("SurfaceGui")
-		surfaceGui.Name = "SeamlessWoodGrain"
-		surfaceGui.Face = face
-		surfaceGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-		surfaceGui.PixelsPerStud = pixelsPerStud
-		surfaceGui.CanvasSize = Vector2.new(wallPart.Size.X * pixelsPerStud, wallPart.Size.Y * pixelsPerStud)
-		surfaceGui.LightInfluence = 1
-		surfaceGui.AlwaysOnTop = false
-		surfaceGui.Parent = wallPart
-		local canvas = Instance.new("Frame")
-		canvas.Name = "WoodGrainCanvas"
-		canvas.Size = UDim2.fromScale(1, 1)
-		canvas.BackgroundTransparency = 1
-		canvas.Parent = surfaceGui
-		local boardWidth = tileWidth / boardsPerTile
-		for tileIndex = 0, tileCount - 1 do
-			for boardIndex = 0, boardsPerTile - 1 do
-				local boardLeft = tileIndex * tileWidth + boardIndex * boardWidth
-				local panel = Instance.new("Frame")
-				panel.Name = "OakBoardTone"
-				panel.BorderSizePixel = 0
-				panel.BackgroundColor3 = if (tileIndex + boardIndex) % 2 == 0
-					then wallPart.Color:Lerp(Color3.fromRGB(224, 196, 158), 0.22)
-					else wallPart.Color:Lerp(Color3.fromRGB(255, 226, 190), 0.16)
-				panel.BackgroundTransparency = 0.72
-				panel.Position = UDim2.new(boardLeft / wallPart.Size.X, 0, 0, 0)
-				panel.Size = UDim2.new(boardWidth / wallPart.Size.X, 0, 1, 0)
-				panel.Parent = canvas
-				local boardRight = boardLeft + boardWidth
-				if boardRight < wallPart.Size.X then
-					local seam = Instance.new("Frame")
-					seam.Name = "OakBoardJoin"
-					seam.BorderSizePixel = 0
-					seam.BackgroundColor3 = darkGrain
-					seam.BackgroundTransparency = 0.82
-					seam.Position = UDim2.new(boardRight / wallPart.Size.X, 0, 0, 0)
-					seam.Size = UDim2.new(0.01 / wallPart.Size.X, 0, 1, 0)
-					seam.Parent = canvas
-				end
-				for strokeIndex = 1, strokesPerBoard do
-					local baseX = boardLeft + boardWidth * (0.12 + (strokeIndex - 0.5) * 0.76 / strokesPerBoard)
-					local isDark = strokeIndex == 2 or strokeIndex == 4
-					local lineColor = if isDark then darkGrain else lightGrain
-					local lineTransparency = if isDark then 0.62 else 0.75
-					local lineWidth = if isDark then 0.009 else 0.0055
-					for segmentIndex = 0, verticalSegments - 1 do
-						local y = segmentIndex / verticalSegments
-						local midY = y + 0.5 / verticalSegments
-						local phase = (tileIndex * boardsPerTile + boardIndex) * 1.31 + strokeIndex * 1.7
-						local bend = math.sin(midY * math.pi * 4 + phase) * 0.012
-							+ math.sin(midY * math.pi * 10 + phase * 0.7) * 0.004
-						local grain = Instance.new("Frame")
-						grain.Name = "OakGrainStroke"
-						grain.BorderSizePixel = 0
-						grain.BackgroundColor3 = lineColor
-						grain.BackgroundTransparency = lineTransparency
-						grain.Position = UDim2.new((baseX + bend) / wallPart.Size.X, 0, y, 0)
-						grain.Size = UDim2.new(lineWidth / wallPart.Size.X, 0, 1 / verticalSegments + 0.002, 0)
-						grain.Parent = canvas
-					end
-				end
-			end
-		end
+-- Build helpers ship alongside this script. Missing helpers must never block
+-- creation of the shelf, shop and customer services later in this file.
+local function loadBuildHelper(name)
+	local source = script.Parent:FindFirstChild(name)
+	if not source or not source:IsA("ModuleScript") then
+		warn("Build helper missing from ServerScriptService: " .. name)
+		return nil
 	end
+	local ok, helper = pcall(require, source)
+	if not ok then
+		warn("Could not load " .. name .. ": " .. tostring(helper))
+		return nil
+	end
+	local copy = source:Clone()
+	copy.Name = "Build" .. name
+	copy.Parent = ReplicatedStorage
+	return helper
 end
+local addSeamlessWoodGrain = loadBuildHelper("WallGrain") or function() end
 
 addSeamlessWoodGrain(shortWallPart)
 for _, wallPart in ipairs(tallWallParts) do
@@ -2787,6 +2755,9 @@ shortWallPreview.Parent = shelfPreviewModels
 local tallWallPreview = tallWall:Clone()
 tallWallPreview.Parent = shelfPreviewModels
 
+local FloorTiles = loadBuildHelper("FloorTiles")
+local tabletopLamps = loadBuildHelper("TabletopLamps")
+local tileSize = if FloorTiles then FloorTiles.Size else 2
 local tatamiFloor = Instance.new("Model")
 tatamiFloor.Name = "Tatami Floor"
 tatamiFloor.Parent = furnitureLand
@@ -2794,7 +2765,7 @@ local tatamiCenter = floor.Position + orientOffset(Vector3.new(-41, floor.Size.Y
 local tatamiBase = Instance.new("Part")
 tatamiBase.Name = "FloorBase"
 tatamiBase.Anchored = true
-tatamiBase.Size = Vector3.new(4, 0.1, 4)
+tatamiBase.Size = Vector3.new(tileSize, 0.1, tileSize)
 tatamiBase.Position = tatamiCenter
 tatamiBase.Color = Color3.fromRGB(190, 173, 112)
 tatamiBase.Material = Enum.Material.Fabric
@@ -2804,7 +2775,7 @@ local tatamiBuildGrid = Instance.new("SurfaceGui")
 tatamiBuildGrid.Name = "TatamiFloorBuildGrid"
 tatamiBuildGrid.Face = Enum.NormalId.Top
 tatamiBuildGrid.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
-tatamiBuildGrid.CanvasSize = Vector2.new(400, 400)
+tatamiBuildGrid.CanvasSize = Vector2.new(200, 200)
 tatamiBuildGrid.LightInfluence = 0
 tatamiBuildGrid.Enabled = false
 tatamiBuildGrid.Parent = tatamiBase
@@ -2813,7 +2784,7 @@ tatamiGridCanvas.Name = "GridCanvas"
 tatamiGridCanvas.Size = UDim2.fromScale(1, 1)
 tatamiGridCanvas.BackgroundTransparency = 1
 tatamiGridCanvas.Parent = tatamiBuildGrid
-for _, x in ipairs({0, 200, 400}) do
+for _, x in ipairs({0, 200}) do
 	local line = Instance.new("Frame")
 	line.Name = "VerticalGridLine"
 	line.AnchorPoint = Vector2.new(0.5, 0)
@@ -2824,7 +2795,7 @@ for _, x in ipairs({0, 200, 400}) do
 	line.BorderSizePixel = 0
 	line.Parent = tatamiGridCanvas
 end
-for _, y in ipairs({0, 200, 400}) do
+for _, y in ipairs({0, 200}) do
 	local line = Instance.new("Frame")
 	line.Name = "HorizontalGridLine"
 	line.AnchorPoint = Vector2.new(0, 0.5)
@@ -2838,11 +2809,12 @@ end
 
 local tatamiBorderColor = Color3.fromRGB(78, 111, 72)
 local tatamiTopY = tatamiCenter.Y + tatamiBase.Size.Y / 2 + 0.025
+local edgeOffset = tileSize / 2 - 0.03
 local tatamiBorders = {
-	{Size = Vector3.new(4, 0.05, 0.12), Offset = Vector3.new(0, 0, -1.94)},
-	{Size = Vector3.new(4, 0.05, 0.12), Offset = Vector3.new(0, 0, 1.94)},
-	{Size = Vector3.new(0.12, 0.05, 4), Offset = Vector3.new(-1.94, 0, 0)},
-	{Size = Vector3.new(0.12, 0.05, 4), Offset = Vector3.new(1.94, 0, 0)},
+	{Size = Vector3.new(tileSize, 0.05, 0.06), Offset = Vector3.new(0, 0, -edgeOffset)},
+	{Size = Vector3.new(tileSize, 0.05, 0.06), Offset = Vector3.new(0, 0, edgeOffset)},
+	{Size = Vector3.new(0.06, 0.05, tileSize), Offset = Vector3.new(-edgeOffset, 0, 0)},
+	{Size = Vector3.new(0.06, 0.05, tileSize), Offset = Vector3.new(edgeOffset, 0, 0)},
 }
 for _, borderData in ipairs(tatamiBorders) do
 	local border = Instance.new("Part")
@@ -3300,6 +3272,22 @@ local buildTableNames = {
 	["Double Wooden Shelf"] = true,
 }
 
+local function setSnappedSquareTable(chair, squareTable)
+	local binding = chair:FindFirstChild("SnappedSquareWoodenTable")
+	if not binding or not binding:IsA("ObjectValue") then
+		if binding then binding:Destroy() end
+		binding = Instance.new("ObjectValue")
+		binding.Name = "SnappedSquareWoodenTable"
+		binding.Parent = chair
+	end
+	binding.Value = squareTable
+end
+
+local function clearSnappedSquareTable(chair)
+	local binding = chair:FindFirstChild("SnappedSquareWoodenTable")
+	if binding then binding:Destroy() end
+end
+
 local function getBuildTabletops(placementArea)
 	local tableModels = {}
 	if placementArea == furnitureLand then
@@ -3408,43 +3396,6 @@ for _, child in ipairs(furnitureLand:GetChildren()) do
 	end
 end
 
-local function getAdjacentDoorWallPair(placedFurniture, primaryWall, allowedBoundWalls)
-	if not placedFurniture or not primaryWall or primaryWall.Parent ~= placedFurniture
-		or primaryWall.Name ~= "Wooden Tall Wall"
-		or primaryWall:GetAttribute("HasWindow") == true
-		or (primaryWall:GetAttribute("HasDoor") == true and not table.find(allowedBoundWalls or {}, primaryWall)) then
-		return nil
-	end
-	local primaryPart = primaryWall:FindFirstChildWhichIsA("BasePart", true)
-	if not primaryPart then
-		return nil
-	end
-	local primaryCenter = primaryWall:GetBoundingBox().Position
-	local wallAxis = primaryPart.CFrame.RightVector
-	local adjacentWall
-	local closestError = math.huge
-	for _, candidate in ipairs(placedFurniture:GetChildren()) do
-		if candidate ~= primaryWall and candidate:IsA("Model") and candidate.Name == "Wooden Tall Wall"
-			and candidate:GetAttribute("HasWindow") ~= true
-			and (candidate:GetAttribute("HasDoor") ~= true or table.find(allowedBoundWalls or {}, candidate)) then
-			local candidatePart = candidate:FindFirstChildWhichIsA("BasePart", true)
-			if candidatePart and math.abs(candidatePart.CFrame.RightVector:Dot(wallAxis)) > 0.98 then
-				local delta = primaryPart.CFrame:VectorToObjectSpace(candidate:GetBoundingBox().Position - primaryCenter)
-				local spacingError = math.abs(math.abs(delta.X) - 4)
-				if spacingError < 0.3 and math.abs(delta.Y) < 0.3 and math.abs(delta.Z) < 0.3
-					and spacingError < closestError then
-					adjacentWall = candidate
-					closestError = spacingError
-				end
-			end
-		end
-	end
-	if adjacentWall then
-		return {primaryWall, adjacentWall}
-	end
-	return nil
-end
-
 local placedObjectColorTints = {
 	Color3.fromRGB(255, 255, 255),
 	Color3.fromRGB(92, 57, 38),
@@ -3474,19 +3425,68 @@ local function applyPlacedObjectColor(model, colorIndex)
 	local previousTint = placedObjectColorTints[tonumber(model:GetAttribute("BuildColorIndex")) or 1]
 	model:SetAttribute("BuildColorIndex", colorIndex)
 	for _, descendant in ipairs(model:GetDescendants()) do
-		if descendant:IsA("BasePart")
+		if descendant:IsA("BasePart") and not descendant:GetAttribute("IsPlacedShelfBook")
+			and not descendant:GetAttribute("IsTableBook")
 			and (not woodOnlyColorItems[model.Name] or descendant.Material == Enum.Material.Wood) then
-			local color = descendant.Color
-			descendant.Color = Color3.new(
-				color.R / previousTint.R * tint.R,
-				color.G / previousTint.G * tint.G,
-				color.B / previousTint.B * tint.B
-			)
+			local baseColor = descendant:GetAttribute("WallBaseColor")
+			if not baseColor then
+				local color = descendant.Color
+				baseColor = Color3.new(color.R / previousTint.R, color.G / previousTint.G, color.B / previousTint.B)
+			end
+			descendant.Color = Color3.new(baseColor.R * tint.R, baseColor.G * tint.G, baseColor.B * tint.B)
 		end
 	end
 end
 
-placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosition, rotationY, existingModel, requestedTallWall, attachWindowToWall, colorIndex)
+local function resizeWallPanel(model, width)
+	model:SetAttribute("WallLength", width)
+	for _, part in ipairs(model:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.Size = Vector3.new(width, part.Size.Y, part.Size.Z)
+			addSeamlessWoodGrain(part)
+		end
+	end
+end
+
+local WallPath = loadBuildHelper("WallPath")
+local seatPlacement = loadBuildHelper("SeatPlacement")
+local alignChair = loadBuildHelper("ChairAlignment")
+
+-- Restore a lost edge reservation without moving any furniture. Proximity
+-- alone is insufficient: the seat must already match the snap pose.
+local function repairSeatLink(folder, seat, partner)
+	if not seatPlacement or seat:FindFirstChild("SnappedSquareWoodenTable") then return end
+	local frame, size = seat:GetBoundingBox()
+	if seat.Name == "Sitting Cushion" then size = Vector3.new(2, size.Y, 2) end
+	local snap = seatPlacement(folder, seat.Name, seat, frame.Position, frame, size,
+		frame.Rotation, frame.Y - size.Y / 2, nil, nil, seat, partner)
+	if not snap or (snap.Target.Position - frame.Position).Magnitude > 0.05 then return end
+	local otherFrame, otherSize = snap.Other:GetBoundingBox()
+	local floorGap = (frame.Y - size.Y / 2) - (otherFrame.Y - otherSize.Y / 2)
+	local actualSeat = seat:FindFirstChildWhichIsA("Seat", true)
+	if actualSeat and math.abs(floorGap) <= 0.1 and actualSeat.CFrame.LookVector:Dot(snap.Facing) >= 0.999 then
+		setSnappedSquareTable(seat, snap.Other)
+	end
+end
+
+local function setCushionFloorReference(model, seat, floorY)
+	-- Older saves store the imported asset pivot, which can be tilted.
+	model:SetAttribute("LegacyBoundsOffset", model:GetPivot():PointToObjectSpace(model:GetBoundingBox().Position))
+	-- Define the placement axes without rotating any of the showroom artwork.
+	-- The base is level, faces with the seat, and rests exactly on the floor.
+	local footprint = Instance.new("Part")
+	footprint.Name = "SittingCushionPlacementFootprint"
+	footprint.Anchored = true
+	footprint.Transparency = 1
+	footprint.CanCollide = false
+	footprint.CanTouch = false
+	footprint.CanQuery = false
+	footprint.Size = Vector3.new(2, 0.05, 2)
+	footprint.CFrame = CFrame.new(seat.Position.X, floorY + footprint.Size.Y / 2, seat.Position.Z) * seat.CFrame.Rotation
+	footprint.Parent = model
+	model.PrimaryPart = footprint
+end
+placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosition, rotationY, existingModel, requestedTallWall, attachWindowToWall, colorIndex, wallBefore, wallAfter, turns, floorBounds, requestedWallLength, applyToAll)
 	if (itemName ~= "Single Wooden Shelf" and itemName ~= "Double Wooden Shelf"
 		and itemName ~= "Computer Table" and itemName ~= "Checkout Counter"
 		and itemName ~= "Small Table" and itemName ~= "Sitting Cushion"
@@ -3575,7 +3575,11 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			end
 		end
 	end
-	local buildTabletops = getBuildTabletops(placementArea)
+	local allTabletops = if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" or itemName == "Tatami Floor"
+		or itemName == "Sitting Cushion" or itemName == "Wooden Chair"
+		then {} else getBuildTabletops(placementArea)
+	local buildTabletops = if itemName == "Small Table" or itemName == "Square Wooden Table"
+		or itemName == "Computer Table" or itemName == "Checkout Counter" then {} else allTabletops
 	for _, tabletop in ipairs(buildTabletops) do
 		if tabletop:FindFirstAncestorOfClass("Model") ~= existingModel then
 			table.insert(placementFloors, tabletop)
@@ -3594,8 +3598,23 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		end
 		movingModel = existingModel
 	end
+	local function commitPlacementColor(model, folder)
+		applyPlacedObjectColor(model, colorIndex)
+		if applyToAll ~= true or itemName == "Sitting Cushion" then return end
+		for _, other in ipairs(folder:GetChildren()) do
+			if other ~= model and other:IsA("Model") and other.Name == itemName
+				and (plot or other:GetAttribute("PlacedByUserId") == player.UserId)
+				and other:GetAttribute("BuildColorIndex") ~= colorIndex then
+				applyPlacedObjectColor(other, colorIndex)
+			end
+		end
+	end
+	local carriedLamps = if tabletopLamps then tabletopLamps(movingModel, allTabletops) else {}
 	local windowsAttachedToMovingWall = {}
 	if movingModel and itemName == "Wooden Tall Wall" then
+		if movingModel:GetAttribute("WallLength") == 2 and movingModel:GetAttribute("HasWindow") then
+			return false, "Move or remove the window before moving its support."
+		end
 		local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
 		if placedFurniture then
 			for _, candidate in ipairs(placedFurniture:GetChildren()) do
@@ -3617,52 +3636,18 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		return false, "That object is unavailable."
 	end
 	local isWindowItem = itemName == "Wooden Grid Door" or itemName == "Wooden Sliding Glass Window"
-	local shouldAttachWindowToWall = attachWindowToWall == true
-		or (attachWindowToWall == nil and requestedTallWall ~= nil)
-	if isWindowItem and shouldAttachWindowToWall then
+	if isWindowItem then
+		if not WallPath then return false, "Window placement is unavailable right now." end
 		local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
-		if not placedFurniture then
-			return false, "Place a Wooden Tall Wall first."
-		end
-		if requestedTallWall ~= nil and typeof(requestedTallWall) ~= "Instance" then
-			return false, "That Wooden Tall Wall is unavailable."
-		end
-		local previousTallWall
+		local previous = WallPath.windowSupports(movingModel)
 		local boundTallWall = requestedTallWall
-		if movingModel then
-			local binding = movingModel:FindFirstChild("BoundTallWall")
-			previousTallWall = binding and binding:IsA("ObjectValue") and binding.Value or nil
-			if not boundTallWall then
-				boundTallWall = previousTallWall
-			end
-		end
-		if not boundTallWall then
-			local closestDistance = math.huge
-			for _, candidate in ipairs(placedFurniture:GetChildren()) do
-				if candidate:IsA("Model") and candidate.Name == "Wooden Tall Wall"
-					and candidate:GetAttribute("HasWindow") ~= true and candidate:GetAttribute("HasDoor") ~= true then
-					local boundsCFrame = candidate:GetBoundingBox()
-					local distance = (boundsCFrame.Position - surfacePosition).Magnitude
-					if distance < closestDistance then
-						closestDistance = distance
-						boundTallWall = candidate
-					end
-				end
-			end
-			if closestDistance > 0.25 then
-				boundTallWall = nil
-			end
-		end
-		if not boundTallWall or boundTallWall.Parent ~= placedFurniture or boundTallWall.Name ~= "Wooden Tall Wall" then
-			return false, "Windows can only be placed at the center of a Wooden Tall Wall."
-		end
-		if boundTallWall ~= previousTallWall
-			and (boundTallWall:GetAttribute("HasWindow") == true or boundTallWall:GetAttribute("HasDoor") == true) then
-			return false, "That Wooden Tall Wall already has a window."
+		local walls, center = WallPath.openingWalls(placedFurniture, boundTallWall, previous, surfacePosition, true)
+		if not walls or attachWindowToWall == false then
+			return false, "Use 2 adjoining one-grid tall walls or 1 full tall wall with no openings."
 		end
 		local windowSource = movingModel or shelfSource
 		local sourceBoundsCFrame, _ = windowSource:GetBoundingBox()
-		local wallBoundsCFrame = boundTallWall:GetBoundingBox()
+		local wallBoundsCFrame = CFrame.new(center)
 		local wallFramePart = boundTallWall:FindFirstChildWhichIsA("BasePart", true)
 		if not wallFramePart then
 			return false, "That Wooden Tall Wall is unavailable."
@@ -3693,17 +3678,8 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			end
 		end
 		model:PivotTo(targetBoundsCFrame * boundsRelativeToPivot:Inverse())
-		local binding = model:FindFirstChild("BoundTallWall")
-		if not binding then
-			binding = Instance.new("ObjectValue")
-			binding.Name = "BoundTallWall"
-			binding.Parent = model
-		end
-		binding.Value = boundTallWall
-		if previousTallWall and previousTallWall ~= boundTallWall and previousTallWall.Parent == placedFurniture then
-			setTallWallWindowOpening(previousTallWall, false)
-		end
-		setTallWallWindowOpening(boundTallWall, true)
+		clearWindowSupports(model, placedFurniture)
+		bindWindowSupports(model, walls)
 		model.Parent = placedFurniture
 		bindWindowSlideAnimation(model)
 		if model:GetAttribute("WindowRemovalCleanupConnected") ~= true then
@@ -3712,11 +3688,7 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 				if not forceRestore and model:IsDescendantOf(placedFurniture) then
 					return
 				end
-				local currentBinding = model:FindFirstChild("BoundTallWall")
-				local currentWall = currentBinding and currentBinding:IsA("ObjectValue") and currentBinding.Value or nil
-				if currentWall and currentWall.Parent == placedFurniture then
-					setTallWallWindowOpening(currentWall, false)
-				end
+				clearWindowSupports(model, placedFurniture)
 			end
 			model.AncestryChanged:Connect(function()
 				restoreOpeningIfWindowRemoved(false)
@@ -3725,14 +3697,17 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 				restoreOpeningIfWindowRemoved(true)
 			end)
 		end
-		applyPlacedObjectColor(model, colorIndex)
+		commitPlacementColor(model, placedFurniture)
+		if persistPlotBuild and plot and placementArea ~= furnitureLand then
+			task.spawn(persistPlotBuild, plot)
+		end
 		land1SoundEvent:FireAllClients("ObjectPlaced", model)
 		return true
 	end
 	if itemName == "Wooden Door" and attachWindowToWall == true then
 		local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
 		if not placedFurniture then
-			return false, "Place two adjoining Wooden Tall Walls first."
+			return false, "Use 4 one-grid or 2 full tall walls."
 		end
 		local previousWalls = {}
 		if movingModel then
@@ -3749,16 +3724,12 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		if primaryWall == nil then
 			primaryWall = previousWalls[1]
 		end
-		local boundWalls = getAdjacentDoorWallPair(placedFurniture, primaryWall, previousWalls)
+		if not WallPath then return false, "Door placement is unavailable right now." end
+		local boundWalls, wallCenter = WallPath.openingWalls(placedFurniture, primaryWall, previousWalls, surfacePosition, false)
 		if not boundWalls then
-			return false, "A Wooden Door needs two adjoining, unused Wooden Tall Walls."
+			return false, "Use 4 adjoining one-grid tall walls or 2 full tall walls with no openings."
 		end
-		local wallFramePart = boundWalls[1]:FindFirstChildWhichIsA("BasePart", true)
-		local otherWallFramePart = boundWalls[2]:FindFirstChildWhichIsA("BasePart", true)
-		if not wallFramePart or not otherWallFramePart then
-			return false, "The selected Wooden Tall Walls are unavailable."
-		end
-		local wallCenter = (boundWalls[1]:GetBoundingBox().Position + boundWalls[2]:GetBoundingBox().Position) / 2
+		local wallFramePart = primaryWall:FindFirstChildWhichIsA("BasePart", true)
 		local doorSource = movingModel or shelfSource
 		local sourceBoundsCFrame, sourceBoundsSize = doorSource:GetBoundingBox()
 		local boundsRelativeToPivot = doorSource:GetPivot():ToObjectSpace(sourceBoundsCFrame)
@@ -3790,7 +3761,7 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		model:PivotTo(targetBoundsCFrame * boundsRelativeToPivot:Inverse())
 		for _, oldWall in ipairs(previousWalls) do
 			if oldWall.Parent == placedFurniture
-				and (oldWall ~= boundWalls[1] and oldWall ~= boundWalls[2]) then
+				and not table.find(boundWalls, oldWall) then
 				setTallWallDoorOpening(oldWall, false)
 			end
 		end
@@ -3833,31 +3804,45 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 				restoreDoorWallOpenings(true)
 			end)
 		end
-		applyPlacedObjectColor(model, colorIndex)
+		commitPlacementColor(model, placedFurniture)
+		if persistPlotBuild and plot and placementArea ~= furnitureLand then
+			task.spawn(persistPlotBuild, plot)
+		end
 		land1SoundEvent:FireAllClients("ObjectPlaced", model)
 		return true
 	end
 	local modelSource = movingModel or shelfSource
 	local sourceBoundsCFrame, sourceBoundsSize = modelSource:GetBoundingBox()
+	-- Wall models can have a world-aligned pivot. The plank defines their width axis.
+	local function wallFrame(wall)
+		local plank = wall:FindFirstChildWhichIsA("BasePart", true)
+		return CFrame.new(wall:GetBoundingBox().Position) * plank.CFrame.Rotation
+	end
+	if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
+		sourceBoundsCFrame = wallFrame(modelSource)
+	end
 	local originalRotationY = movingModel and (tonumber(movingModel:GetAttribute("PlacedRotationY")) or 0) or 0
 	local referenceBoundsRotation = if movingModel
 		then CFrame.Angles(0, -originalRotationY, 0) * sourceBoundsCFrame.Rotation
 		else sourceBoundsCFrame.Rotation
 	local placementBoundsSize = if itemName == "Sitting Cushion"
-		then Vector3.new(4, sourceBoundsSize.Y, 2)
+		then Vector3.new(2, sourceBoundsSize.Y, 2)
 	elseif itemName == "Checkout Counter" then Vector3.new(6, sourceBoundsSize.Y, 8)
 	elseif itemName == "Single Wooden Shelf" then Vector3.new(2, sourceBoundsSize.Y, 4)
 	elseif itemName == "Double Wooden Shelf" then Vector3.new(2, sourceBoundsSize.Y, 6)
-	elseif itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then Vector3.new(4, sourceBoundsSize.Y, 0.1)
+	elseif itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
+		Vector3.new(if not movingModel and requestedWallLength == 2 then 2 else modelSource:GetAttribute("WallLength") or 4, sourceBoundsSize.Y, 0.1)
 		else sourceBoundsSize
 	local placementRotation = CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
 	local footprintX, footprintZ
-	if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
+	if itemName == "Sitting Cushion" then
+		footprintX, footprintZ = 2, 2
+	elseif itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
 		local widthAxis = placementRotation.RightVector
 		if math.abs(widthAxis.X) >= math.abs(widthAxis.Z) then
-			footprintX, footprintZ = placementBoundsSize.X, placementBoundsSize.Z
+			footprintX, footprintZ = placementBoundsSize.X, 0
 		else
-			footprintX, footprintZ = placementBoundsSize.Z, placementBoundsSize.X
+			footprintX, footprintZ = 0, placementBoundsSize.X
 		end
 	else
 		footprintX = math.abs(placementRotation.RightVector.X) * placementBoundsSize.X
@@ -3877,13 +3862,12 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 	end
 	local wallOffsetX, wallOffsetZ
 	if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
-		wallOffsetX, wallOffsetZ = 0, 0
+		wallOffsetX, wallOffsetZ = (footprintX / 2) % 2, (footprintZ / 2) % 2
 	end
 	local offsetX = if wallOffsetX ~= nil then wallOffsetX
-		elseif itemName == "Sitting Cushion" or itemName == "Lantern" then 0
+		elseif itemName == "Lantern" then 0
 		elseif itemName == "Table Lamp" then 1 else (footprintX / 2) % 2
 	local offsetZ = if wallOffsetZ ~= nil then wallOffsetZ
-		elseif itemName == "Sitting Cushion" then 1
 		elseif itemName == "Lantern" then 0
 		elseif itemName == "Table Lamp" then 1 else (footprintZ / 2) % 2
 	local supportTableTop
@@ -3908,18 +3892,20 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 	if supportTableTop then
 		local localX = snapTableCoordinate(tableLocalPosition.X, supportTableTop.Size.X, footprintX)
 		local localZ = snapTableCoordinate(tableLocalPosition.Z, supportTableTop.Size.Z, footprintZ)
+		if supportTableTop.Name == "Top" and (itemName == "Single Wooden Shelf" or itemName == "Double Wooden Shelf") then
+			local limit = (supportTableTop.Size.Z - placementBoundsSize.Z) / 2
+			if limit < 0 or math.abs(placementRotation.RightVector:Dot(supportTableTop.CFrame.RightVector)) < 0.999 then
+				return false, "Keep the upper shelf fully supported by the shelf below."
+			end
+			localX, localZ = 0, math.clamp(math.round(tableLocalPosition.Z), -limit, limit)
+		end
 		local snappedWorld = supportTableTop.CFrame:PointToWorldSpace(Vector3.new(localX, supportTableTop.Size.Y / 2, localZ))
 		snappedX, snappedZ = snappedWorld.X, snappedWorld.Z
 	else
 		snappedX = gridOriginX + offsetX + math.round((surfacePosition.X - gridOriginX - offsetX) / 2) * 2
 		snappedZ = gridOriginZ + offsetZ + math.round((surfacePosition.Z - gridOriginZ - offsetZ) / 2) * 2
 	end
-	if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
-		local widthAxis = (CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation).RightVector
-		snappedX += widthAxis.X * 2
-		snappedZ += widthAxis.Z * 2
-	end
-	if itemName == "Wooden Tall Wall" then
+	if itemName == "Wooden Tall Wall" and placementBoundsSize.X == 4 then
 		local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
 		if placedFurniture then
 			local wallAxis = (CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation).RightVector
@@ -3952,8 +3938,17 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 	local isWallItem = itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall"
 	local function isInsideBuildFloor(candidate, point)
 		local localPoint = candidate.CFrame:PointToObjectSpace(point)
-		return math.abs(localPoint.X) <= candidate.Size.X / 2
-			and math.abs(localPoint.Z) <= candidate.Size.Z / 2
+		local tolerance = if isWallItem or candidate.Name == "Top" then 0.001 else 0
+		return math.abs(localPoint.X) <= candidate.Size.X / 2 + tolerance
+			and math.abs(localPoint.Z) <= candidate.Size.Z / 2 + tolerance
+	end
+	if isWallItem then
+		wallBefore, wallAfter = wallBefore or 0, wallAfter or 0
+		if type(wallBefore) ~= "number" or type(wallAfter) ~= "number"
+			or wallBefore % 1 ~= 0 or wallAfter % 1 ~= 0
+			or wallBefore < 0 or wallAfter < 0 or placementBoundsSize.X + 2 * (wallBefore + wallAfter) > 128 then
+			return false, "Invalid wall length."
+		end
 	end
 	local floorPart = supportTableTop
 	if not floorPart then
@@ -3973,12 +3968,60 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		return false, "Place the object on an unlocked floor."
 	end
 
+	local snap
+	if (itemName == "Wooden Chair" or itemName == "Sitting Cushion") and alignChair then
+		local center = Vector3.new(snappedX, floorPart.Position.Y + (floorPart.Size.Y + sourceBoundsSize.Y) / 2, snappedZ)
+		local aligned = alignChair(placementArea:FindFirstChild("PlacedFurniture"), movingModel, center, itemName)
+		snappedX, snappedZ = aligned.X, aligned.Z
+	end
+	if itemName == "Sitting Cushion" or itemName == "Wooden Chair" then
+		if not seatPlacement then return false, "Seat placement is unavailable." end
+		local floorY = floorPart.Position.Y + floorPart.Size.Y / 2
+		local requested = CFrame.new(snappedX, floorY + sourceBoundsSize.Y / 2, snappedZ) * placementRotation
+		local blocked
+		snap, blocked = seatPlacement(placementArea:FindFirstChild("PlacedFurniture"), itemName, movingModel,
+			surfacePosition, requested, placementBoundsSize, referenceBoundsRotation, floorY, gridOriginX, gridOriginZ, modelSource)
+		if blocked then return false, "A seat already occupies that spot." end
+		if snap then
+			snappedX, snappedZ, rotationY = snap.Target.X, snap.Target.Z, snap.Yaw
+			placementRotation = snap.Target.Rotation
+		end
+	end
 	local sampleOffsets = {
 		Vector2.new(-footprintX / 2, -footprintZ / 2),
 		Vector2.new(-footprintX / 2, footprintZ / 2),
 		Vector2.new(footprintX / 2, -footprintZ / 2),
 		Vector2.new(footprintX / 2, footprintZ / 2),
 	}
+	local floorOffsets
+	if itemName == "Tatami Floor" then
+		if not FloorTiles then return false, "Floor placement is unavailable." end
+		if floorBounds == nil then floorBounds = FloorTiles.new() end
+		local center = Vector3.new(snappedX, floorPart.Position.Y + floorPart.Size.Y / 2, snappedZ)
+		local available, reason, offsets = FloorTiles.available(center, floorBounds, placementFloors,
+			placementArea:FindFirstChild("PlacedFurniture"), movingModel)
+		if not available then return false, reason end
+		floorOffsets = offsets
+		snappedX += offsets[1].X
+		snappedZ += offsets[1].Z
+	end
+	local wallPath
+	if isWallItem then
+		if not WallPath then return false, "Wall placement is unavailable right now." end
+		table.clear(sampleOffsets)
+		local baseY = floorPart.Position.Y + floorPart.Size.Y / 2
+		local frame = CFrame.new(snappedX, baseY + sourceBoundsSize.Y / 2, snappedZ) * placementRotation
+		local function floorAt(point)
+			for _, candidate in ipairs(placementFloors) do
+				if isInsideBuildFloor(candidate, point) then return true end
+			end
+			return false
+		end
+		local reason
+		wallPath, reason = WallPath.build(frame, placementBoundsSize.X, wallBefore, wallAfter, turns,
+			floorAt, placementArea:FindFirstChild("PlacedFurniture"), movingModel, baseY)
+		if not wallPath or reason then return false, reason or "Invalid wall path." end
+	end
 	local coverageSurfaces = if supportTableTop then {supportTableTop} else placementFloors
 	for _, offset in ipairs(sampleOffsets) do
 		local point = Vector3.new(snappedX + offset.X, surfacePosition.Y, snappedZ + offset.Y)
@@ -4000,7 +4043,23 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			+ (if itemName == "Ceiling Light" then 9.5 else sourceBoundsSize.Y / 2),
 		snappedZ
 	)
-	local targetBoundsCFrame = CFrame.new(boundsCenter) * CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
+	local pairFloorPart = floorPart
+	if supportTableTop then
+		local highestFloorTop = -math.huge
+		local floorPoint = Vector3.new(snappedX, surfacePosition.Y, snappedZ)
+		for _, candidate in ipairs(placementFloors) do
+			if table.find(buildTabletops, candidate) or not isInsideBuildFloor(candidate, floorPoint) then
+				continue
+			end
+			local candidateTop = candidate.Position.Y + candidate.Size.Y / 2
+			if candidateTop > highestFloorTop then
+				highestFloorTop = candidateTop
+				pairFloorPart = candidate
+			end
+		end
+	end
+	local targetBoundsCFrame = if snap then snap.Target
+		else CFrame.new(boundsCenter) * CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
 	local overlapParams = OverlapParams.new()
 	overlapParams.FilterType = Enum.RaycastFilterType.Include
 	local overlapArea = placementArea
@@ -4025,7 +4084,6 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		local partOfSittingCushion = itemName == "Small Table" and part:FindFirstAncestor("Sitting Cushion") ~= nil
 		local partOfChairTablePair = (itemName == "Square Wooden Table" and part:FindFirstAncestor("Wooden Chair") ~= nil)
 			or (itemName == "Wooden Chair" and part:FindFirstAncestor("Square Wooden Table") ~= nil)
-		local isWoodWallPlacement = itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall"
 		local partOfWoodWall = part:FindFirstAncestor("Wooden Tall Wall") ~= nil
 			or part:FindFirstAncestor("Wooden Short Wall") ~= nil
 		local partOfWindow = part:FindFirstAncestor("Wooden Grid Door") ~= nil
@@ -4038,11 +4096,15 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			and (part.Name == "PlotWallBarrier" or part.Name == "PlotLowWallCourse"
 				or part.Name == "PlotLowWallJoint" or part.Name == "PlotWallJoint"
 				or part.Name == "PlotGateBarrier")
-		local isThinPlotDivider = isPlotBoundaryPart and (part.Size.X <= 0.11 or part.Size.Z <= 0.11)
-		local plotBoundaryOverlapAllowed = isPlotBoundaryPart
-			and ((itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall") or isThinPlotDivider)
-		local wallOverlapAllowed = partOfWoodWall and itemName ~= "Checkout Counter"
+		local besideWall = (partOfWoodWall or isPlotBoundaryPart) and WallPath
+			and WallPath.beside(part, targetBoundsCFrame, placementBoundsSize, itemName)
+		local plotBoundaryOverlapAllowed = isPlotBoundaryPart and (besideWall or part.Size.X <= 0.11 or part.Size.Z <= 0.11)
+		if itemName == "Wooden Door" and part:FindFirstAncestor("Wooden Tall Wall") and not besideWall then
+			return false, "Attach the door to 4 one-grid or 2 full tall walls."
+		end
+		local wallOverlapAllowed = partOfWoodWall and (besideWall or itemName ~= "Checkout Counter")
 		local partOfMovingModel = movingModel ~= nil and part:IsDescendantOf(movingModel)
+		if carriedLamps[part:FindFirstAncestor("Table Lamp")] then continue end
 		if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfWindow and not partOfDoor and not partOfTatamiFloor and not plotBoundaryOverlapAllowed
 			and part.Name ~= "GrayFloor" and part.Name ~= "SquareFloor"
 			and part.Name ~= "BuildGridLine" and part.Name ~= "FurnitureGridLine" then
@@ -4051,13 +4113,11 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 	end
 	end
 
-	local model = movingModel or shelfSource:Clone()
-	model.Name = itemName
-	if not movingModel then
+	local function newSection()
+		local model = shelfSource:Clone()
+		model.Name = itemName
 		model:SetAttribute("PlacedByUserId", player.UserId)
-	end
-	model:SetAttribute("PlacedRotationY", rotationY)
-	if not movingModel then
+		-- Configure each cloned model before parenting it to the plot.
 		for _, descendant in ipairs(model:GetDescendants()) do
 			if descendant:IsA("BasePart") then
 				descendant.Anchored = true
@@ -4068,319 +4128,62 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 				descendant:Destroy()
 			end
 		end
+		return model
 	end
+	local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
+	local isSeat = itemName == "Wooden Chair" or itemName == "Sitting Cushion"
+	local seatName = if itemName == "Small Table" or itemName == "Sitting Cushion" then "Sitting Cushion" else "Wooden Chair"
+	local tableName = if seatName == "Sitting Cushion" then "Small Table" else "Square Wooden Table"
+	if itemName == tableName or itemName == "Computer Table" or itemName == "Checkout Counter" then
+		if not seatPlacement then return false, "Seat and table placement is unavailable." end
+		local blocked, reason
+		snap, blocked, reason = seatPlacement(placedFurniture, itemName, movingModel, surfacePosition,
+			targetBoundsCFrame, placementBoundsSize, referenceBoundsRotation, pairFloorPart.Position.Y + pairFloorPart.Size.Y / 2,
+			gridOriginX, gridOriginZ)
+		if blocked then return false, reason or "A seat already occupies that spot." end
+		if snap then
+			targetBoundsCFrame = snap.Target
+		end
+	end
+	local model = movingModel or newSection()
+	if wallPath and not movingModel and placementBoundsSize.X == 2 then
+		resizeWallPanel(model, 2)
+	end
+	model.Name = itemName
+	model:SetAttribute("PlacedRotationY", rotationY)
 	local boundsRelativeToPivot = modelSource:GetPivot():ToObjectSpace(sourceBoundsCFrame)
 	model:PivotTo(targetBoundsCFrame * boundsRelativeToPivot:Inverse())
-	if itemName == "Square Wooden Table" or itemName == "Wooden Chair" then
-		local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
-		local counterpartName = if itemName == "Square Wooden Table" then "Wooden Chair" else "Square Wooden Table"
-		local closestCounterpart
-		local closestBoundsCFrame
-		local closestBoundsSize
-		local closestDistance = 8
-		if placedFurniture then
-			for _, candidate in ipairs(placedFurniture:GetChildren()) do
-				if candidate:IsA("Model") and candidate ~= movingModel and candidate.Name == counterpartName then
-					local candidateBoundsCFrame, candidateBoundsSize = candidate:GetBoundingBox()
-					local distance = (Vector3.new(surfacePosition.X, 0, surfacePosition.Z)
-						- Vector3.new(candidateBoundsCFrame.Position.X, 0, candidateBoundsCFrame.Position.Z)).Magnitude
-					if distance < closestDistance then
-						closestDistance = distance
-						closestCounterpart = candidate
-						closestBoundsCFrame = candidateBoundsCFrame
-						closestBoundsSize = candidateBoundsSize
-					end
+	if isSeat then
+		clearSnappedSquareTable(model)
+	elseif itemName == tableName and movingModel and placedFurniture
+		and (sourceBoundsCFrame.Position - targetBoundsCFrame.Position).Magnitude > 0.01 then
+		for _, candidate in ipairs(placedFurniture:GetChildren()) do
+			if candidate:IsA("Model") and candidate.Name == seatName then
+				local binding = candidate:FindFirstChild("SnappedSquareWoodenTable")
+				if binding and binding:IsA("ObjectValue") and binding.Value == movingModel then
+					clearSnappedSquareTable(candidate)
 				end
-			end
-		end
-		if closestCounterpart then
-			local requestedOffset = Vector3.new(
-				surfacePosition.X - closestBoundsCFrame.Position.X,
-				0,
-				surfacePosition.Z - closestBoundsCFrame.Position.Z
-			)
-			local sides = {
-				closestBoundsCFrame.RightVector,
-				-closestBoundsCFrame.RightVector,
-				closestBoundsCFrame.LookVector,
-				-closestBoundsCFrame.LookVector,
-			}
-			local towardNewObject
-			local nearestSideDistance = math.huge
-			for _, side in ipairs(sides) do
-				local direction = Vector3.new(side.X, 0, side.Z).Unit
-				local candidateSupport = math.abs(closestBoundsCFrame.RightVector:Dot(direction)) * closestBoundsSize.X / 2
-					+ math.abs(closestBoundsCFrame.LookVector:Dot(direction)) * closestBoundsSize.Z / 2
-				local sideCenter = direction * candidateSupport
-				local distance = (requestedOffset - sideCenter).Magnitude
-				if distance < nearestSideDistance then
-					nearestSideDistance = distance
-					towardNewObject = direction
-				end
-			end
-			local newSupport = math.abs(targetBoundsCFrame.RightVector:Dot(towardNewObject)) * placementBoundsSize.X / 2
-				+ math.abs(targetBoundsCFrame.LookVector:Dot(towardNewObject)) * placementBoundsSize.Z / 2
-			local counterpartSupport = math.abs(closestBoundsCFrame.RightVector:Dot(towardNewObject)) * closestBoundsSize.X / 2
-				+ math.abs(closestBoundsCFrame.LookVector:Dot(towardNewObject)) * closestBoundsSize.Z / 2
-			local edgeGap = math.abs(requestedOffset:Dot(towardNewObject)) - newSupport - counterpartSupport
-			if edgeGap <= 2 then
-				local newCenter = closestBoundsCFrame.Position + towardNewObject * (counterpartSupport + newSupport - 0.5)
-				newCenter = Vector3.new(newCenter.X, boundsCenter.Y, newCenter.Z)
-				if itemName == "Wooden Chair" then
-					local sourceLook = referenceBoundsRotation.LookVector
-					local sourceYaw = math.atan2(-sourceLook.X, -sourceLook.Z)
-					local desiredYaw = math.atan2(towardNewObject.X, towardNewObject.Z)
-					rotationY = desiredYaw - sourceYaw
-					model:SetAttribute("PlacedRotationY", rotationY)
-					targetBoundsCFrame = CFrame.new(newCenter) * CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
-				else
-					targetBoundsCFrame = CFrame.new(newCenter) * targetBoundsCFrame.Rotation
-					local oldChairRotation = tonumber(closestCounterpart:GetAttribute("PlacedRotationY")) or 0
-					local chairReferenceRotation = CFrame.Angles(0, -oldChairRotation, 0) * closestBoundsCFrame.Rotation
-					local chairLook = chairReferenceRotation.LookVector
-					local chairSourceYaw = math.atan2(-chairLook.X, -chairLook.Z)
-					local chairDesiredYaw = math.atan2(-towardNewObject.X, -towardNewObject.Z)
-					local chairRotation = chairDesiredYaw - chairSourceYaw
-					local chairRelativeBounds = closestCounterpart:GetPivot():ToObjectSpace(closestBoundsCFrame)
-					local chairTargetBounds = CFrame.new(closestBoundsCFrame.Position)
-						* CFrame.Angles(0, chairRotation, 0) * chairReferenceRotation
-					closestCounterpart:PivotTo(chairTargetBounds * chairRelativeBounds:Inverse())
-					closestCounterpart:SetAttribute("PlacedRotationY", chairRotation)
-				end
-				model:PivotTo(targetBoundsCFrame * boundsRelativeToPivot:Inverse())
 			end
 		end
 	end
-	if itemName == "Small Table" then
-		local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
-		local closestCushion
-		local closestCushionBoundsCFrame
-		local closestCushionBoundsSize
-		local closestCushionDistance = 8
-		if placedFurniture then
-			for _, candidate in ipairs(placedFurniture:GetChildren()) do
-				if candidate:IsA("Model") and candidate.Name == "Sitting Cushion" then
-					local cushionBoundsCFrame, cushionBoundsSize = candidate:GetBoundingBox()
-					local distance = (Vector3.new(surfacePosition.X, 0, surfacePosition.Z)
-						- Vector3.new(cushionBoundsCFrame.Position.X, 0, cushionBoundsCFrame.Position.Z)).Magnitude
-					if distance < closestCushionDistance then
-						closestCushionDistance = distance
-						closestCushion = candidate
-						closestCushionBoundsCFrame = cushionBoundsCFrame
-						closestCushionBoundsSize = cushionBoundsSize
-					end
-				end
-			end
+	if snap then
+		local chair = if isSeat then model else snap.Other
+		setSnappedSquareTable(chair, if isSeat then snap.Other else model)
+		if not isSeat then
+			local relative = chair:GetPivot():ToObjectSpace(snap.Original)
+			chair:PivotTo(snap.Seat * relative:Inverse())
+			chair:SetAttribute("PlacedRotationY", snap.Yaw)
 		end
-		if closestCushion then
-			local requestedOffset = Vector3.new(
-				surfacePosition.X - closestCushionBoundsCFrame.Position.X,
-				0,
-				surfacePosition.Z - closestCushionBoundsCFrame.Position.Z
-			)
-			local halfCushionX = closestCushionBoundsSize.X / 2
-			local halfCushionZ = closestCushionBoundsSize.Z / 2
-			local sideCandidates = {
-				{Direction = closestCushionBoundsCFrame.RightVector, Center = closestCushionBoundsCFrame.RightVector * halfCushionX},
-				{Direction = -closestCushionBoundsCFrame.RightVector, Center = -closestCushionBoundsCFrame.RightVector * halfCushionX},
-				{Direction = -closestCushionBoundsCFrame.LookVector, Center = -closestCushionBoundsCFrame.LookVector * halfCushionZ},
-				{Direction = closestCushionBoundsCFrame.LookVector, Center = closestCushionBoundsCFrame.LookVector * halfCushionZ},
-			}
-			local nearestSide
-			local nearestSideDistance = math.huge
-			for _, side in ipairs(sideCandidates) do
-				local sideCenterOffset = Vector3.new(side.Center.X, 0, side.Center.Z)
-				local distance = (requestedOffset - sideCenterOffset).Magnitude
-				if distance < nearestSideDistance then
-					nearestSideDistance = distance
-					nearestSide = side
-				end
+		if seatName == "Sitting Cushion" then
+			local seat = chair:FindFirstChild("CushionSeat", true)
+			if seat and seat:IsA("Seat") then
+				seat.CFrame = CFrame.lookAt(seat.Position, seat.Position + snap.Facing)
 			end
-			local towardTable = Vector3.new(nearestSide.Direction.X, 0, nearestSide.Direction.Z).Unit
-			local currentCushionSupport = math.abs(closestCushionBoundsCFrame.RightVector:Dot(towardTable)) * closestCushionBoundsSize.X / 2
-				+ math.abs(closestCushionBoundsCFrame.LookVector:Dot(towardTable)) * closestCushionBoundsSize.Z / 2
-			local currentTableSupport = math.abs(targetBoundsCFrame.RightVector:Dot(towardTable)) * placementBoundsSize.X / 2
-				+ math.abs(targetBoundsCFrame.LookVector:Dot(towardTable)) * placementBoundsSize.Z / 2
-			local distanceAlongSide = math.abs(requestedOffset:Dot(towardTable))
-			local edgeGap = distanceAlongSide - currentCushionSupport - currentTableSupport
-			if edgeGap <= 2 then
-			local cushionOriginalRotation = tonumber(closestCushion:GetAttribute("PlacedRotationY")) or 0
-			local cushionReferenceRotation = CFrame.Angles(0, -cushionOriginalRotation, 0) * closestCushionBoundsCFrame.Rotation
-			local sourceLook = cushionReferenceRotation.LookVector
-			local sourceYaw = math.atan2(-sourceLook.X, -sourceLook.Z)
-			local desiredYaw = math.atan2(-towardTable.X, -towardTable.Z)
-			local cushionRotation = desiredYaw - sourceYaw
-			local cushionPlacementRotation = CFrame.Angles(0, cushionRotation, 0) * cushionReferenceRotation
-			local cushionBoundsRelativeToPivot = closestCushion:GetPivot():ToObjectSpace(closestCushionBoundsCFrame)
-			local alignedCushionBoundsCFrame = CFrame.new(closestCushionBoundsCFrame.Position) * cushionPlacementRotation
-			closestCushion:PivotTo(alignedCushionBoundsCFrame * cushionBoundsRelativeToPivot:Inverse())
-			closestCushion:SetAttribute("PlacedRotationY", cushionRotation)
-
-			local cushionSupport = math.abs(cushionPlacementRotation.RightVector:Dot(towardTable)) * 4 / 2
-				+ math.abs(cushionPlacementRotation.LookVector:Dot(towardTable)) * 2 / 2
-			local tableSupport = math.abs(targetBoundsCFrame.RightVector:Dot(towardTable)) * placementBoundsSize.X / 2
-				+ math.abs(targetBoundsCFrame.LookVector:Dot(towardTable)) * placementBoundsSize.Z / 2
-			local cushionTableOverlap = 1
-			local tableCenter = closestCushionBoundsCFrame.Position + towardTable * (cushionSupport + tableSupport - cushionTableOverlap)
-			tableCenter = Vector3.new(tableCenter.X, boundsCenter.Y, tableCenter.Z)
-			targetBoundsCFrame = CFrame.new(tableCenter) * CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
-			model:PivotTo(targetBoundsCFrame * boundsRelativeToPivot:Inverse())
-
-			local cushionSeat = closestCushion:FindFirstChild("CushionSeat", true)
-			if cushionSeat and cushionSeat:IsA("Seat") then
-				local seatPosition = cushionSeat.Position
-				local targetPosition = Vector3.new(tableCenter.X, seatPosition.Y, tableCenter.Z)
-				cushionSeat.CFrame = CFrame.lookAt(seatPosition, targetPosition)
-			end
-		end
 		end
 	end
 	if itemName == "Sitting Cushion" then
-		local lowestPartY = math.huge
-		for _, descendant in ipairs(model:GetDescendants()) do
-			if descendant:IsA("BasePart") and not descendant:IsA("Seat")
-				and descendant.Name ~= "SittingCushionPlacementFootprint" then
-				local halfSize = descendant.Size / 2
-				local verticalExtent = math.abs(descendant.CFrame.RightVector.Y) * halfSize.X
-					+ math.abs(descendant.CFrame.UpVector.Y) * halfSize.Y
-					+ math.abs(descendant.CFrame.LookVector.Y) * halfSize.Z
-				lowestPartY = math.min(lowestPartY, descendant.Position.Y - verticalExtent)
-			end
-		end
-		if lowestPartY < math.huge then
-			local floorTopY = floorPart.Position.Y + floorPart.Size.Y / 2
-			model:PivotTo(model:GetPivot() + Vector3.new(0, floorTopY - lowestPartY, 0))
-		end
-
-		-- Bind a new or moved cushion to a nearby Small Table only when their
-		-- footprints are within two studs of each other.
-		local cushionSeat = model:FindFirstChild("CushionSeat", true)
-			if cushionSeat and cushionSeat:IsA("Seat") then
-			local closestTable
-			local closestTableBoundsCFrame
-			local closestTableBoundsSize
-			local closestTableDistance = 8
-			local function considerSmallTable(candidate)
-				if candidate and candidate:IsA("Model") and candidate ~= model and candidate.Name == "Small Table" then
-					local tableBoundsCFrame, tableBoundsSize = candidate:GetBoundingBox()
-					local delta = Vector3.new(tableBoundsCFrame.Position.X - cushionSeat.Position.X, 0, tableBoundsCFrame.Position.Z - cushionSeat.Position.Z)
-					local distance = delta.Magnitude
-					if distance < closestTableDistance then
-						closestTableDistance = distance
-						closestTable = candidate
-						closestTableBoundsCFrame = tableBoundsCFrame
-						closestTableBoundsSize = tableBoundsSize
-					end
-				end
-			end
-			considerSmallTable(placementArea:FindFirstChild("Small Table"))
-			local existingPlacedFurniture = placementArea:FindFirstChild("PlacedFurniture")
-			if existingPlacedFurniture then
-				for _, candidate in ipairs(existingPlacedFurniture:GetChildren()) do
-					considerSmallTable(candidate)
-				end
-			end
-			if closestTable then
-				local cushionBoundsCFrame, cushionBoundsSize = model:GetBoundingBox()
-				local halfTableX = closestTableBoundsSize.X / 2
-				local halfTableZ = closestTableBoundsSize.Z / 2
-				local nearestSideDistance = math.huge
-				local outward
-				local requestedOffset = Vector3.new(
-					surfacePosition.X - closestTableBoundsCFrame.Position.X,
-					0,
-					surfacePosition.Z - closestTableBoundsCFrame.Position.Z
-				)
-				local sideCandidates = {
-					{Direction = closestTableBoundsCFrame.RightVector, Center = closestTableBoundsCFrame.RightVector * halfTableX},
-					{Direction = -closestTableBoundsCFrame.RightVector, Center = -closestTableBoundsCFrame.RightVector * halfTableX},
-					{Direction = -closestTableBoundsCFrame.LookVector, Center = -closestTableBoundsCFrame.LookVector * halfTableZ},
-					{Direction = closestTableBoundsCFrame.LookVector, Center = closestTableBoundsCFrame.LookVector * halfTableZ},
-				}
-				for _, side in ipairs(sideCandidates) do
-					local sideCenterOffset = Vector3.new(side.Center.X, 0, side.Center.Z)
-					side.Distance = (requestedOffset - sideCenterOffset).Magnitude
-					if side.Distance < nearestSideDistance then
-						nearestSideDistance = side.Distance
-						outward = side.Direction
-					end
-				end
-				outward = Vector3.new(outward.X, 0, outward.Z).Unit
-				local currentPlacementRotation = CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
-				local currentTableSupport = math.abs(closestTableBoundsCFrame.RightVector:Dot(outward)) * closestTableBoundsSize.X / 2
-					+ math.abs(closestTableBoundsCFrame.LookVector:Dot(outward)) * closestTableBoundsSize.Z / 2
-				local currentCushionSupport = math.abs(currentPlacementRotation.RightVector:Dot(outward)) * placementBoundsSize.X / 2
-					+ math.abs(currentPlacementRotation.LookVector:Dot(outward)) * placementBoundsSize.Z / 2
-				local distanceAlongSide = math.abs((cushionBoundsCFrame.Position - closestTableBoundsCFrame.Position):Dot(outward))
-			local edgeGap = distanceAlongSide - currentTableSupport - currentCushionSupport
-			if edgeGap <= 2 then
-				-- Turn the 4-stud side parallel to the table edge and the 2-stud
-				-- side toward the table, keeping the same gap on every side.
-				local sourceLook = referenceBoundsRotation.LookVector
-				local sourceYaw = math.atan2(-sourceLook.X, -sourceLook.Z)
-				local desiredYaw = math.atan2(outward.X, outward.Z)
-				rotationY = desiredYaw - sourceYaw
-				model:SetAttribute("PlacedRotationY", rotationY)
-				local placementRotation = CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
-				local tableSupport = math.abs(closestTableBoundsCFrame.RightVector:Dot(outward)) * closestTableBoundsSize.X / 2
-					+ math.abs(closestTableBoundsCFrame.LookVector:Dot(outward)) * closestTableBoundsSize.Z / 2
-				local cushionSupport = math.abs(placementRotation.RightVector:Dot(outward)) * placementBoundsSize.X / 2
-					+ math.abs(placementRotation.LookVector:Dot(outward)) * placementBoundsSize.Z / 2
-				local cushionTableOverlap = 1
-				local targetCenter = closestTableBoundsCFrame.Position + outward * (tableSupport + cushionSupport - cushionTableOverlap)
-				targetCenter = Vector3.new(targetCenter.X, cushionBoundsCFrame.Position.Y, targetCenter.Z)
-				local alreadyPlacedFurniture = placementArea:FindFirstChild("PlacedFurniture")
-				if alreadyPlacedFurniture then
-					for _, existingCushion in ipairs(alreadyPlacedFurniture:GetChildren()) do
-						if not movingModel and existingCushion:IsA("Model") and existingCushion.Name == "Sitting Cushion" then
-							local existingBoundsCFrame = existingCushion:GetBoundingBox()
-							local existingOffset = Vector3.new(
-								existingBoundsCFrame.Position.X - targetCenter.X,
-								0,
-								existingBoundsCFrame.Position.Z - targetCenter.Z
-							)
-							if existingOffset.Magnitude < 0.5 then
-								model:Destroy()
-								return true, "A cushion is already placed at that side of the table."
-							end
-						end
-					end
-				end
-				local targetBoundsCFrame = CFrame.new(targetCenter) * placementRotation
-				model:PivotTo(targetBoundsCFrame * boundsRelativeToPivot:Inverse())
-
-				local seatPosition = cushionSeat.Position
-				local tablePosition = closestTableBoundsCFrame.Position
-				local targetPosition = Vector3.new(tablePosition.X, seatPosition.Y, tablePosition.Z)
-				if (targetPosition - seatPosition).Magnitude > 0.001 then
-					cushionSeat.CFrame = CFrame.lookAt(seatPosition, targetPosition)
-				end
-			end
-			end
-			end
-	end
-	if itemName == "Sitting Cushion" then
-		-- Reserve exactly two 2x2 floor cells for each placed cushion.
-		local placedBoundsCFrame = model:GetBoundingBox()
-		local placementFootprint = model:FindFirstChild("SittingCushionPlacementFootprint")
-		if not placementFootprint then
-			placementFootprint = Instance.new("Part")
-			placementFootprint.Name = "SittingCushionPlacementFootprint"
-		end
-		placementFootprint.Anchored = true
-		placementFootprint.Transparency = 1
-		placementFootprint.CanCollide = false
-		placementFootprint.CanTouch = false
-		placementFootprint.CanQuery = true
-		placementFootprint.Size = Vector3.new(4, 0.05, 2)
-		placementFootprint.CFrame = CFrame.new(placedBoundsCFrame.Position)
-			* CFrame.Angles(0, rotationY, 0) * referenceBoundsRotation
-		placementFootprint.Position = Vector3.new(
-			placementFootprint.Position.X,
-			floorPart.Position.Y + floorPart.Size.Y / 2 + 0.025,
-			placementFootprint.Position.Z
-		)
-		placementFootprint.Parent = model
+		model.PrimaryPart.CanCollide = false
+		model.PrimaryPart.CanTouch = false
 	end
 	local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
 	if not placedFurniture then
@@ -4388,16 +4191,7 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		placedFurniture.Name = "PlacedFurniture"
 		placedFurniture.Parent = placementArea
 	end
-	if isWindowItem and movingModel then
-		local binding = model:FindFirstChild("BoundTallWall")
-		local previousTallWall = binding and binding:IsA("ObjectValue") and binding.Value or nil
-		if previousTallWall and previousTallWall.Parent == placementArea:FindFirstChild("PlacedFurniture") then
-			setTallWallWindowOpening(previousTallWall, false)
-		end
-		if binding then
-			binding:Destroy()
-		end
-	end
+
 	if itemName == "Wooden Door" and movingModel and attachWindowToWall ~= true then
 		local oldWallFolder = movingModel:FindFirstChild("BoundTallWalls")
 		if oldWallFolder then
@@ -4408,6 +4202,13 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 				end
 			end
 			oldWallFolder:Destroy()
+		end
+	end
+	for lamp, relativePivot in pairs(carriedLamps) do
+		if lamp.Parent == placedFurniture then
+			lamp:PivotTo(model:GetPivot() * relativePivot)
+			local oldYaw = tonumber(lamp:GetAttribute("PlacedRotationY")) or 0
+			lamp:SetAttribute("PlacedRotationY", oldYaw + rotationY - originalRotationY)
 		end
 	end
 	if #windowsAttachedToMovingWall > 0 then
@@ -4428,8 +4229,68 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			end
 		end
 	end
+	if floorOffsets then
+		local sourcePivot = shelfSource:GetBoundingBox():ToObjectSpace(shelfSource:GetPivot())
+		for i = 2, #floorOffsets do
+			local offset = floorOffsets[i] - floorOffsets[1]
+			local tile = newSection()
+			tile:PivotTo((targetBoundsCFrame + offset) * sourcePivot)
+			tile:SetAttribute("PlacedRotationY", rotationY)
+			tile:SetAttribute("BuildSaveId", HttpService:GenerateGUID(false))
+			applyPlacedObjectColor(tile, colorIndex)
+			tile.Parent = placedFurniture
+		end
+	end
+	commitPlacementColor(model, placedFurniture)
+	if wallPath then
+		local function freeHalf(wall)
+			return wall:IsA("Model") and wall.Name == itemName and wall:GetAttribute("WallLength") == 2
+				and not wall:GetAttribute("HasWindow") and not wall:GetAttribute("HasDoor")
+		end
+		local function mergeAdjacentHalf(panel)
+			if not freeHalf(panel) then return end
+			local frame = wallFrame(panel)
+			for _, other in ipairs(placedFurniture:GetChildren()) do
+				if other == model or not freeHalf(other)
+					or other:GetAttribute("PlacedByUserId") ~= panel:GetAttribute("PlacedByUserId")
+					or other:GetAttribute("BuildColorIndex") ~= panel:GetAttribute("BuildColorIndex") then continue end
+				local neighbor = wallFrame(other)
+				local delta = frame:PointToObjectSpace(neighbor.Position)
+				if math.abs(frame.RightVector:Dot(neighbor.RightVector)) > 0.999
+					and math.abs(math.abs(delta.X) - 2) < 0.01
+					and math.abs(delta.Y) < 0.01 and math.abs(delta.Z) < 0.01 then
+					-- Keep the placed panel's identity and cover exactly the two occupied cells.
+					panel:PivotTo(panel:GetPivot() + (neighbor.Position - frame.Position) / 2)
+					resizeWallPanel(panel, 4)
+					other:Destroy()
+					return
+				end
+			end
+		end
+		local relativePivot = wallFrame(shelfSource):ToObjectSpace(shelfSource:GetPivot())
+		for _, segment in ipairs(wallPath.Sections) do
+			local section = newSection()
+			if segment.Length == 2 then resizeWallPanel(section, 2) end
+			local rotation = (rotationY + segment.Yaw) % (2 * math.pi)
+			local frame = CFrame.new(segment.Center) * CFrame.Angles(0, rotation, 0) * referenceBoundsRotation
+			section:PivotTo(frame * relativePivot)
+			section:SetAttribute("PlacedRotationY", rotation)
+			section:SetAttribute("BuildSaveId", HttpService:GenerateGUID(false))
+			applyPlacedObjectColor(section, colorIndex)
+			mergeAdjacentHalf(section)
+			section.Parent = placedFurniture
+		end
+		mergeAdjacentHalf(model)
+	end
 	model.Parent = placedFurniture
-	applyPlacedObjectColor(model, colorIndex)
+	if itemName == tableName then
+		for _, candidate in ipairs(placedFurniture:GetChildren()) do
+			if candidate.Name == seatName and candidate:IsA("Model")
+				and (candidate:GetPivot().Position - targetBoundsCFrame.Position).Magnitude < 5 then
+				repairSeatLink(placedFurniture, candidate, model)
+			end
+		end
+	end
 	if not model:GetAttribute("BuildSaveId") then
 		model:SetAttribute("BuildSaveId", HttpService:GenerateGUID(false))
 	end
@@ -4987,12 +4848,11 @@ end
 
 local tableCenter = largeTableBase + Vector3.new(0, 0, 0)
 local chairDistance = largeTableWidth / 2 + 1
-local chairRowOffset = 1
 for _, direction in ipairs({Vector3.new(1, 0, 0)}) do
 	local chairPosition = Vector3.new(
 		tableCenter.X + direction.X * chairDistance,
 		floor.Position.Y + floor.Size.Y / 2,
-		tableCenter.Z + chairRowOffset
+		tableCenter.Z
 	)
 	local chairFacingPoint = Vector3.new(tableCenter.X, chairPosition.Y, chairPosition.Z)
 	createWoodenChair(chairPosition, chairFacingPoint)
@@ -5021,7 +4881,7 @@ local cushionLoadOk, cushionLoadError = pcall(function()
 	if largestFootprintDimension <= 0 then
 		error("Creator Store cushion has no measurable size")
 	end
-	sourceCushion:ScaleTo(2 / largestFootprintDimension)
+	sourceCushion:ScaleTo(sourceCushion:GetScale() * 2 / largestFootprintDimension)
 
 	for _, localX in ipairs({-3}) do
 		local sittingCushion = sourceCushion:Clone()
@@ -5081,6 +4941,7 @@ local cushionLoadOk, cushionLoadError = pcall(function()
 		local tableFacingPoint = Vector3.new(tableBasePosition.X, seatPosition.Y, tableBasePosition.Z)
 		seat.CFrame = CFrame.lookAt(seatPosition, tableFacingPoint)
 		seat.Parent = sittingCushion
+		setCushionFloorReference(sittingCushion, seat, floorTopY)
 		local cushionPreview = sittingCushion:Clone()
 		cushionPreview.Parent = shelfPreviewModels
 	end
@@ -5275,6 +5136,7 @@ local function getStartingPlotBuildData()
 	return startingPlotBuildData
 end
 
+local TableBooks = require(script.Parent:WaitForChild("TableBooks"))
 local shelfBookSourceParts = {
 	MagazineCover = magazineCover,
 	Newspaper = newspaper,
@@ -5470,7 +5332,8 @@ end
 
 restoreShelfBookFunction.OnInvoke = function(shelf, book, preferredBoardName, preferredCellIndex)
 	if typeof(shelf) ~= "Instance" or not shelf:IsA("Model")
-		or not shelf.Parent or not getCanonicalShelfName(shelf.Name) or typeof(book) ~= "Instance"
+		or not shelf.Parent or (shelf.Name ~= "Single Wooden Shelf" and shelf.Name ~= "Double Wooden Shelf")
+		or typeof(book) ~= "Instance"
 		or not book:IsA("BasePart") or book.Parent ~= nil
 		or book:GetAttribute("IsPlacedShelfBook") ~= true then
 		return false
@@ -5548,16 +5411,32 @@ local function serializePlotBuild(plot)
 				Name = model.Name,
 				Id = model:GetAttribute("BuildSaveId") or HttpService:GenerateGUID(false),
 				Pivot = {relativePivot:GetComponents()},
+				WallLength = model:GetAttribute("WallLength"),
+				TileSize = if model.Name == "Tatami Floor" then tileSize else nil,
+				CushionFloorPivot = if model.Name == "Sitting Cushion" then true else nil,
 				RotationY = tonumber(model:GetAttribute("PlacedRotationY")) or 0,
 				ColorIndex = tonumber(model:GetAttribute("BuildColorIndex")) or 1,
 				HasWindow = model:GetAttribute("HasWindow") == true,
 				HasDoor = model:GetAttribute("HasDoor") == true,
 				BoundTallWallId = nil,
 				BoundTallWallIds = {},
+				SnappedTableId = false, -- nil on legacy saves triggers proximity pairing
 				ShelfBooks = {},
 			}
+			if model.Name == "Wooden Chair" or model.Name == "Sitting Cushion" then
+				local snappedTable = model:FindFirstChild("SnappedSquareWoodenTable")
+				if snappedTable and snappedTable:IsA("ObjectValue") and snappedTable.Value then
+					entry.SnappedTableId = snappedTable.Value:GetAttribute("BuildSaveId")
+				end
+			end
 			for _, child in ipairs(model:GetChildren()) do
-				if child:IsA("BasePart") and child:GetAttribute("IsPlacedShelfBook") == true then
+				if child:IsA("BasePart") and child:GetAttribute("IsTableBook") then
+					entry.TableBooks = entry.TableBooks or {}
+					table.insert(entry.TableBooks, {
+						Source = child:GetAttribute("ShelfBookSource"),
+						Offset = {model.TableTop.CFrame:ToObjectSpace(child.CFrame):GetComponents()},
+					})
+				elseif child:IsA("BasePart") and child:GetAttribute("IsPlacedShelfBook") == true then
 					table.insert(entry.ShelfBooks, {
 						Board = child:GetAttribute("ShelfBookBoard"),
 						Cell = child:GetAttribute("ShelfBookCell"),
@@ -5569,6 +5448,10 @@ local function serializePlotBuild(plot)
 			local boundTallWall = model:FindFirstChild("BoundTallWall")
 			if boundTallWall and boundTallWall:IsA("ObjectValue") and boundTallWall.Value then
 				entry.BoundTallWallId = boundTallWall.Value:GetAttribute("BuildSaveId")
+			end
+			local second = model:FindFirstChild("SecondTallWall")
+			if second and second:IsA("ObjectValue") and second.Value then
+				entry.SecondTallWallId = second.Value:GetAttribute("BuildSaveId")
 			end
 			local boundTallWalls = model:FindFirstChild("BoundTallWalls")
 			if boundTallWalls then
@@ -5598,6 +5481,7 @@ persistPlotBuild = function(plot)
 			return false
 		end
 	end
+	if tonumber(plot:GetAttribute("OwnerUserId")) ~= userId then return false end
 	plotBuildSaveLocks[userId] = true
 	local savedModels = serializePlotBuild(plot)
 	local ok, err = pcall(function()
@@ -5649,8 +5533,36 @@ local function restorePlotBuildEntries(plot, modelEntries, placedByUserId)
 						descendant.CanQuery = true
 					end
 				end
+				if entry.WallLength == 2 and (entry.Name == "Wooden Tall Wall" or entry.Name == "Wooden Short Wall") then
+					resizeWallPanel(model, 2)
+				end
+				local pivot = getStablePlotBuildFrame(plot) * CFrame.new(table.unpack(entry.Pivot))
+				if entry.Name == "Tatami Floor" and (entry.TileSize or 4) == 4 then
+					-- Preserve the old footprint without changing the cached starting plot.
+					for _, offset in ipairs({Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(1, 0, 1)}) do
+						local tile = model:Clone()
+						tile:SetAttribute("BuildSaveId", HttpService:GenerateGUID(false))
+						tile:PivotTo(pivot * CFrame.new(offset))
+						tile.Parent = placedFurniture
+					end
+					pivot *= CFrame.new(-1, 0, -1)
+				end
+				if entry.Name == "Sitting Cushion" then
+					model.PrimaryPart.CanCollide = false
+					model.PrimaryPart.CanTouch = false
+					if not entry.CushionFloorPivot then
+						-- Recover the saved grid center but discard any pitch/roll
+						-- introduced by snapping the imported model directly.
+						local center = pivot:PointToWorldSpace(source:GetAttribute("LegacyBoundsOffset"))
+						local floorY = getStablePlotBuildFrame(plot).Y
+						local yaw = math.rad(math.round(math.deg(model:GetAttribute("PlacedRotationY")) / 90) * 90)
+						model:SetAttribute("PlacedRotationY", yaw)
+						pivot = CFrame.new(center.X, floorY + model.PrimaryPart.Size.Y / 2, center.Z)
+							* CFrame.Angles(0, yaw, 0) * source:GetPivot().Rotation
+					end
+				end
+				model:PivotTo(pivot)
 				model.Parent = placedFurniture
-				model:PivotTo(getStablePlotBuildFrame(plot) * CFrame.new(table.unpack(entry.Pivot)))
 				if entry.Name == "Single Wooden Shelf" or entry.Name == "Double Wooden Shelf" then
 					restoreShelfBooks(model, entry.ShelfBooks)
 				end
@@ -5665,17 +5577,114 @@ local function restorePlotBuildEntries(plot, modelEntries, placedByUserId)
 			end
 		end
 	end
+	-- Reserve explicit pairs before trying proximity matches for legacy chairs.
+	local function restorePair(seat, partner)
+		if seatPlacement then
+			local frame, size = seat:GetBoundingBox()
+			if seat.Name == "Sitting Cushion" then size = Vector3.new(2, size.Y, 2) end
+			local yaw = tonumber(seat:GetAttribute("PlacedRotationY")) or 0
+			local reference = CFrame.Angles(0, -yaw, 0) * frame.Rotation
+			local snap = seatPlacement(placedFurniture, seat.Name, seat, frame.Position, frame, size,
+				reference, frame.Y - size.Y / 2, nil, nil, seat, partner)
+			-- The shared placement check rejects an already reserved edge.
+			if not snap then return end
+			local params = OverlapParams.new()
+			params.FilterType = Enum.RaycastFilterType.Include
+			params.FilterDescendantsInstances = {placedFurniture}
+			for _, part in ipairs(Workspace:GetPartBoundsInBox(snap.Target, size - Vector3.one * 0.04, params)) do
+				if not part:IsDescendantOf(seat) and not part:IsDescendantOf(partner)
+					and not part:FindFirstAncestor("Tatami Floor")
+					and not part:FindFirstAncestor("Wooden Tall Wall")
+					and not part:FindFirstAncestor("Wooden Short Wall")
+					and not part:FindFirstAncestor("Wooden Grid Door")
+					and not part:FindFirstAncestor("Wooden Sliding Glass Window") then return end
+			end
+			seat:PivotTo(snap.Target * frame:ToObjectSpace(seat:GetPivot()))
+			seat:SetAttribute("PlacedRotationY", snap.Yaw)
+			local cushionSeat = seat:FindFirstChild("CushionSeat", true)
+			if cushionSeat and cushionSeat:IsA("Seat") then
+				cushionSeat.CFrame = CFrame.lookAt(cushionSeat.Position, cushionSeat.Position + snap.Facing)
+			end
+		end
+		setSnappedSquareTable(seat, partner)
+	end
+	for _, entry in ipairs(modelEntries) do
+		if type(entry) ~= "table" or type(entry.SnappedTableId) ~= "string" then continue end
+		local seat, partner = modelsById[entry.Id], modelsById[entry.SnappedTableId]
+		if not seat or not partner then continue end
+		if (seat.Name == "Wooden Chair" and partner.Name == "Square Wooden Table")
+			or (seat.Name == "Sitting Cushion" and partner.Name == "Small Table") then
+			restorePair(seat, partner)
+		end
+	end
+	-- Honor saved edge reservations first. Never move a loose seat to repair a link.
+	for _, model in pairs(modelsById) do
+		if model.Name == "Wooden Chair" or model.Name == "Sitting Cushion" then
+			repairSeatLink(placedFurniture, model)
+		end
+	end
 	for _, entry in ipairs(modelEntries) do
 		if type(entry) == "table" and type(entry.Id) == "string" then
 			local model = modelsById[entry.Id]
+			-- Older saves only stored titles. Keep gaps in newer stacks after pickup.
+			if model and (entry.Name == "Small Table" or entry.Name == "Square Wooden Table")
+				and type(entry.TableBooks) == "table" then
+				local top = model.TableTop
+				local base = TableBooks.stackFrame(top, Vector3.zAxis)
+				local height = 0
+				for _, saved in ipairs(entry.TableBooks) do
+					local source = if type(saved) == "table" then saved.Source else saved
+					local offset = if type(saved) == "table" then saved.Offset else nil
+					local template = shelfBookSourceParts[source]
+					if template then
+						-- Normalize old staggered stacks while preserving each book's height.
+						if offset then
+							local frame = CFrame.new(table.unpack(offset))
+							base = TableBooks.stackFrame(top, -frame.UpVector)
+							height = frame.Y - (top.Size.Y + template.Size.Z) / 2
+						end
+						TableBooks.place(model, template:Clone(), source, base, height)
+						height += template.Size.Z
+					end
+				end
+			end
 			local boundWall = entry.BoundTallWallId and modelsById[entry.BoundTallWallId]
 			if model and boundWall then
-				local binding = Instance.new("ObjectValue")
-				binding.Name = "BoundTallWall"
-				binding.Value = boundWall
-				binding.Parent = model
-				if entry.Name == "Wooden Grid Door" or entry.Name == "Wooden Sliding Glass Window" then
-					setTallWallWindowOpening(boundWall, true)
+				local second = entry.SecondTallWallId and modelsById[entry.SecondTallWallId]
+				bindWindowSupports(model, {boundWall, second})
+			end
+			if model and entry.Name == "Wooden Chair" and entry.SnappedTableId == nil
+				and not model:FindFirstChild("SnappedSquareWoodenTable") then
+				local chairBounds, chairSize = model:GetBoundingBox()
+				local nearestTable
+				local nearestDistance = math.huge
+				for _, candidate in pairs(modelsById) do
+					if candidate.Name ~= "Square Wooden Table" then continue end
+					local tableBounds, tableSize = candidate:GetBoundingBox()
+					local offset = Vector3.new(
+						chairBounds.Position.X - tableBounds.Position.X,
+						0,
+						chairBounds.Position.Z - tableBounds.Position.Z
+					)
+					-- Legacy wooden chairs and square tables have square footprints.
+					local gapX = math.max(0, math.abs(offset.X) - (chairSize.X + tableSize.X) / 2)
+					local gapZ = math.max(0, math.abs(offset.Z) - (chairSize.Z + tableSize.Z) / 2)
+					if Vector2.new(gapX, gapZ).Magnitude <= 2 and offset.Magnitude < nearestDistance then
+						nearestDistance = offset.Magnitude
+						nearestTable = candidate
+					end
+				end
+				if nearestTable then
+					local tableBounds, tableSize = nearestTable:GetBoundingBox()
+					local tableBottom = tableBounds.Position.Y - tableSize.Y / 2
+					local chairBottom = chairBounds.Position.Y - chairSize.Y / 2
+					local heightDifference = tableBottom - chairBottom
+					if math.abs(heightDifference) <= 3.25 then
+						if math.abs(heightDifference) > 0.75 then
+							model:PivotTo(model:GetPivot() + Vector3.new(0, heightDifference, 0))
+						end
+						restorePair(model, nearestTable)
+					end
 				end
 			end
 			local door = modelsById[entry.Id]
@@ -5790,11 +5799,19 @@ local function exposePlotBuildFunction(name, callback)
 	bindable.OnInvoke = callback
 end
 
+local function saveClosingPlot(plot)
+	local ownerId = plot:GetAttribute("OwnerUserId")
+	local finish = script.Parent:FindFirstChild("FinishPlotCustomers")
+	if finish then finish:Invoke(plot) end
+	if plot:GetAttribute("OwnerUserId") ~= ownerId then return false end
+	return persistPlotBuild(plot)
+end
+
 exposePlotBuildFunction("SaveSavedPlotBuild", function(player, plot)
 	if not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then
 		return false, "player does not own this plot"
 	end
-	return persistPlotBuild(plot)
+	return saveClosingPlot(plot)
 end)
 exposePlotBuildFunction("LoadSavedPlotBuild", loadSavedPlotBuild)
 exposePlotBuildFunction("LoadDefaultPlotBuild", loadDefaultPlotBuild)
@@ -5835,7 +5852,8 @@ game:BindToClose(function()
 		if plot:GetAttribute("OwnerUserId") and (tonumber(plot:GetAttribute("OwnerUserId")) or 0) > 0 then
 			pendingSaves += 1
 			task.spawn(function()
-				persistPlotBuild(plot)
+				local ok, err = pcall(saveClosingPlot, plot)
+				if not ok then warn("Closing plot save failed:", err) end
 				pendingSaves -= 1
 			end)
 		end
@@ -6264,89 +6282,6 @@ local bikeLoadOk, bikeLoadError = pcall(function()
 end)
 if not bikeLoadOk then
 	warn("Could not load Japanese Bike asset " .. tostring(bikeAssetId) .. ": " .. tostring(bikeLoadError))
-end
-local function findClearDonationSpawn(character)
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local root = character:FindFirstChild("HumanoidRootPart")
-	if not humanoid or not root or not root:IsA("BasePart") then
-		return nil
-	end
-
-	local landLayout = Workspace:WaitForChild("LandLayout", 10)
-	local donationPlot = landLayout and landLayout:WaitForChild("DonationPlot", 10)
-	local donationFloor = donationPlot and donationPlot:WaitForChild("TunnelFloor", 10)
-	if not donationFloor or not donationFloor:IsA("BasePart") then
-		warn("Could not find the donation-area floor for rhyzeeel's spawn.")
-		return nil
-	end
-
-	local overlapParams = OverlapParams.new()
-	overlapParams.FilterType = Enum.RaycastFilterType.Exclude
-	overlapParams.FilterDescendantsInstances = {donationFloor, character}
-	overlapParams.RespectCanCollide = true
-	overlapParams.MaxParts = 1
-
-	local maxRadius = math.max(0, math.min(donationFloor.Size.X / 2 - 3, donationFloor.Size.Z / 2 - 3))
-	for radius = 0, maxRadius, 5 do
-		for localX = -radius, radius, 5 do
-			for localZ = -radius, radius, 5 do
-				if radius > 0 and math.abs(localX) ~= radius and math.abs(localZ) ~= radius then
-					continue
-				end
-				local candidate = donationFloor.CFrame
-					* CFrame.new(
-						localX,
-						donationFloor.Size.Y / 2 + humanoid.HipHeight + root.Size.Y / 2,
-						localZ
-					)
-				if #Workspace:GetPartBoundsInBox(candidate, Vector3.new(4, 6, 4), overlapParams) == 0 then
-					return candidate
-				end
-			end
-		end
-	end
-
-	warn("Could not find a clear donation-area spawn for rhyzeeel; using the floor center.")
-	return donationFloor.CFrame
-		* CFrame.new(0, donationFloor.Size.Y / 2 + humanoid.HipHeight + root.Size.Y / 2, 0)
-end
-
-local function spawnRhyzeeelInDonationArea(player, character)
-	if string.lower(player.Name) ~= "rhyzeeel" then
-		return
-	end
-	task.defer(function()
-		local root = character:WaitForChild("HumanoidRootPart", 10)
-		if not root or player.Character ~= character or not character.Parent then
-			return
-		end
-		local spawnFrame = findClearDonationSpawn(character)
-		if not spawnFrame then
-			warn("Could not spawn rhyzeeel in the donation area because the character rig or floor is unavailable.")
-			return
-		end
-		local pivotToRoot = character:GetPivot():ToObjectSpace(root.CFrame)
-		character:PivotTo(spawnFrame * pivotToRoot:Inverse())
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
-	end)
-end
-
-local function bindRhyzeeelSpawn(player)
-	if string.lower(player.Name) ~= "rhyzeeel" then
-		return
-	end
-	player.CharacterAdded:Connect(function(character)
-		spawnRhyzeeelInDonationArea(player, character)
-	end)
-	if player.Character then
-		spawnRhyzeeelInDonationArea(player, player.Character)
-	end
-end
-
-Players.PlayerAdded:Connect(bindRhyzeeelSpawn)
-for _, player in ipairs(Players:GetPlayers()) do
-	bindRhyzeeelSpawn(player)
 end
 
 print("Furnitures loaded.")

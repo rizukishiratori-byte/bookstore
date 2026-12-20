@@ -12,9 +12,8 @@ CUSTOMER SCRIPT
 - customer should only spawn near the plot owner's plot then exit to the plot owner/s side gate front
 - 100 customers can only spawn in every 1 hour. the percentage of the Customer Type should based in the Customer Type list and here:
 Buyer vs Renter
-- Buyer = 30%
-- Renter = 70%
-
+- Buyer = 10%
+- Renter = 90%
 * if players plot doesn't have enough sitting/chairs for the 65% renters don't change them to be a buyer instead show a bubble chat from their head with any of these messages:
 - No seats available.
 - All seats are occupied.
@@ -85,4 +84,64 @@ CUSTOMER WALKING ANIMATION
 - "I guess I'll come back later."
 - "I wish there were more books."
 (1 chat/customer)
+
+customers should only sit to the snapped objects:
+Small Table = Sitting Cushion
+Wooden Chair = Square Wooden Table
+
+don't let players sit to the chairs sitting cushion and wooden chair if a customer is supposed to sit there
+
+
+- don't allow customers to rent a same title of the book to read.
+- sometimes customer aren't dispawning
+- don't make the customers take back the rented books in the shelves. let them put the books on the table they sitted on for a players to take it back to the shelves.
+80% = customers don't put back books
+20% = customers put back books
+
+- don't make the customers be distracted by other players/customers
+ 
+ Book on Table Position
+ - center front of a player.
+ - if 2 books or more , make the book stack to each other.
+ - if table already has book or players still not cleaning it up yet don't allow other customers to sit there.
+ - if players pick up a book from the table , make all the books stay on its positions and allow players to pick up the selected book.
+ - make the stacking of the books just exactly on top of the other book
+ - if player leaves / unclaim the plot , the books that are renting of the customers should be left on the table they sitted on
+ - books position on the table shouldn't overlap each others
+ - if players leave the game / unclaim the plot . the renters that haven't finished reading yet should be refunded. and the books will left out on the table.
+ - if players are unclaiming the plot prompt warning message with yes/no "Unclaiming your plot will cause customers to request refunds."
+ - if players rejoins / claim a plot again display their refunded details 
+
+ 
+ You must compensate the customers you left behind. Refund details are listed below.
+
+ Customer Qty.
+ Products Qty.
+ TOTAL REFUNDED PRICE:
+
+ (Refund Button) - this must be the trigger button to deduct the yen
+
+ - then add the " - refunded price" animation above the yen UI then deducts . add a sad money sound effects
+
+save the delivery orders of the player to their progress including
+- ordered books at the front of their plot
+- delivery rider waiting at the fron of their plot
+
+- customers stills struggles to fall in line to the counter.
+- make the fall in line to counter only a 6 customers per 1 counter
+* if customers saw 6 customers falling in line they must say:
+- "It's too crowded in here!"
+- "This shop is packed!"
+- "There are too many people!"
+- "There's no room inside!"
+- "It's a bit too crowded for me."
+- "I'll come back later."
+- "Too busy! Maybe next time."
+- "I can barely move in there!"
+- "Looks like the shop is full."
+- "I'll visit when it's less crowded."
+- "Wow, it's busy today!"
+- "There's barely any space left!"
+
+if there no more counters available
 

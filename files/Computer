@@ -52,5 +52,30 @@ Prompt Message and a Warning Sound Effects
 - if a player already has in transit/needs to sign status delivery and tries to order a product again
 - if players tries to buy a book with not enough Yen coins
 
+Prompt Message and a Success Sound Effects
+- if player bought a new space from the computer in Plot Icon
+
+
 - Order All button in the cart page should only appear if there's 2 or more products added to cart
 
+- Add another small button beside the open/close buttons "Empty Shop" . This will kick out all the customers. Add a confirmation message.
+
+- for the delivery book sound effect. if delivery riders is waiting out side the plot use a dingdong sound effects
+
+- display the newest delivery order record at the top
+
+Delivery
+* 1 min Delivery Time /1 carton 
+- 30 sec Preparing (add this to the delivery status)
+- 30 sec In Transit
+- if 2 cartons 60 sec prep and 60 sec In Transit and so on...
+- Display also a column to Delivery Details in Computer UI "Receive at( estimated time)" then if delivered, Delivered at ("time"). Use the game time.
+- after clicking buttons order/order all add prompt message "Your order is being prepared." and a successfull sound effects use more new sound effects. transfer players to the Delivery Details Page after ordering.
+
+-  if players also clicked the button "Empty Shop" the refund promp message that is same as when the players unclaim the plot will appear. after confirming yes the refund details should immediatley appear . as lonng as players don't click the "Refund" button that Refund Details should appear endlessly
+
+- computer UI should hide when prompting the Refund Details
+
+- fix the computer UI screen resolution. the Computer UI is compatible to smaller screens but in big screens like monitor the UI's are forced to fit to the small computer UI 
+- but now the order page columns which is the delivery details scattered in smaller screen device
+- if players order a books then leave/unclaim the plot. save the time delivery progress. the hour/minutes that hasn't done yet will continue when they rejoin/claim a plot again. and the Delivery Time column in the Delivery Details should be edited/updated based on the server game time.

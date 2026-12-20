@@ -1,0 +1,149 @@
+local CheckoutLine = {}
+local capacity = 6 -- Includes the customer at the register.
+local lines = {}
+
+local function counters(furniture)
+	local available = {}
+	for _, counter in ipairs(furniture:GetChildren()) do
+		if counter.Name ~= "Checkout Counter" or not counter:IsA("Model") then continue end
+		local top = counter:FindFirstChild("CounterTop")
+		if not top or not top:IsA("BasePart") then continue end
+		local line = lines[top]
+		local count = if line then #line.entries else 0
+		if count < capacity then
+			table.insert(available, {top = top, count = count})
+		end
+	end
+	return available
+end
+
+function CheckoutLine.available(furniture)
+	return #counters(furniture) > 0
+end
+
+function CheckoutLine.leave(visit)
+	local line = visit.checkoutLine
+	if not line then return end
+	visit.checkoutLine = nil
+	local index = table.find(line.entries, visit)
+	if index then
+		table.remove(line.entries, index)
+		table.remove(line.slots)
+	end
+	if #line.entries == 0 then lines[line.top] = nil end
+end
+
+local function clearOfLines(furniture, point)
+	for top, line in pairs(lines) do
+		if top.Parent and top.Parent.Parent == furniture then
+			for _, slot in ipairs(line.slots) do
+				if (slot - point).Magnitude < 2.9 then return false end
+			end
+		end
+	end
+	return true
+end
+
+local function nextSlots(nav, top, line)
+	local front, right = -top.CFrame.LookVector, top.CFrame.RightVector
+	local tail = line and line.slots[#line.slots]
+	local options = {}
+	if not tail then
+		local center = Vector3.new(top.Position.X, nav.y, top.Position.Z)
+		local first = center + front * (top.Size.Z / 2 + 2)
+		for _, offset in ipairs({0, -1.5, 1.5}) do
+			table.insert(options, first + right * offset)
+		end
+	else
+		-- Continue straight where possible, then turn around shelves and walls.
+		local previous = line.slots[#line.slots - 1]
+		local direction = if previous then (tail - previous).Unit else front
+		local side = direction:Cross(Vector3.yAxis)
+		for _, step in ipairs({direction, side, -side}) do
+			table.insert(options, tail + step * 3)
+		end
+	end
+	return options, tail
+end
+
+local function reserve(visit, nav, furniture, tried)
+	local choices = counters(furniture)
+	local position = nav:position()
+	table.sort(choices, function(a, b)
+		if a.count ~= b.count then return a.count < b.count end
+		return (a.top.Position - position).Magnitude < (b.top.Position - position).Magnitude
+	end)
+	local floors = nav:floors()
+	for _, choice in ipairs(choices) do
+		local top = choice.top
+		if tried[top] or not top.Parent or top.Parent.Parent ~= furniture then continue end
+		local line = lines[top]
+		if line and (#line.entries >= capacity or line.frame ~= top.CFrame) then continue end
+		local frame = top.CFrame
+		local options, tail = nextSlots(nav, top, line)
+		for _, point in ipairs(options) do
+			if not clearOfLines(furniture, point) or not nav:canWalk(floors, tail or point, point) then continue end
+			local route = nav:route(floors, {point})
+			if not nav.active() or visit.released then return nil end
+			-- A route search can yield. Reserve only if the same slot is still free.
+			if not top.Parent or top.Parent.Parent ~= furniture or top.CFrame ~= frame
+				or lines[top] ~= line or (line and line.slots[#line.slots] ~= tail) then
+				return nil, "retry"
+			end
+			if not route or not clearOfLines(furniture, point) then continue end
+			if not line then
+				line = {top = top, frame = frame, entries = {}, slots = {}}
+				lines[top] = line
+			end
+			if #line.entries >= capacity then break end
+			table.insert(line.entries, visit)
+			table.insert(line.slots, point)
+			visit.checkoutLine = line
+			return line, route
+		end
+	end
+	return nil
+end
+
+local function advance(visit, nav, furniture, line, route)
+	local top = line.top
+	local reached
+	while nav.active() and visit.checkoutLine == line and top.Parent
+		and top.Parent.Parent == furniture and top.CFrame == line.frame do
+		local index = table.find(line.entries, visit)
+		if not index then return nil end
+		local target = line.slots[index]
+		if reached ~= target or (nav:position() - target).Magnitude > 0.8 then
+			local arrived = route and route[#route].point == target and nav:follow(nav:floors(), route, 0.35)
+			route = nil
+			if not arrived and line.entries[index] == visit then
+				arrived = nav:walk(nav:floors(), {target}, 0.35)
+			end
+			if line.entries[index] ~= visit then continue end
+			if not arrived or not top.Parent then return nil end
+			reached = target
+			nav:face(line.slots[index - 1] or top.Position)
+		end
+		if index == 1 then return top end
+		task.wait(0.15)
+	end
+	return nil
+end
+
+function CheckoutLine.join(visit, nav, furniture)
+	local tried = {}
+	while nav.active() and not visit.released do
+		nav:stepAway(nav:floors())
+		local line, route = reserve(visit, nav, furniture, tried)
+		if route == "retry" then continue end
+		if not line then return nil end
+		local top = advance(visit, nav, furniture, line, route)
+		if top then return top end
+		-- A counter can move or an aisle can close after a route was found.
+		CheckoutLine.leave(visit)
+		tried[line.top] = true
+	end
+	return nil
+end
+
+return CheckoutLine

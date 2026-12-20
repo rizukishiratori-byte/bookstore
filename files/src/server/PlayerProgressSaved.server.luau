@@ -455,8 +455,10 @@ local function saveProgress(userId, progress)
 	end
 end
 
-local function saveYen(userId, yen)
-	if yen == nil or resettingUsers[userId] then
+local RentalPayments = require(script.Parent:WaitForChild("RentalPayments"))
+local function saveYen(player, refundId)
+	local userId = player.UserId
+	if player:GetAttribute("Yen") == nil or resettingUsers[userId] then
 		return
 	end
 	while yenSaveLocks[userId] do
@@ -468,23 +470,63 @@ local function saveYen(userId, yen)
 	if resettingUsers[userId] then
 		return
 	end
+	-- Read after acquiring the lock so queued writes cannot undo a refund.
+	local yen = normalizeYen(player:GetAttribute("Yen"))
+	local refundNotice = RentalPayments.snapshot(player)
+	local charge = 0
+	if refundId then
+		if not refundNotice or refundNotice.Id ~= refundId then return false, "Refresh" end
+		charge = refundNotice.Due
+		if yen < charge then return false, "Not enough Yen" end
+		-- Save the debit and removal of the displayed report in one write.
+		RentalPayments.beginPayment(player)
+		refundNotice = nil
+	end
 	yenSaveLocks[userId] = true
-	yen = normalizeYen(yen)
+	-- Reserve the payment before yielding so another purchase cannot spend it.
+	if charge > 0 then player:SetAttribute("Yen", yen - charge) end
 	local bonusGranted = firstPlotClaimBonusGranted[userId] == true
 	local ok, err = pcall(function()
 		yenStore:UpdateAsync(tostring(userId), function(current)
 			local currentRecord = type(current) == "table" and current or {}
 			return {
-				Balance = yen,
+				Balance = yen - charge,
+				RefundNotice = refundNotice,
 				FirstPlotClaimBonusGranted = bonusGranted or currentRecord.FirstPlotClaimBonusGranted == true,
 			}
 		end)
 	end)
+	if ok and refundId then
+		RentalPayments.acknowledge(player)
+	elseif not ok and charge > 0 then
+		player:SetAttribute("Yen", normalizeYen(player:GetAttribute("Yen") + charge))
+	end
 	yenSaveLocks[userId] = nil
 	if not ok then
 		warn("Could not save Yen for user " .. tostring(userId) .. ":", err)
 	end
+	return ok, charge
 end
+
+RentalPayments.changed.Event:Connect(function(player)
+	saveYen(player)
+end)
+
+local refundDetails = Instance.new("RemoteFunction")
+refundDetails.Name = "RentalRefundDetails"
+local paying = {}
+refundDetails.OnServerInvoke = function(player, action, id)
+	if player:GetAttribute("Land1ProgressReady") ~= true then return nil end
+	if action == "Read" then return RentalPayments.snapshot(player) end
+	if action == "Refund" and type(id) == "string" and not paying[player] then
+		paying[player] = true
+		local ok, result = saveYen(player, id)
+		paying[player] = nil
+		return ok, result
+	end
+	return false
+end
+refundDetails.Parent = ReplicatedStorage
 
 local function getPlayerBookInventory(player)
 	local sources = {}
@@ -668,6 +710,7 @@ local function resetPlayerProgress(player)
 			end)
 		end)
 		if yenOk then
+			RentalPayments.reset(player)
 			break
 		end
 		if attempt < 3 then
@@ -763,6 +806,7 @@ grantFirstPlotClaimYenFunction.OnInvoke = function(player)
 			end
 			return {
 				Balance = storedBalance,
+				RefundNotice = record.RefundNotice,
 				FirstPlotClaimBonusGranted = hasReceivedBonus,
 			}
 		end)
@@ -788,7 +832,7 @@ local function queueProgressSave(player)
 end
 
 local function queueYenSave(player)
-	task.spawn(saveYen, player.UserId, player:GetAttribute("Yen"))
+	task.spawn(saveYen, player)
 end
 
 local function loadPlayerProgress(player)
@@ -829,6 +873,7 @@ local function loadPlayerProgress(player)
 	end
 	local yenBalance = if type(savedYen) == "table" and savedYen.Balance ~= nil
 		then normalizeYen(savedYen.Balance) else startingYen
+	if type(savedYen) == "table" then RentalPayments.loadNotice(player, savedYen.RefundNotice) end
 	firstPlotClaimBonusGranted[player.UserId] = type(savedYen) == "table" and savedYen.FirstPlotClaimBonusGranted == true or false
 	player:SetAttribute("Land1SpaceProgress", normalizeProgress(savedProgress))
 	local tutorialStage = if ReplicatedStorage:GetAttribute("CleaningTutorialsEnabled") ~= true
@@ -853,8 +898,9 @@ end
 
 Players.PlayerAdded:Connect(loadPlayerProgress)
 Players.PlayerRemoving:Connect(function(player)
+	RentalPayments.refundUnfinished(player)
 	saveProgress(player.UserId, player:GetAttribute("Land1SpaceProgress"))
-	saveYen(player.UserId, player:GetAttribute("Yen"))
+	saveYen(player)
 	saveBookInventory(player)
 	for _, connection in ipairs(bookInventoryConnections[player.UserId] or {}) do
 		connection:Disconnect()
@@ -872,7 +918,8 @@ end
 game:BindToClose(function()
 	for _, player in ipairs(Players:GetPlayers()) do
 		task.spawn(saveProgress, player.UserId, player:GetAttribute("Land1SpaceProgress"))
-		task.spawn(saveYen, player.UserId, player:GetAttribute("Yen"))
+		RentalPayments.refundUnfinished(player)
+		task.spawn(saveYen, player)
 		task.spawn(saveBookInventory, player)
 	end
 	task.wait(2)

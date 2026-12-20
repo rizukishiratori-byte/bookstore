@@ -97,6 +97,7 @@ function BookCarry.makeTool(displayPart, toolName)
 	local bookVisual = displayPart:Clone()
 	bookVisual.Name = "BookVisual"
 	bookVisual:SetAttribute("IsPlacedShelfBook", nil)
+	bookVisual:SetAttribute("IsTableBook", nil)
 	bookVisual.Anchored = true
 	bookVisual.CanCollide = false
 	bookVisual.CanTouch = false

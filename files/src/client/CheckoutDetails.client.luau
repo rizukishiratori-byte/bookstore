@@ -4,12 +4,16 @@ local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 
 local remote = ReplicatedStorage:WaitForChild("CustomerCheckoutReceipt")
+local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 local gui = Instance.new("ScreenGui")
 gui.Name = "CheckoutDetailsScreen"
 gui.DisplayOrder = 55
 gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+gui.Parent = playerGui
+local computerGui = playerGui:WaitForChild("BookProductsComputerGui")
+local computerScreen = computerGui:WaitForChild("ScreenDimmer"):WaitForChild("ComputerScreen")
 
 local ink = Color3.fromRGB(54, 38, 47)
 local plum = Color3.fromRGB(117, 42, 76)
@@ -17,6 +21,7 @@ local muted = Color3.fromRGB(115, 96, 98)
 local paper = Color3.fromRGB(255, 250, 233)
 local green = Color3.fromRGB(33, 109, 81)
 local width = 360
+local receiptDisplayHeightRatio = 0.75
 local function box(parent, name, x, y, w, h, color)
 	local frame = Instance.new("Frame")
 	frame.Name = name
@@ -68,17 +73,29 @@ panel.Visible = false
 local scale = Instance.new("UIScale")
 scale.Parent = panel
 
+local receiptContentHeight = 1
 local function resize()
-	local size = gui.AbsoluteSize
-	scale.Scale = math.clamp(math.min((size.X - 24) / width, (size.Y - 32) / panel.Size.Y.Offset), 0.1, 1)
+	local viewportSize = gui.AbsoluteSize
+	local screenSize = computerScreen.AbsoluteSize
+	if viewportSize.X <= 0 or viewportSize.Y <= 0 or screenSize.X <= 0 or screenSize.Y <= 0 then return end
+	local targetHeight = screenSize.Y * receiptDisplayHeightRatio
+	scale.Scale = math.clamp(math.min(
+		(screenSize.X - 28) / width,
+		targetHeight / receiptContentHeight,
+		1
+	), 0.01, 1)
+	panel.Size = UDim2.fromOffset(width, targetHeight / scale.Scale)
 	local scaledWidth = width * scale.Scale
-	local scaledHeight = panel.Size.Y.Offset * scale.Scale
-	local centerX = size.X - scaledWidth / 2 - 14
-	centerX = math.max(scaledWidth / 2 + 14, centerX)
-	local centerY = math.max(scaledHeight / 2 + 14, size.Y * 0.08)
+	local scaledHeight = targetHeight
+	local centerX = viewportSize.X - scaledWidth / 2 - 14
+	local centerY = viewportSize.Y / 2
 	panel.Position = UDim2.fromOffset(centerX, centerY)
 end
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+computerScreen:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+computerScreen:GetPropertyChangedSignal("AbsolutePosition"):Connect(resize)
+computerGui:GetPropertyChangedSignal("Enabled"):Connect(resize)
+resize()
 
 local currentId
 local printedUntil = 0
@@ -90,7 +107,7 @@ local function render(receipt)
 	currentId = receipt.id
 	local subtotalY = 184 + 46 * #receipt.lines
 	local height = subtotalY + 170
-	panel.Size = UDim2.fromOffset(width, height)
+	receiptContentHeight = height
 	resize()
 	box(panel, "Header", 0, 0, width, 44, plum)
 	text(panel, "Title", "Checkout Details", 18, 0, 213, 44, 18, bold, paper)
@@ -137,7 +154,7 @@ local function render(receipt)
 	corner.CornerRadius = UDim.new(0, 8)
 	corner.Parent = button
 	for i = 0, 29 do
-		local tooth = box(panel, "PaperEdge", i * 12 + 2, height - 4, 8, 8, paper)
+		local tooth = box(panel, "PaperEdge", i * 12 + 2, panel.Size.Y.Offset - 4, 8, 8, paper)
 		tooth.Rotation = 45
 	end
 	button.Activated:Connect(function()

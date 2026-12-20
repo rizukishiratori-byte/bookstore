@@ -172,3 +172,59 @@ Game Settings
 - Medium
 - High 
 - Save (dark blue) (prompt message)
+
+TIME GUI
+
+add time UI a the top center of the screen. add icon into it. Day/Night Monday - Sunday. the time should be :
+
+hr/m
+
+but for the game we will use 60 sec = 1 hr. 
+
+it should be 12AM - 12PM and 12PM - 12AM cycle. 
+
+12AM - 11AM - Morning
+12PM - 6PM - Afternoon
+7PM - 11PM - Night
+
+BUILD MODE 
+
+- let's focus to the build mode of the wall objects. i want the wall to be built in any lines in the grid. 
+- i want the wall to not require any 2x2 grids but use only the grid lines.
+- i want the arrows to be used by player to extend walls (display only 2 arrows . left and right)
+- that one grid extended wall should also copy the same design and color selected of the wall
+- if the wall meets the end corner of the grid allow the arrows to extend to either left or right of the corner
+- make the highlight green if the objects are allowed to build to the specific grids. then red if not. some objects aren't implemented this . allow also the windows to be build in 1 grid wall but require 2pcs of 1 grid tall wall
+- allow all objects to be build beside the walls
+- resize the tatami floor to only 1 grid size.
+- if the table lamp is placed on the top grids of any objects ex. table. then player move the table , include the placed table lamp on the top of that object while moving the table
+- sitting cushion must only require 2 grids when building or snapping.
+- snap only the chairs and table if the 2 objects are only has 1 grid gap
+- the 2 grid high lights of the sitting cushion must be snap beside the small table. allow players to rotate the sitting cushion
+- the 2 grid cells of the sitting cushion must occupy the 2 grid cell space of the small table when snap or move it there.
+- don't allow chairs to be build 2 in 1 place.
+- don't allow floors to be build 2 in 1 place. add also a placement highlight for this. but make it more translucent
+- don't allow tables to be build 2 in 1 place.
+- don't allow walls to be build 2 in 1 place. but keep objects allowed to build beside it.
+- the sitting cushion must be place only in 2 grids. check the wooden chair build script and snapping of it to the square wooden table then copy it.
+- when i move my mouse cursor to the unlock grid i can't place the wall even the walls are in teh end line of the grids. same as touch screens
+- remove the floating time labels of the customers
+- allow players to build the wall in hybrids 1x1 grid wall and 2x2 grid wall same as the windows
+- allow players to build the wall in hybrids 1x1 grid wall and 2x2 grid wall same as the windows
+- for the color selector of the walls or all objects add a checkbox "Apply to All" . Then apply the same color to all the type of object selected by a player.
+- don't respawn players at the spawnpoint if they already walk before loading the world. because players are going back into it
+- make the snappable objects tables & chairs disabled if the table & chair beside is already snapped to other same object
+- when players use the arrow to expannd the floor, only fill the land that has no floor
+- allow chairs to be built touching each others. same as the table
+- make the snap distance a 2 studs only
+- the preview placement of the sitting cushion is inconsistent
+- it works to the one wooden chair but other wooden chair isn't making that preview of middle edge of the wooden table
+- make the sitting cushion fit to 1 2x2 grid.
+- do the same placement and snappinng of the wooden chair to wooden table into sitting cushion to small table
+- sitting cushion postion to floor must be same as the sitting cushion ing the furniture area. but the placement of the grid now is correct its just the orientation is mistaken
+- allow customers to reach the seat that is placed at the end of the wall.
+- customers should only sit to the chairs that are snapped to tables. wooden chair to square wooden table and sitting cushion to small table
+- allow customers to reach the seat that is placed at the end of the wall.
+- they are saying i can't reach a free seat. i want customers to always reach any seats that snapped to the correct table
+- customers should be able to sit the chairs that are at the end of the wall. force to make it possible by reaching only the nearest part of the table to the chair then customers can be teleported to it
+- if players are holding a book then tries to pick a book from the table objects. prompt the "You ar holding an item!" and the warning sound effects. this only applies to the players getting a book to the table

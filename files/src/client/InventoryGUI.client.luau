@@ -1,5 +1,4 @@
 local Players = game:GetService("Players")
-local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local SoundService = game:GetService("SoundService")
@@ -113,8 +112,7 @@ local function showNoticeMessage(message)
 end
 
 local function showPickupNotice(noticeType)
-	local message = if noticeType == "HoldingItem" then "You are holding an item!"
-		elseif noticeType == "InventoryFull" then "Inventory is full!"
+	local message = if noticeType == "InventoryFull" then "Inventory is full!"
 		elseif noticeType == "InventoryLoading" then "Inventory is loading. Try again shortly."
 		elseif noticeType == "DeliveryNotReceived" then "Sign with the delivery rider to receive your books."
 		else nil
@@ -123,6 +121,20 @@ end
 
 bookPickupNoticeRemote.OnClientEvent:Connect(showPickupNotice)
 shelfBookPlacementResultRemote.OnClientEvent:Connect(showNoticeMessage)
+
+local function warnTableBookPickup(book, heldTool)
+	if not book or book:GetAttribute("IsTableBook") ~= true
+		or not heldTool or heldTool:GetAttribute("IsBook") ~= true then
+		return false
+	end
+	local detector = book:FindFirstChild("BookShelfPickupClickDetector")
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not detector or not root or (root.Position - book.Position).Magnitude > detector.MaxActivationDistance then
+		return false
+	end
+	showNoticeMessage("You ar holding an item!")
+	return true
+end
 
 local boundBookPickupClickDetectors = setmetatable({}, {__mode = "k"})
 local function bindBookPickupClickDetector(instance)
@@ -140,16 +152,11 @@ local function bindBookPickupClickDetector(instance)
 		local character = player.Character
 		local heldTool = character and character:FindFirstChildOfClass("Tool")
 		local book = instance.Parent
+		if warnTableBookPickup(book, heldTool) then return end
 		if book and book:IsA("BasePart") and book:GetAttribute("IsCartonBook") == true then
 			if not heldTool then
 				takeBookFromCartonRemote:FireServer(book)
-			elseif heldTool:GetAttribute("IsBook") == true then
-				showPickupNotice("HoldingItem")
 			end
-			return
-		end
-		if heldTool and heldTool:GetAttribute("IsBook") == true then
-			showPickupNotice("HoldingItem")
 		end
 	end)
 end
@@ -639,6 +646,10 @@ local function requestShelfBookPlacementFromTarget(target, hitPosition)
 	if not target or not target:IsA("BasePart") or typeof(hitPosition) ~= "Vector3" then
 		return false
 	end
+	-- An equipped tool can receive the click or tap instead of the ClickDetector.
+	if warnTableBookPickup(target, currentCharacter and currentCharacter:FindFirstChildOfClass("Tool")) then
+		return true
+	end
 	local ancestor = target.Parent
 	while ancestor and ancestor ~= Workspace do
 		if ancestor:IsA("Model") and (ancestor.Name == "JapaneseBookCarton"
@@ -671,7 +682,7 @@ local function tryPlaceBookAtScreenPosition(screenPosition)
 	if not heldTool or heldTool:GetAttribute("IsBook") ~= true or not camera then
 		return
 	end
-	for _, guiObject in ipairs(GuiService:GetGuiObjectsAtPosition(screenPosition.X, screenPosition.Y)) do
+	for _, guiObject in ipairs(playerGui:GetGuiObjectsAtPosition(screenPosition.X, screenPosition.Y)) do
 		if guiObject:IsA("GuiButton") or guiObject:IsA("TextBox") then
 			return
 		end
@@ -684,11 +695,6 @@ local function tryPlaceBookAtScreenPosition(screenPosition)
 	if not result or not result.Instance:IsA("BasePart") then
 		return
 	end
-	if result.Instance:GetAttribute("IsPlacedShelfBook") == true
-		or result.Instance:FindFirstChild("BookPickupClickDetector")
-		or result.Instance:FindFirstChild("BookShelfPickupClickDetector") then
-		showPickupNotice("HoldingItem")
-	end
 	requestShelfBookPlacementFromTarget(result.Instance, result.Position)
 end
 
@@ -698,7 +704,7 @@ local function tryTakeCartonBookAtScreenPosition(screenPosition)
 	if heldTool or not camera then
 		return
 	end
-	for _, guiObject in ipairs(GuiService:GetGuiObjectsAtPosition(screenPosition.X, screenPosition.Y)) do
+	for _, guiObject in ipairs(playerGui:GetGuiObjectsAtPosition(screenPosition.X, screenPosition.Y)) do
 		if guiObject:IsA("GuiButton") or guiObject:IsA("TextBox") then
 			return
 		end

@@ -79,13 +79,33 @@ local function close(player, order)
 	if player.Parent == Players then remote:FireClient(player, "Close") end
 end
 
+-- Each counter has its own front customer. The player has one receipt UI.
+local function selectCounter(player, queue)
+	local first = queue[1]
+	if not first or first.requested or (first.open and nearby(player, first)) then return end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	local best, distance = 1, math.huge
+	for index, order in ipairs(queue) do
+		if not order.counterTop.Parent then continue end
+		local gap = (root.Position - order.counterTop.Position).Magnitude
+		if gap <= interactionDistance and gap < distance then
+			best, distance = index, gap
+		end
+	end
+	if best ~= 1 then
+		close(player, first)
+		queue[1], queue[best] = queue[best], first
+	end
+end
+
 function Checkout.cancel(visit)
 	local player = visit.player
 	local queue = queues[player]
 	if not queue then return end
 	for index, order in ipairs(queue) do
 		if order.visit == visit then
-			if index == 1 and not order.paid then
+			if not order.paid then
 				updateCounterMonitor(order.counterTop, "READY", 0)
 			end
 			order.cancelled = true
@@ -128,13 +148,10 @@ function Checkout.waitForPrint(visit, renting, counterTop, valid)
 	local queue = queues[player] or {}
 	queues[player] = queue
 	table.insert(queue, order)
-	local monitorUpdated = false
+	updateCounterMonitor(counterTop, "AWAITING PAYMENT", order.receipt.total)
 	while not order.cancelled and valid() do
+		selectCounter(player, queue)
 		if queue[1] == order then
-			if not monitorUpdated then
-				updateCounterMonitor(counterTop, "AWAITING PAYMENT", order.receipt.total)
-				monitorUpdated = true
-			end
 			if order.requested then return order.receipt.total end
 			if not nearby(player, order) then
 				close(player, order)

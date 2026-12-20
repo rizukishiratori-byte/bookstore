@@ -392,87 +392,64 @@ local orderPanelScale = Instance.new("UIScale")
 orderPanelScale.Name = "ResponsiveScale"
 orderPanelScale.Parent = orderPanel
 
-local screenSize = Instance.new("UISizeConstraint")
-screenSize.MinSize = Vector2.new(260, 280)
-screenSize.MaxSize = Vector2.new(860, 620)
-screenSize.Parent = screen
-local computerScreenAspectRatio = 4.5 / 3
+-- Lay out desktop pages in one coordinate system. Scale the whole window
+-- so fixed-size text, buttons and scroll rows grow with the display.
+local desktopSize = Vector2.new(960, 640)
+local computerScreenAspectRatio = desktopSize.X / desktopSize.Y
 
 local computerScreenScale = Instance.new("UIScale")
 computerScreenScale.Name = "ResponsiveScale"
 computerScreenScale.Parent = screen
-local screenCorner
-local screenStroke
-local innerCorner
-local inner
-local viewportConnection
 local function updateComputerScreenScale()
-	if viewportConnection then
-		viewportConnection:Disconnect()
-		viewportConnection = nil
-	end
-	local camera = Workspace.CurrentCamera
-	if not camera then
+	local viewport = dimmer.AbsoluteSize
+	if viewport.X <= 0 or viewport.Y <= 0 then return end
+	local desktopRoom = math.min(viewport.X, viewport.Y) - 700
+	local compact = desktopRoom <= 0
+	gui:SetAttribute("ScaleContentsTogether", not compact)
+	if compact then
+		-- Keep the existing top-right compact layout on smaller screens.
+		local panelWidth = math.min(viewport.X, viewport.Y * computerScreenAspectRatio)
+		local panelHeight = panelWidth / computerScreenAspectRatio
+		computerScreenScale.Scale = 1
+		screen.AnchorPoint = Vector2.new(1, 0)
+		screen.Position = UDim2.new(1, 0, 0, 0)
+		screen.Size = UDim2.fromOffset(panelWidth, panelHeight)
+		local safeInsets = GuiService:GetGuiInset()
+		orderPanelScale.Scale = math.clamp(math.min(viewport.X / 1280, (viewport.Y - safeInsets.Y) / 720), 0.72, 1.15)
+		orderPanel.Size = UDim2.fromOffset(math.clamp(panelWidth * 0.54, 215, 350), math.clamp(panelHeight * 0.7, 265, 430))
+		orderPanel.AnchorPoint = Vector2.new(0, 0.5)
+		orderPanel.Position = UDim2.fromOffset(8, panelHeight / 2)
 		return
 	end
-	local function applyScale()
-		local viewport = camera.ViewportSize
-		local safeInsets = GuiService:GetGuiInset()
-		local responsiveScale = math.clamp(math.min(viewport.X / 1280, (viewport.Y - safeInsets.Y) / 720), 0.72, 1.15)
-		orderPanelScale.Scale = responsiveScale
-		local panelWidth
-		local panelHeight
-		dimmer.Position = UDim2.fromOffset(0, 0)
-		dimmer.Size = UDim2.fromScale(1, 1)
-		if math.min(viewport.X, viewport.Y) <= 700 then
-			-- Keep the compact, right-aligned 4.5:3 layout on smaller screens.
-			screen.AnchorPoint = Vector2.new(1, 0)
-			panelWidth = math.max(1, math.min(viewport.X, viewport.Y * computerScreenAspectRatio))
-			panelHeight = panelWidth / computerScreenAspectRatio
-			screen.Position = UDim2.new(1, 0, 0, 0)
-			screen.Size = UDim2.fromOffset(panelWidth, panelHeight)
-		else
-			-- Keep the larger-screen panel compact, 4.5:3, and aligned to the right.
-			panelHeight = math.min(viewport.Y * 0.68, viewport.X * 0.68 / computerScreenAspectRatio)
-			panelWidth = panelHeight * computerScreenAspectRatio
-			screen.AnchorPoint = Vector2.new(1, 0.5)
-			screen.Position = UDim2.new(1, 0, 0.5, 0)
-			screen.Size = UDim2.fromOffset(panelWidth, panelHeight)
-		end
-		local sideWidth = math.clamp(panelWidth * 0.54, 215, 350)
-		local sideHeight = math.clamp(panelHeight * 0.7, 265, 430)
-		orderPanel.Size = UDim2.fromOffset(sideWidth, sideHeight)
-		orderPanel.AnchorPoint = Vector2.new(0, 0.5)
-		local function positionOrderPanel()
-			local left = if math.min(viewport.X, viewport.Y) <= 700 then 8
-				else math.max(8, screen.AbsolutePosition.X - orderPanel.AbsoluteSize.X - 12)
-			orderPanel.Position = UDim2.fromOffset(left, screen.AbsolutePosition.Y + screen.AbsoluteSize.Y / 2)
-		end
-		task.defer(positionOrderPanel)
-		screenSize.MinSize = Vector2.new(0, 0)
-		screenSize.MaxSize = Vector2.new(viewport.X, viewport.Y)
-		screenCorner.CornerRadius = UDim.new(0, 20)
-		screenStroke.Thickness = 5
-		inner.Position = UDim2.fromOffset(12, 12)
-		inner.Size = UDim2.new(1, -24, 1, -24)
-		innerCorner.CornerRadius = UDim.new(0, 12)
-		computerScreenScale.Scale = 1
-	end
-	viewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(applyScale)
-	applyScale()
-end
-Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(updateComputerScreenScale)
 
-screenCorner = Instance.new("UICorner")
+	local sideWidth, gap = 350, 12
+	local totalWidth = desktopSize.X + (if orderPanel.Visible then sideWidth + gap else 0)
+	-- Introduce margins gradually so a 701px window doesn't shrink the panel.
+	local width = viewport.X - math.min(viewport.X * 0.10, desktopRoom / 2)
+	local height = viewport.Y - math.min(viewport.Y * 0.12, desktopRoom / 2)
+	local scale = math.min(width / totalWidth, height / desktopSize.Y)
+	screen.AnchorPoint = Vector2.new(1, 0.5)
+	screen.Position = UDim2.new(1, 0, 0.5, 0)
+	screen.Size = UDim2.fromOffset(desktopSize.X, desktopSize.Y)
+	computerScreenScale.Scale = scale
+	orderPanelScale.Scale = scale
+	orderPanel.Size = UDim2.fromOffset(sideWidth, 430)
+	orderPanel.AnchorPoint = Vector2.new(1, 0.5)
+	orderPanel.Position = UDim2.new(1, -(desktopSize.X + gap) * scale, 0.5, 0)
+end
+dimmer:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateComputerScreenScale)
+orderPanel:GetPropertyChangedSignal("Visible"):Connect(updateComputerScreenScale)
+
+local screenCorner = Instance.new("UICorner")
 screenCorner.CornerRadius = UDim.new(0, 20)
 screenCorner.Parent = screen
 
-screenStroke = Instance.new("UIStroke")
+local screenStroke = Instance.new("UIStroke")
 screenStroke.Color = Color3.fromRGB(21, 20, 24)
 screenStroke.Thickness = 5
 screenStroke.Parent = screen
 
-inner = Instance.new("Frame")
+local inner = Instance.new("Frame")
 inner.Name = "Display"
 inner.Position = UDim2.fromOffset(12, 12)
 inner.Size = UDim2.new(1, -24, 1, -24)
@@ -481,7 +458,7 @@ inner.BorderSizePixel = 0
 inner.ClipsDescendants = true
 inner.Parent = screen
 
-innerCorner = Instance.new("UICorner")
+local innerCorner = Instance.new("UICorner")
 innerCorner.CornerRadius = UDim.new(0, 12)
 innerCorner.Parent = inner
 updateComputerScreenScale()
@@ -698,6 +675,7 @@ local showFullBookDetailsPage
 local cartItems = {}
 local deliveryOrders = {}
 local renderOrdersPage
+local orderAccepted
 local currentPageName = "Categories"
 local loadBookCartRemote = ReplicatedStorage:WaitForChild("LoadBookProductCart")
 local updateBookCartEvent = ReplicatedStorage:WaitForChild("UpdateBookProductCart")
@@ -784,8 +762,20 @@ deliveryHistoryEvent.OnClientEvent:Connect(function(action, history)
 		if currentPageName == "Orders" then
 			renderOrdersPage()
 		end
+	elseif action == "DeliverySigned" then
+		showCartFeedback("Books delivered to your plot!")
+		if player:GetAttribute("CleaningTutorialStage") == "ComputerReached" then
+			for _, item in ipairs(history) do
+				if item.Name == "Morning Sun Newspaper" then
+					setTutorialStageEvent:FireServer("BooksDelivered")
+					player:SetAttribute("TutorialComputerCatalog", false)
+					break
+				end
+			end
+		end
 	end
 end)
+deliveryHistoryEvent:FireServer()
 local cartReturnPageName = "Categories"
 local currentPageRenderAction
 local function showBookOrderPage(item, category, parentProduct)
@@ -1207,12 +1197,14 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 	actionButtons.BackgroundTransparency = 1
 	actionButtons.Parent = detailPage
 
+	-- Let the row size both buttons together and keep a 10px gap.
+	local actionButtonSize = UDim2.new(0.5, -5, 1, 0)
 	local addButton = Instance.new("TextButton")
 	addButton.Name = "AddBookToCartButton"
 	addButton:SetAttribute("TutorialAllowedButton", player:GetAttribute("TutorialComputerCatalog") == true
 		and item.Name == "Morning Sun Newspaper")
-	addButton:SetAttribute("UseResolutionScale", true)
-	addButton.Size = UDim2.new(0.5, -5, 1, 0)
+	addButton:SetAttribute("IgnoreResolutionScale", true)
+	addButton.Size = actionButtonSize
 	addButton.BackgroundColor3 = Color3.fromRGB(255, 215, 67)
 	addButton.BorderSizePixel = 0
 	addButton.Font = Enum.Font.GothamBold
@@ -1226,8 +1218,9 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 
 	local orderButton = Instance.new("TextButton")
 	orderButton.Name = "OrderBookNowButton"
+	orderButton:SetAttribute("IgnoreResolutionScale", true)
 	orderButton.Position = UDim2.new(0.5, 5, 0, 0)
-	orderButton.Size = UDim2.new(0.5, -5, 1, 0)
+	orderButton.Size = actionButtonSize
 	orderButton.BackgroundColor3 = GREEN
 	orderButton.BorderSizePixel = 0
 	orderButton.Font = Enum.Font.GothamBold
@@ -1266,12 +1259,7 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 			return
 		end
 
-		bookProductUISoundEvent:Fire("Payment")
-		local confirmation = tostring(message or "Order placed!")
-		showCartFeedback(confirmation)
-		if currentPageName == "Product Details" then
-			subtitle.Text = confirmation
-		end
+		orderAccepted()
 	end)
 
 	local cartDetails = Instance.new("Frame")
@@ -1487,23 +1475,35 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 	local tableHeaderCorner = Instance.new("UICorner")
 	tableHeaderCorner.CornerRadius = UDim.new(0, 6)
 	tableHeaderCorner.Parent = tableHeader
-	for _, column in ipairs({
-		{Name = "Method", Position = 0, Width = 0.22},
-		{Name = "Products", Position = 0.22, Width = 0.30},
-		{Name = "Qty.", Position = 0.52, Width = 0.10},
-		{Name = "Price", Position = 0.62, Width = 0.16},
-		{Name = "Status", Position = 0.78, Width = 0.22},
-	}) do
+	local columns = {
+		{Name = "Method", Position = 0, Width = 0.15},
+		{Name = "Products", Position = 0.15, Width = 0.23},
+		{Name = "Qty.", Position = 0.38, Width = 0.08},
+		{Name = "Price", Position = 0.46, Width = 0.14},
+		{Name = "Status", Position = 0.60, Width = 0.16},
+		{Name = "TIME", Position = 0.76, Width = 0.24},
+	}
+	local function alignColumn(label, column)
+		local inset = 0.005
+		label.Position = UDim2.fromScale(column.Position + inset, 0)
+		label.Size = UDim2.fromScale(column.Width - 2 * inset, 1)
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		-- Let narrow columns fit below the computer UI's usual 12px text minimum.
+		label:SetAttribute("IgnoreResolutionTextScale", true)
+		label.TextScaled = true
+		local textSize = Instance.new("UITextSizeConstraint")
+		textSize.MinTextSize = 8
+		textSize.MaxTextSize = 12
+		textSize.Parent = label
+	end
+	for _, column in ipairs(columns) do
 		local headerLabel = Instance.new("TextLabel")
 		headerLabel.Name = column.Name .. "Header"
-		headerLabel.Position = UDim2.new(column.Position, 8, 0, 0)
-		headerLabel.Size = UDim2.new(column.Width, -12, 1, 0)
+		alignColumn(headerLabel, column)
 		headerLabel.BackgroundTransparency = 1
 		headerLabel.Font = Enum.Font.GothamBold
 		headerLabel.Text = column.Name
 		headerLabel.TextColor3 = Color3.new(1, 1, 1)
-		headerLabel.TextSize = 12
-		headerLabel.TextXAlignment = Enum.TextXAlignment.Left
 		headerLabel.Parent = tableHeader
 	end
 
@@ -1517,11 +1517,13 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 		},
 	}
 
-	for index, delivery in ipairs(deliveries) do
+	-- The server appends new orders and removes the oldest from the front.
+	for index = 1, #deliveries do
+		local delivery = deliveries[#deliveries - index + 1]
 		local row = Instance.new("Frame")
 		row.Name = name .. "Row" .. tostring(index)
 		row.LayoutOrder = index + 2
-		row.Size = UDim2.new(1, 0, 0, 38)
+		row.Size = UDim2.new(1, 0, 0, 66)
 		row.BackgroundColor3 = PAPER
 		row.BorderSizePixel = 0
 		row.Parent = deliveryDetails
@@ -1533,23 +1535,24 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 		rowStroke.Transparency = 0.5
 		rowStroke.Parent = row
 
-		for _, column in ipairs({
-			{Name = "Method", Position = 0, Width = 0.22, Align = Enum.TextXAlignment.Left, Value = delivery.Method or "Japanese bike"},
-			{Name = "Products", Position = 0.22, Width = 0.30, Align = Enum.TextXAlignment.Left, Value = delivery.Products},
-			{Name = "Qty.", Position = 0.52, Width = 0.10, Align = Enum.TextXAlignment.Center, Value = tostring(delivery.Quantity)},
-			{Name = "Price", Position = 0.62, Width = 0.16, Align = Enum.TextXAlignment.Right, Value = formatYen(delivery.Price)},
-			{Name = "Status", Position = 0.78, Width = 0.22, Align = Enum.TextXAlignment.Left, Value = delivery.Status},
-		}) do
+		local timeText = "—"
+		if delivery.DeliveredTime then
+			timeText = "Delivered at " .. delivery.DeliveredTime
+		elseif delivery.RemainingSeconds then
+			timeText = "Paused"
+		elseif delivery.EstimatedTime and delivery.Status ~= "Cancelled" and delivery.Status ~= "Delivered" then
+			timeText = "Receive at " .. delivery.EstimatedTime
+		end
+		local values = {delivery.Method or "Japanese bike", delivery.Products, tostring(delivery.Quantity),
+			formatYen(delivery.Price), delivery.Status, timeText}
+		for i, column in ipairs(columns) do
 			local cell = Instance.new("TextLabel")
 			cell.Name = column.Name
-			cell.Position = UDim2.new(column.Position, 8, 0, 0)
-			cell.Size = UDim2.new(column.Width, -12, 1, 0)
+			alignColumn(cell, column)
 			cell.BackgroundTransparency = 1
 			cell.Font = if column.Name == "Status" then Enum.Font.GothamBold else Enum.Font.Gotham
-			cell.Text = tostring(column.Value or "")
+			cell.Text = tostring(values[i] or "")
 			cell.TextColor3 = if column.Name == "Status" then PLUM else INK
-			cell.TextSize = 11
-			cell.TextXAlignment = column.Align
 			cell.TextWrapped = true
 			cell.TextTruncate = Enum.TextTruncate.AtEnd
 			cell.Parent = row
@@ -1615,7 +1618,7 @@ local function renderCartPage()
 			return false
 		end
 		local ok, success, message = pcall(function()
-			return remote:InvokeServer(entry.Item.Name, entry.Quantity)
+			return remote:InvokeServer({{Name = entry.Item.Name, Quantity = entry.Quantity}})
 		end)
 		if not ok or not success then
 			local failureMessage = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
@@ -1625,10 +1628,9 @@ local function renderCartPage()
 			showOrderWarning(failureMessage)
 			return false
 		end
-		bookProductUISoundEvent:Fire("Payment")
 		cartItems[entry.Item.Name] = nil
 		saveBookCart()
-		showCartFeedback(tostring(message or ("Order successful: " .. entry.Item.Name)))
+		orderAccepted()
 		return true
 	end
 
@@ -1806,23 +1808,11 @@ local function renderCartPage()
 				showOrderWarning(failureMessage)
 				return
 			end
-			bookProductUISoundEvent:Fire("Payment")
-			local finishedTutorialOrder = player:GetAttribute("TutorialComputerCatalog") == true
-				and cartItems["Morning Sun Newspaper"] ~= nil
 			for _, entry in ipairs(entries) do
 				cartItems[entry.Item.Name] = nil
 			end
 			saveBookCart()
-			showCartFeedback(tostring(message or "Order successful!"))
-			-- The player can navigate back while InvokeServer is waiting.
-			if currentPageName == "Cart" then
-				renderCartPage()
-				subtitle.Text = tostring(message or "Books delivered to your plot!")
-			end
-			if finishedTutorialOrder then
-				setTutorialStageEvent:FireServer("BooksDelivered")
-				player:SetAttribute("TutorialComputerCatalog", false)
-			end
+			orderAccepted()
 		end)
 	end
 
@@ -1852,6 +1842,7 @@ end
 local ordersReturnPageName = "Categories"
 local ordersReturnAction
 renderOrdersPage = function()
+	local scrollPosition = if currentPageName == "Orders" then list.CanvasPosition else Vector2.zero
 	orderPanel.Visible = false
 	title.Text = "Orders"
 	currentPageName = "Orders"
@@ -1861,6 +1852,7 @@ renderOrdersPage = function()
 	setNavigation(ordersReturnPageName, ordersReturnAction or showCategories)
 	subtitle.Text = "Delivery information for your book orders"
 	createDeliveryDetailsCard(list, "OrdersDeliveryDetails", 1)
+	list.CanvasPosition = scrollPosition
 	applyTutorialInputLock()
 end
 
@@ -1880,13 +1872,20 @@ cartButton.Activated:Connect(function()
 	showCartPage()
 end)
 
-ordersButton.Activated:Connect(function()
+local function openDeliveryDetails()
 	if currentPageName == "Orders" then return end
 	rememberLatestCatalogPage()
 	ordersReturnAction = latestCatalogReturnAction
 	ordersReturnPageName = latestCatalogReturnPageName
 	renderOrdersPage()
-end)
+end
+ordersButton.Activated:Connect(openDeliveryDetails)
+
+orderAccepted = function()
+	bookProductUISoundEvent:Fire("OrderAccepted")
+	showCartFeedback("Your order is being prepared.")
+	openDeliveryDetails()
+end
 
 local function tryUnlockCategory(category, action)
 	local ok, unlocked, message = pcall(function()
@@ -2027,10 +2026,11 @@ local function makeCategoryButton(category, index)
 	end
 
 	local function updateCategoryLayout()
-		local layoutScale = math.clamp(button.AbsoluteSize.X / 500, 0.78, 1)
+		local rowWidth = button.AbsoluteSize.X / computerScreenScale.Scale
+		local layoutScale = math.clamp(rowWidth / 500, 0.78, 1)
 		local rightColumnWidth = math.min(
 			190 * layoutScale,
-			math.max(112 * layoutScale, button.AbsoluteSize.X * 0.52)
+			math.max(112 * layoutScale, rowWidth * 0.52)
 		)
 		local buttonGap = 8 * layoutScale
 		button.Size = UDim2.new(1, -8, 0, 100 * layoutScale)
@@ -2573,6 +2573,10 @@ local function showPlotPage()
 			local ok, claimed, resultMessage = pcall(function()
 				return claimSpaceRemote:InvokeServer(spaceNumber)
 			end)
+			if ok and claimed == true then
+				showCartFeedback("Space " .. spaceNumber .. " unlocked! You can build there now.")
+				bookProductUISoundEvent:Fire("Payment")
+			end
 			if not button.Parent then
 				return
 			end
@@ -2896,20 +2900,127 @@ showHomeScreen = function()
 	local shopStatusLoaded = false
 	local canManageShop = false
 	local requestPending = false
+	local emptyShopPending = false
+	local shopControlRow = Instance.new("Frame")
+	shopControlRow.Name = "ShopControlButtons"
+	shopControlRow.LayoutOrder = 2
+	shopControlRow.Size = UDim2.new(1, -8, 0, 46)
+	shopControlRow.BackgroundTransparency = 1
+	shopControlRow.Parent = list
+	local shopControlLayout = Instance.new("UIListLayout")
+	shopControlLayout.FillDirection = Enum.FillDirection.Horizontal
+	shopControlLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	shopControlLayout.Padding = UDim.new(0, 8)
+	shopControlLayout.Parent = shopControlRow
+
 	local shopToggleButton = Instance.new("TextButton")
 	shopToggleButton.Name = "ShopOpenToggleButton"
-	shopToggleButton.LayoutOrder = 2
-	shopToggleButton.Size = UDim2.new(1, -8, 0, 46)
+	shopToggleButton.LayoutOrder = 1
+	shopToggleButton.Size = UDim2.new(0.65, -4, 1, 0)
 	shopToggleButton.BackgroundColor3 = Color3.fromRGB(180, 180, 180)
 	shopToggleButton.BorderSizePixel = 0
 	shopToggleButton.Font = Enum.Font.GothamBold
 	shopToggleButton.Text = "Loading shop status..."
 	shopToggleButton.TextColor3 = Color3.new(1, 1, 1)
 	shopToggleButton.TextSize = 15
-	shopToggleButton.Parent = list
+	shopToggleButton.Parent = shopControlRow
 	local shopToggleCorner = Instance.new("UICorner")
 	shopToggleCorner.CornerRadius = UDim.new(0, 10)
 	shopToggleCorner.Parent = shopToggleButton
+
+	local emptyShopButton = Instance.new("TextButton")
+	emptyShopButton.Name = "EmptyShopButton"
+	emptyShopButton.LayoutOrder = 2
+	emptyShopButton.Size = UDim2.new(0.35, -4, 1, 0)
+	emptyShopButton.BackgroundColor3 = Color3.fromRGB(238, 145, 58)
+	emptyShopButton.BorderSizePixel = 0
+	emptyShopButton.Font = Enum.Font.GothamBold
+	emptyShopButton.Text = "Empty Shop"
+	emptyShopButton.TextColor3 = Color3.new(1, 1, 1)
+	emptyShopButton.TextSize = 13
+	emptyShopButton.Active = false
+	emptyShopButton.Interactable = false
+	emptyShopButton.AutoButtonColor = false
+	emptyShopButton.Parent = shopControlRow
+	local emptyShopCorner = Instance.new("UICorner")
+	emptyShopCorner.CornerRadius = UDim.new(0, 10)
+	emptyShopCorner.Parent = emptyShopButton
+
+	local emptyShopConfirmation = Instance.new("Frame")
+	emptyShopConfirmation.Name = "EmptyShopConfirmation"
+	emptyShopConfirmation.Position = UDim2.fromScale(0, 0)
+	emptyShopConfirmation.Size = UDim2.fromScale(1, 1)
+	emptyShopConfirmation.BackgroundColor3 = Color3.fromRGB(32, 24, 29)
+	emptyShopConfirmation.BackgroundTransparency = 1
+	emptyShopConfirmation.BorderSizePixel = 0
+	emptyShopConfirmation.Active = true
+	emptyShopConfirmation.Visible = false
+	emptyShopConfirmation.ZIndex = 100
+	emptyShopConfirmation.Parent = inner
+	local emptyShopConfirmationPanel = Instance.new("Frame")
+	emptyShopConfirmationPanel.Name = "ConfirmationPanel"
+	emptyShopConfirmationPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+	emptyShopConfirmationPanel.Position = UDim2.fromScale(0.5, 0.5)
+	emptyShopConfirmationPanel.Size = UDim2.new(0.9, 0, 0, 164)
+	emptyShopConfirmationPanel.BackgroundColor3 = PAPER
+	emptyShopConfirmationPanel.BorderSizePixel = 0
+	emptyShopConfirmationPanel.ZIndex = 101
+	emptyShopConfirmationPanel.Parent = emptyShopConfirmation
+	local emptyShopPanelSize = Instance.new("UISizeConstraint")
+	emptyShopPanelSize.MinSize = Vector2.new(220, 164)
+	emptyShopPanelSize.MaxSize = Vector2.new(420, 164)
+	emptyShopPanelSize.Parent = emptyShopConfirmationPanel
+	local emptyShopPanelCorner = Instance.new("UICorner")
+	emptyShopPanelCorner.CornerRadius = UDim.new(0, 12)
+	emptyShopPanelCorner.Parent = emptyShopConfirmationPanel
+	local emptyShopPanelStroke = Instance.new("UIStroke")
+	emptyShopPanelStroke.Color = Color3.fromRGB(226, 211, 194)
+	emptyShopPanelStroke.Thickness = 1.5
+	emptyShopPanelStroke.Parent = emptyShopConfirmationPanel
+	local emptyShopConfirmationMessage = Instance.new("TextLabel")
+	emptyShopConfirmationMessage.Name = "ConfirmationMessage"
+	emptyShopConfirmationMessage.Position = UDim2.fromOffset(14, 14)
+	emptyShopConfirmationMessage.Size = UDim2.new(1, -28, 0, 78)
+	emptyShopConfirmationMessage.BackgroundTransparency = 1
+	emptyShopConfirmationMessage.Font = Enum.Font.GothamBold
+	emptyShopConfirmationMessage.Text = "Emptying your shop will cause customers to request refunds."
+	emptyShopConfirmationMessage.TextColor3 = INK
+	emptyShopConfirmationMessage.TextSize = 16
+	emptyShopConfirmationMessage.TextWrapped = true
+	emptyShopConfirmationMessage.ZIndex = 102
+	emptyShopConfirmationMessage.Parent = emptyShopConfirmationPanel
+
+	local cancelEmptyShopButton = Instance.new("TextButton")
+	cancelEmptyShopButton.Name = "CancelEmptyShopButton"
+	cancelEmptyShopButton.Position = UDim2.new(0, 14, 1, -54)
+	cancelEmptyShopButton.Size = UDim2.new(0.5, -20, 0, 40)
+	cancelEmptyShopButton.BackgroundColor3 = Color3.fromRGB(73, 80, 99)
+	cancelEmptyShopButton.BorderSizePixel = 0
+	cancelEmptyShopButton.Font = Enum.Font.GothamBold
+	cancelEmptyShopButton.Text = "No"
+	cancelEmptyShopButton.TextColor3 = Color3.new(1, 1, 1)
+	cancelEmptyShopButton.TextSize = 14
+	cancelEmptyShopButton.ZIndex = 102
+	cancelEmptyShopButton.Parent = emptyShopConfirmationPanel
+	local cancelEmptyShopCorner = Instance.new("UICorner")
+	cancelEmptyShopCorner.CornerRadius = UDim.new(0, 8)
+	cancelEmptyShopCorner.Parent = cancelEmptyShopButton
+
+	local confirmEmptyShopButton = Instance.new("TextButton")
+	confirmEmptyShopButton.Name = "ConfirmEmptyShopButton"
+	confirmEmptyShopButton.Position = UDim2.new(0.5, 6, 1, -54)
+	confirmEmptyShopButton.Size = UDim2.new(0.5, -20, 0, 40)
+	confirmEmptyShopButton.BackgroundColor3 = Color3.fromRGB(190, 72, 82)
+	confirmEmptyShopButton.BorderSizePixel = 0
+	confirmEmptyShopButton.Font = Enum.Font.GothamBold
+	confirmEmptyShopButton.Text = "Yes"
+	confirmEmptyShopButton.TextColor3 = Color3.new(1, 1, 1)
+	confirmEmptyShopButton.TextSize = 14
+	confirmEmptyShopButton.ZIndex = 102
+	confirmEmptyShopButton.Parent = emptyShopConfirmationPanel
+	local confirmEmptyShopCorner = Instance.new("UICorner")
+	confirmEmptyShopCorner.CornerRadius = UDim.new(0, 8)
+	confirmEmptyShopCorner.Parent = confirmEmptyShopButton
 
 	local function updateShopToggleButton()
 		if requestPending then
@@ -2925,6 +3036,11 @@ showHomeScreen = function()
 			shopToggleButton.Text = "▶  OPEN SHOP"
 			shopToggleButton.BackgroundColor3 = GREEN
 		end
+		local canEmptyShop = shopStatusLoaded and canManageShop and not requestPending and not emptyShopPending
+		emptyShopButton.Active = canEmptyShop
+		emptyShopButton.Interactable = canEmptyShop
+		emptyShopButton.AutoButtonColor = canEmptyShop
+		emptyShopButton.BackgroundTransparency = if canEmptyShop then 0 else 0.35
 	end
 
 	shopToggleButton.Activated:Connect(function()
@@ -2945,6 +3061,39 @@ showHomeScreen = function()
 		else
 			shopIsOpen = result == true
 			subtitle.Text = if shopIsOpen then "Your shop is open." else "Your shop is closed."
+		end
+		updateShopToggleButton()
+	end)
+
+	emptyShopButton.Activated:Connect(function()
+		if requestPending or emptyShopPending or not shopStatusLoaded or not canManageShop then
+			return
+		end
+		emptyShopConfirmation.Visible = true
+	end)
+	cancelEmptyShopButton.Activated:Connect(function()
+		emptyShopConfirmation.Visible = false
+	end)
+	confirmEmptyShopButton.Activated:Connect(function()
+		if emptyShopPending then
+			return
+		end
+		emptyShopConfirmation.Visible = false
+		emptyShopPending = true
+		updateShopToggleButton()
+		local ok, success, result = pcall(function()
+			return shopControlRemote:InvokeServer("EmptyShop")
+		end)
+		emptyShopPending = false
+		if not ok then
+			warn("Could not empty bookstore:", success)
+			subtitle.Text = "Unable to send customers out. Try again."
+		elseif success ~= true then
+			subtitle.Text = tostring(result or "Unable to send customers out.")
+		else
+			local kickedCount = tonumber(result) or 0
+			subtitle.Text = if kickedCount == 0 then "There are no customers to send out."
+				else "Sent " .. tostring(kickedCount) .. " customers out of your shop."
 		end
 		updateShopToggleButton()
 	end)
@@ -3246,7 +3395,8 @@ showProductDetails = function(product, category)
 	end
 
 	local function updateThumbnailGridLayout()
-		local gridWidth = thumbnailGrid.AbsoluteSize.X
+		-- AbsoluteSize is in display pixels, while card offsets are in panel units.
+		local gridWidth = thumbnailGrid.AbsoluteSize.X / computerScreenScale.Scale
 		if gridWidth <= 0 then
 			return
 		end
@@ -3305,10 +3455,20 @@ local function closeCatalog()
 	end)
 end
 
+playerGui:GetAttributeChangedSignal("RefundDetailsVisible"):Connect(function()
+	if playerGui:GetAttribute("RefundDetailsVisible") then
+		opened = false
+		orderPanel.Visible = false
+		gui.Enabled = false
+	end
+end)
+
 local function openCatalog()
-	showHomeScreen()
+	if playerGui:GetAttribute("RefundDetailsVisible") then return end
 	opened = true
 	gui.Enabled = true
+	updateComputerScreenScale()
+	showHomeScreen()
 	dimmer.BackgroundTransparency = 1
 	local targetPosition = screen.Position
 	local startingPosition = UDim2.new(

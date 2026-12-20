@@ -3,6 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 local ContentProvider = game:GetService("ContentProvider")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
 local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
@@ -78,6 +79,101 @@ screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 screenGui.IgnoreGuiInset = false
 screenGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
 screenGui.Parent = playerGui
+
+local gameClockPanel = Instance.new("Frame")
+gameClockPanel.Name = "GameClockPanel"
+gameClockPanel.AnchorPoint = Vector2.new(0.5, 0)
+gameClockPanel.Position = UDim2.new(0.5, 0, 0, 12)
+gameClockPanel.Size = UDim2.fromOffset(410, 50)
+gameClockPanel.BackgroundColor3 = Color3.fromRGB(255, 250, 253)
+gameClockPanel.BackgroundTransparency = 0.12
+gameClockPanel.BorderSizePixel = 0
+gameClockPanel.ZIndex = 20
+gameClockPanel.Parent = screenGui
+
+local gameClockCorner = Instance.new("UICorner")
+gameClockCorner.CornerRadius = UDim.new(0, 12)
+gameClockCorner.Parent = gameClockPanel
+
+local gameClockStroke = Instance.new("UIStroke")
+gameClockStroke.Color = Color3.fromRGB(255, 190, 215)
+gameClockStroke.Transparency = 0.08
+gameClockStroke.Thickness = 1.5
+gameClockStroke.Parent = gameClockPanel
+
+local gameClockContent = Instance.new("Frame")
+gameClockContent.Name = "ClockContent"
+gameClockContent.Size = UDim2.fromScale(1, 1)
+gameClockContent.BackgroundTransparency = 1
+gameClockContent.ZIndex = 21
+gameClockContent.Parent = gameClockPanel
+
+local gameClockLayout = Instance.new("UIListLayout")
+gameClockLayout.FillDirection = Enum.FillDirection.Horizontal
+gameClockLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+gameClockLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+gameClockLayout.SortOrder = Enum.SortOrder.LayoutOrder
+gameClockLayout.Padding = UDim.new(0, 8)
+gameClockLayout.Parent = gameClockContent
+
+local gameClockIcon = Instance.new("TextLabel")
+gameClockIcon.Name = "TimeIcon"
+gameClockIcon.LayoutOrder = 1
+gameClockIcon.Size = UDim2.fromOffset(38, 38)
+gameClockIcon.BackgroundTransparency = 1
+gameClockIcon.Font = Enum.Font.GothamBold
+gameClockIcon.Text = "☀"
+gameClockIcon.TextColor3 = Color3.fromRGB(255, 218, 112)
+gameClockIcon.TextScaled = true
+gameClockIcon.ZIndex = 21
+gameClockIcon.Parent = gameClockContent
+
+local gameClockIconConstraint = Instance.new("UITextSizeConstraint")
+gameClockIconConstraint.MinTextSize = 22
+gameClockIconConstraint.MaxTextSize = 30
+gameClockIconConstraint.Parent = gameClockIcon
+
+local gameClockText = Instance.new("TextLabel")
+gameClockText.Name = "DateTime"
+gameClockText.LayoutOrder = 2
+gameClockText.Size = UDim2.fromOffset(0, 34)
+gameClockText.AutomaticSize = Enum.AutomaticSize.X
+gameClockText.BackgroundTransparency = 1
+gameClockText.Font = Enum.Font.GothamBold
+gameClockText.Text = "MONDAY · 7:30 AM · MORNING"
+gameClockText.TextColor3 = Color3.fromRGB(91, 35, 62)
+gameClockText.TextSize = 15
+gameClockText.TextWrapped = false
+gameClockText.TextXAlignment = Enum.TextXAlignment.Left
+gameClockText.TextYAlignment = Enum.TextYAlignment.Center
+gameClockText:SetAttribute("IgnoreResolutionTextScale", true)
+gameClockText.ZIndex = 21
+gameClockText.Parent = gameClockContent
+
+local weekdays = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
+local function updateGameClock()
+	local clockTime = (tonumber(Lighting:GetAttribute("DayNightClockTime")) or Lighting.ClockTime) % 24
+	local hour24 = math.floor(clockTime)
+	local minute = math.floor((clockTime - hour24) * 60)
+	local period = if hour24 < 12 then "AM" else "PM"
+	local hour12 = hour24 % 12
+	if hour12 == 0 then hour12 = 12 end
+	local dayIndex = math.floor(tonumber(Lighting:GetAttribute("DayNightDayIndex")) or 1)
+	local dayName = weekdays[(dayIndex - 1) % #weekdays + 1]
+	local dayPeriod = if hour24 < 12 then "MORNING" elseif hour24 < 19 then "AFTERNOON" else "NIGHT"
+
+	gameClockText.Text = string.upper(dayName)
+		.. "  ·  " .. string.format("%d:%02d %s", hour12, minute, period)
+		.. "  ·  " .. dayPeriod
+	gameClockIcon.Text = if hour24 < 19 then "☀" else "☾"
+	gameClockIcon.TextColor3 = if hour24 < 12 then Color3.fromRGB(255, 218, 112)
+		elseif hour24 < 19 then Color3.fromRGB(255, 166, 102)
+		else Color3.fromRGB(255, 190, 215)
+end
+
+Lighting:GetAttributeChangedSignal("DayNightClockTime"):Connect(updateGameClock)
+Lighting:GetAttributeChangedSignal("DayNightDayIndex"):Connect(updateGameClock)
+updateGameClock()
 
 local cashPanel = Instance.new("Frame")
 cashPanel.Name = "CashPanel"
@@ -1196,9 +1292,15 @@ local function getCashValue()
 	return 0
 end
 
+local refundOffset = Instance.new("NumberValue")
+refundOffset.Name = "RefundDisplayOffset"
 local function refreshCash()
-	cashText.Text = formatCash(getCashValue())
+	if playerGui:GetAttribute("RefundProcessing") then return end
+	cashText.Text = formatCash((tonumber(getCashValue()) or 0) + math.round(refundOffset.Value))
 end
+playerGui:GetAttributeChangedSignal("RefundProcessing"):Connect(refreshCash)
+refundOffset.Changed:Connect(refreshCash)
+refundOffset.Parent = cashPanel
 
 for _, name in ipairs({"Cash", "Yen", "Money"}) do
 	player:GetAttributeChangedSignal(name):Connect(refreshCash)

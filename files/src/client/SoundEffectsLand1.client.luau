@@ -61,7 +61,7 @@ local SOUND_IDS = {
 	Locked = "rbxassetid://3933383764",
 	PlotClaimed = "rbxassetid://12221990",
 	PlotUnclaimed = "rbxassetid://12221990",
-	DeliveryArrived = "rbxassetid://12221990",
+	DeliveryArrived = "rbxassetid://9125492341", -- Door Chime (SFX)
 	DeliveryComplete = "rbxassetid://101396758527961",
 	SpaceBreak = "rbxassetid://9125869107",
 	SpaceCleanup = "rbxassetid://9114658419",
@@ -72,6 +72,7 @@ local BOOK_PRODUCT_UI_SOUND_IDS = {
 	DeleteWhoosh = "rbxassetid://9126229490",
 	DeleteImpact = SOUND_IDS.ObjectDeleted,
 	Payment = "rbxassetid://101396758527961",
+	OrderAccepted = "rbxassetid://135165335432475",
 	DeliveryArrived = SOUND_IDS.DeliveryArrived,
 }
 
@@ -141,8 +142,23 @@ bookProductUISoundEvent.Event:Connect(function(effectName)
 		task.delay(0.22, function()
 			makeSound("BookProductDeleteBinImpactSound", BOOK_PRODUCT_UI_SOUND_IDS.DeleteImpact, 0.55, SoundService, 1.05)
 		end)
+	elseif effectName == "OrderAccepted" then
+		local sound = makeSound("BookOrderSuccess", BOOK_PRODUCT_UI_SOUND_IDS.OrderAccepted, 0.45, SoundService)
+		task.delay(0.6, function()
+			if sound.Parent and not sound.IsLoaded then
+				sound:Destroy()
+				makeSound("BookOrderSuccessFallback", SOUND_IDS.PlotClaimed, 0.42, SoundService, 1.25)
+			end
+		end)
 	elseif effectName == "Payment" then
 		makeSound("BookProductPaymentSound", BOOK_PRODUCT_UI_SOUND_IDS.Payment, 0.42, SoundService)
+	elseif effectName == "Refund" then
+		-- Descending minor triad, with a slower final coin ring.
+		for index, speed in ipairs({1, 0.794, 0.667}) do
+			task.delay((index - 1) * 0.21, function()
+				makeSound("RefundCoin", BOOK_PRODUCT_UI_SOUND_IDS.Payment, 0.32, SoundService, speed)
+			end)
+		end
 	elseif effectName == "OrderWarning" then
 		makeSound("BookProductOrderWarningSound", SOUND_IDS.Locked, 0.5, SoundService)
 	end
@@ -389,7 +405,8 @@ soundEvent.OnClientEvent:Connect(function(effectName, data)
 	elseif effectName == "PlotUnclaimed" then
 		makeSound("PlotUnclaimSound", soundId, 0.45, SoundService, 0.8)
 	elseif effectName == "DeliveryArrived" then
-		makeSound("BookDeliveryArrivedBellSound", soundId, 0.65, SoundService)
+		-- Ring once when the rider stops outside for a signature.
+		makeSound("BookDeliveryDoorbell", soundId, 0.65, SoundService)
 	elseif effectName == "DeliveryComplete" then
 		makeSound("BookDeliveryCompleteSound", BOOK_PRODUCT_UI_SOUND_IDS.Payment, 0.45, SoundService)
 	else

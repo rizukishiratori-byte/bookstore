@@ -1,4 +1,323 @@
 local BuildMode = {}
+local FloorTiles
+local renderWallGrain, WallPath
+
+local function isWindow(name)
+	return name == "Wooden Grid Door" or name == "Wooden Sliding Glass Window"
+end
+
+local function colorPreview(model, color)
+	local highlight = model:FindFirstChild("BuildPlacementHighlight")
+	if not highlight then
+		highlight = Instance.new("Highlight")
+		highlight.Name = "BuildPlacementHighlight"
+		highlight.Adornee = model
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		highlight.FillTransparency = 0.87
+		highlight.OutlineTransparency = 0.1
+		highlight.Parent = model
+	end
+	highlight.FillColor = color
+	highlight.OutlineColor = color
+end
+
+local function showPlacementState(data, preview, cells, valid)
+	local color = if valid then Color3.fromRGB(72, 255, 120) else Color3.fromRGB(255, 58, 58)
+	if data.FloorBounds then
+		local overlay = data.FloorOverlay
+		if not overlay then
+			overlay = Instance.new("Part")
+			overlay.Name = "FloorPlacementHighlight"
+			overlay.Anchored = true
+			overlay.CanCollide = false
+			overlay.CanQuery = false
+			overlay.CanTouch = false
+			overlay.CastShadow = false
+			overlay.Material = Enum.Material.Neon
+			overlay.Transparency = 0.92
+			data.FloorOverlay = overlay
+		end
+		local b, size = data.FloorBounds, FloorTiles.Size
+		overlay.Size = Vector3.new((b.West + b.East + 1) * size - 0.04, 0.02, (b.North + b.South + 1) * size - 0.04)
+		overlay.Position = data.BoundsCenter + Vector3.new((b.East - b.West) * size / 2,
+			data.BoundsSize.Y / 2 + 0.02, (b.South - b.North) * size / 2)
+		local offsets = data.FloorOffsets
+		local partial = offsets and #offsets < (b.West + b.East + 1) * (b.North + b.South + 1)
+		if partial then
+			overlay.Size = Vector3.new(size - 0.04, 0.02, size - 0.04)
+			overlay.Position = data.BoundsCenter + offsets[1] + Vector3.yAxis * (data.BoundsSize.Y / 2 + 0.02)
+		end
+		overlay.Color = color
+		overlay.Parent = workspace
+		local extras = data.FloorOverlayCopies
+		local count = if partial then #offsets - 1 else 0
+		for i = 1, count do
+			local part = extras[i] or overlay:Clone()
+			extras[i] = part
+			part.Color = color
+			part.Position = overlay.Position + offsets[i + 1] - offsets[1]
+			part.Parent = workspace
+		end
+		for i = #extras, count + 1, -1 do
+			extras[i]:Destroy()
+			extras[i] = nil
+		end
+		return
+	end
+	colorPreview(preview, color)
+	for _, corner in ipairs(data.Corners) do colorPreview(corner, color) end
+	for _, cell in ipairs(cells) do cell.Color = color end
+end
+
+local function updateFloorCopies(data, preview)
+	local copies = data.FloorCopies
+	local offsets = data.FloorOffsets or {Vector3.zero}
+	local pivot = data.FloorOriginPivot or preview:GetPivot()
+	preview:PivotTo(pivot + offsets[1])
+	for i = 1, #offsets - 1 do
+		local offset = offsets[i + 1]
+		local tile = copies[i]
+		if not tile then
+			tile = preview:Clone()
+			tile.Name = "TatamiExtensionPreview"
+			copies[i] = tile
+		end
+		tile:PivotTo(pivot + offset)
+		if not tile.Parent then tile.Parent = workspace end
+	end
+	for i = #copies, #offsets, -1 do
+		copies[i]:Destroy()
+		copies[i] = nil
+	end
+end
+
+local function positionFloorArrow(camera, button, data, sign, angle)
+	local center = data.BoundsCenter
+	local corner = FloorTiles.corner(center, data.FloorBounds, sign)
+	local point = camera:WorldToScreenPoint(corner)
+	local inner = camera:WorldToScreenPoint(corner - sign)
+	local outward = Vector2.new(point.X - inner.X, point.Y - inner.Y)
+	if outward.Magnitude < 0.01 then outward = Vector2.new(sign.X, sign.Z) end
+	outward = outward.Unit
+	local viewport = camera.ViewportSize
+	button.Visible = point.Z > 0
+	button.Position = UDim2.fromOffset(
+		math.clamp(point.X + outward.X * 32, 24, math.max(24, viewport.X - 24)),
+		math.clamp(point.Y + outward.Y * 32, 24, math.max(24, viewport.Y - 60))
+	)
+	button.Rotation = math.deg(math.atan2(outward.Y, outward.X)) - angle
+end
+
+local function resizeFloor(data, sign, initial, dx, dz)
+	local xKey = if sign.X < 0 then "West" else "East"
+	local zKey = if sign.Z < 0 then "North" else "South"
+	local bounds = table.clone(initial)
+	local xGoal = math.max(0, initial[xKey] + dx)
+	local zGoal = math.max(0, initial[zKey] + dz)
+	bounds[xKey] = math.min(initial[xKey], xGoal)
+	bounds[zKey] = math.min(initial[zKey], zGoal)
+	-- Grow each edge independently so one blocked edge doesn't stop the other.
+	for _, key in ipairs({xKey, zKey}) do
+		local goal = if key == xKey then xGoal else zGoal
+		local low, high = bounds[key], goal
+		while low < high do
+			local mid = math.ceil((low + high) / 2)
+			bounds[key] = mid
+			if FloorTiles.fits(data.BoundsCenter, bounds, data.GroundFloors) then
+				low = mid
+			else
+				high = mid - 1
+			end
+		end
+		bounds[key] = low
+	end
+	if bounds[xKey] == data.FloorBounds[xKey] and bounds[zKey] == data.FloorBounds[zKey] then return false end
+	data.FloorBounds = bounds
+	return true
+end
+
+local function dragFloorCorner(data, drag, position, camera)
+	local delta = Vector2.new(position.X, position.Y) - drag.Start
+	if not drag.Moved and delta.Magnitude < 7 then return false end
+	drag.Moved = true
+	local screen = drag.ScreenTip + delta
+	local ray = camera:ScreenPointToRay(screen.X, screen.Y)
+	if math.abs(ray.Direction.Y) < 0.001 then return false end
+	local distance = (drag.Corner.Y - ray.Origin.Y) / ray.Direction.Y
+	if distance <= 0 then return false end
+	local offset = ray.Origin + ray.Direction * distance - drag.Corner
+	return resizeFloor(data, drag.Sign, drag.Initial,
+		math.round(offset.X * drag.Sign.X / FloorTiles.Size), math.round(offset.Z * drag.Sign.Z / FloorTiles.Size))
+end
+
+local function loadWallHelpers()
+	if renderWallGrain and WallPath then return true end
+	local storage = game:GetService("ReplicatedStorage")
+	local grain = storage:FindFirstChild("BuildWallGrain")
+	local path = storage:FindFirstChild("BuildWallPath")
+	if not grain or not path then return false end
+	renderWallGrain = require(grain)
+	WallPath = require(path)
+	return true
+end
+
+local function wallFloorAt(data, point)
+	for _, floor in ipairs(data.GroundFloors) do
+		local p = floor.CFrame:PointToObjectSpace(point)
+		if math.abs(p.X) <= floor.Size.X / 2 + 0.001 and math.abs(p.Z) <= floor.Size.Z / 2 + 0.001 then
+			return true
+		end
+	end
+	return false
+end
+
+local function getWallPath(data)
+	local frame = CFrame.new(data.BoundsCenter) * CFrame.Angles(0, data.RotationY, 0) * data.SourceBoundsRotation
+	return WallPath.build(frame, data.WallLength, data.WallBefore, data.WallAfter, data.Turns,
+		function(point) return wallFloorAt(data, point) end,
+		data.PlacementArea:FindFirstChild("PlacedFurniture"), data.MovingModel, data.BoundsCenter.Y - data.BoundsSize.Y / 2)
+end
+
+-- Track the grabbed end even when the pointer leaves the button or turns a corner.
+local function dragWallEnd(data, drag, position, camera, step)
+	local delta = Vector2.new(position.X, position.Y) - drag.Start
+	if not drag.Moved and delta.Magnitude < 7 then return false end
+	drag.Moved = true
+	local target = drag.ScreenTip + delta
+	local key = drag.Key
+	local countKey = "Wall" .. key
+	local path = data.Path
+	local changed = false
+	-- Each accepted step must bring the projected tip closer to the pointer.
+	-- Refresh the wood grain only once even when a fast swipe crosses many cells.
+	for _ = 1, 64 do
+		local tip = path.Tips[key]
+		local screen = camera:WorldToScreenPoint(tip.Point)
+		if screen.Z <= 0 then break end
+		local origin = Vector2.new(screen.X, screen.Y)
+		local difference = target - origin
+		local steps = data.Turns[key] or ""
+		local count = data[countKey] or 0
+		local best, bestGain = nil, 0
+		local function consider(code, direction)
+			local point = tip.Point + direction * step
+			if not wallFloorAt(data, point) then return end
+			local projected = camera:WorldToScreenPoint(point)
+			if projected.Z <= 0 then return end
+			local offset = Vector2.new(projected.X, projected.Y) - origin
+			local gain = difference:Dot(offset) - 0.6 * offset:Dot(offset)
+			if gain > bestGain then
+				best, bestGain = code, gain
+			end
+		end
+		if drag.Choice then
+			consider(drag.Choice, Vector3.yAxis:Cross(tip.Direction) * (if drag.Choice == "L" then 1 else -1))
+		else
+			if count > 0 or #steps > 0 then
+				consider("Back", -tip.Direction)
+			elseif data.WallLength == 4 and not data.MovingModel and not data.PreviewDoorAnchor then
+				consider("Shrink", -tip.Direction)
+			end
+			if wallFloorAt(data, tip.Point + tip.Direction * step) then
+				consider("S", tip.Direction)
+			else
+				local left = Vector3.yAxis:Cross(tip.Direction)
+				consider("L", left)
+				consider("R", -left)
+			end
+		end
+		if not best then break end
+		local oldCenter, oldLength = data.BoundsCenter, data.WallLength
+		if best == "Shrink" then
+			-- Keep the opposite end fixed while shortening the starter panel.
+			data.BoundsCenter -= tip.Direction * (step / 2)
+			data.WallLength = step
+		elseif best == "Back" then
+			if #steps > 0 then
+				data.Turns[key] = steps:sub(1, -2)
+			else
+				data[countKey] = count - 1
+			end
+		elseif best == "S" and #steps == 0 then
+			data[countKey] = count + 1
+		else
+			data.Turns[key] = steps .. best
+		end
+		local candidate, reason = getWallPath(data)
+		if not candidate or reason then
+			data[countKey], data.Turns[key] = count, steps
+			data.BoundsCenter, data.WallLength = oldCenter, oldLength
+			break
+		end
+		path = candidate
+		changed = true
+		drag.Choice = nil
+		data.TurnChoice = nil
+	end
+	return changed
+end
+
+local function updateCorners(data, tint)
+	local corners = data.Corners
+	for i = 2, #data.Path.Runs do
+		local run = data.Path.Runs[i]
+		local model = corners[i - 1]
+		if not model then
+			model = data.WallTemplate:Clone()
+			model.Name = "WallCornerPreview"
+			for _, part in ipairs(model:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.Anchored = true
+					part.CanCollide = false
+					part.CanTouch = false
+					part.CanQuery = false
+				elseif part:IsA("BillboardGui") then
+					part:Destroy()
+				end
+			end
+			model.Parent = workspace
+			corners[i - 1] = model
+		end
+		local plank = model:FindFirstChildWhichIsA("BasePart", true)
+		local frame = CFrame.new(model:GetBoundingBox().Position) * plank.CFrame.Rotation
+		local relative = frame:ToObjectSpace(model:GetPivot())
+		for _, part in ipairs(model:GetChildren()) do
+			if part:IsA("BasePart") then
+				local color = part:GetAttribute("WallBaseColor") or part.Color
+				part.Color = Color3.new(color.R * tint.R, color.G * tint.G, color.B * tint.B)
+				if part.Size.X ~= run.Length then
+					part.Size = Vector3.new(run.Length, part.Size.Y, part.Size.Z)
+					renderWallGrain(part)
+				end
+			end
+		end
+		model:PivotTo(CFrame.new(run.Center) * CFrame.Angles(0, data.RotationY + run.Yaw, 0)
+			* data.SourceBoundsRotation * relative)
+	end
+	for i = #corners, #data.Path.Runs, -1 do
+		corners[i]:Destroy()
+		corners[i] = nil
+	end
+end
+
+local function wallArrowPosition(camera, button, tip, turn, leftButton)
+	local direction = tip.Direction
+	if turn then
+		direction = Vector3.yAxis:Cross(direction) * (if turn == "L" then 1 else -1)
+	end
+	local point = camera:WorldToScreenPoint(tip.Point)
+	local screen = camera:WorldToScreenPoint(tip.Point + direction) - point
+	local unit = Vector2.new(screen.X, screen.Y)
+	if unit.Magnitude < 0.01 then unit = Vector2.new(if leftButton then -1 else 1, 0) end
+	unit = unit.Unit
+	local viewport = camera.ViewportSize
+	local x = math.clamp(point.X + unit.X * 40, 24, math.max(24, viewport.X - 24))
+	local y = math.clamp(point.Y + unit.Y * 40, 24, math.max(24, viewport.Y - 60))
+	button.Position = UDim2.fromOffset(x, y)
+	button.Rotation = math.deg(math.atan2(unit.Y, unit.X)) + (if leftButton then 180 else 0)
+	button.Visible = point.Z > 0
+end
+
 
 function BuildMode.init(context)
 	local player = context.player
@@ -961,7 +1280,7 @@ function BuildMode.init(context)
 	end
 	local function getPlacementBoundsSize(itemName, boundsSize)
 		if itemName == "Sitting Cushion" then
-			return Vector3.new(4, boundsSize.Y, 2)
+			return Vector3.new(2, boundsSize.Y, 2)
 		elseif itemName == "Checkout Counter" then
 			-- One 2-stud row on each side plus the counter's two depth rows.
 			return Vector3.new(6, boundsSize.Y, 8)
@@ -975,12 +1294,16 @@ function BuildMode.init(context)
 		return boundsSize
 	end
 	local function getPlacementFootprint(itemName, placementRotation, placementBoundsSize)
+		if itemName == "Sitting Cushion" then
+			return 2, 2
+		end
 		if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then
+			-- Only the wall centerline needs floor support, including at plot edges.
 			local widthAxis = placementRotation.RightVector
 			if math.abs(widthAxis.X) >= math.abs(widthAxis.Z) then
-				return placementBoundsSize.X, placementBoundsSize.Z
+				return placementBoundsSize.X, 0
 			end
-			return placementBoundsSize.Z, placementBoundsSize.X
+			return 0, placementBoundsSize.X
 		end
 		local footprintX = math.abs(placementRotation.RightVector.X) * placementBoundsSize.X
 			+ math.abs(placementRotation.LookVector.X) * placementBoundsSize.Z
@@ -1014,20 +1337,25 @@ function BuildMode.init(context)
 		end
 		return math.clamp(best, -halfRange, halfRange)
 	end
-	local function getTallWallGridEndOffset(itemName, rotationY, boundsRotation)
-		if itemName ~= "Wooden Tall Wall" and itemName ~= "Wooden Short Wall" then
-			return Vector3.zero
-		end
-		local widthAxis = (CFrame.Angles(0, rotationY, 0) * boundsRotation).RightVector
-		return Vector3.new(widthAxis.X, 0, widthAxis.Z) * 2
-	end
 	local function isWallBuildItem(itemName)
 		return itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall"
 	end
-	local function isPositionOnBuildFloor(floorPart, position, _allowOuterWallBuildGrid)
+	local function stackingShelf(itemName, surface)
+		return surface.Name == "Top" and (itemName == "Single Wooden Shelf" or itemName == "Double Wooden Shelf")
+	end
+	local function snapOnSurface(data, surface, hit, width, depth)
+		if stackingShelf(data.ItemName, surface) then
+			-- Shelf boards run along local Z even after rotating the lower shelf.
+			local limit = math.max(0, (surface.Size.Z - data.PlacementBoundsSize.Z) / 2)
+			return 0, math.clamp(math.round(hit.Z), -limit, limit)
+		end
+		return snapTableCoordinate(hit.X, surface.Size.X, width), snapTableCoordinate(hit.Z, surface.Size.Z, depth)
+	end
+	local function isPositionOnBuildFloor(floorPart, position, isWall)
 		local localPosition = floorPart.CFrame:PointToObjectSpace(position)
-		return math.abs(localPosition.X) <= floorPart.Size.X / 2
-			and math.abs(localPosition.Z) <= floorPart.Size.Z / 2
+		local tolerance = if isWall or floorPart.Name == "Top" then 0.001 else 0
+		return math.abs(localPosition.X) <= floorPart.Size.X / 2 + tolerance
+			and math.abs(localPosition.Z) <= floorPart.Size.Z / 2 + tolerance
 	end
 	local function getGroundFloorBounds(groundFloors, fallbackFloor, _allowOuterWallBuildGrid)
 		local minX, maxX = math.huge, -math.huge
@@ -1112,7 +1440,7 @@ function BuildMode.init(context)
 	local function makeShelfControl(name, label, x, width, color)
 		local button = Instance.new("TextButton")
 		button.Name = name
-		button.Position = UDim2.fromOffset(x, 56)
+		button.Position = UDim2.new(0, x, 1, -50)
 		button.Size = UDim2.fromOffset(width, 42)
 		button.BackgroundColor3 = color
 		button.BorderSizePixel = 0
@@ -1157,7 +1485,7 @@ function BuildMode.init(context)
 		["Lantern"] = true,
 	}
 	local function shouldColorObjectPart(itemName, part)
-		if itemName == "Sitting Cushion" then
+		if itemName == "Sitting Cushion" or part:GetAttribute("IsPlacedShelfBook") or part:GetAttribute("IsTableBook") then
 			return false
 		end
 		return not woodOnlyColorItems[itemName] or part.Material == Enum.Material.Wood
@@ -1171,6 +1499,43 @@ function BuildMode.init(context)
 	objectColorSelector.BackgroundTransparency = 1
 	objectColorSelector.ZIndex = 41
 	objectColorSelector.Parent = shelfControls
+	local applyAll = Instance.new("TextButton")
+	applyAll.Name = "ApplyColorToAll"
+	applyAll.Position = UDim2.fromOffset(0, 42)
+	applyAll.Size = UDim2.fromOffset(264, 36)
+	applyAll.BackgroundTransparency = 1
+	applyAll.Text = "Apply to All"
+	applyAll.Font = Enum.Font.GothamBold
+	applyAll.TextSize = 15
+	applyAll.TextColor3 = Color3.fromRGB(119, 45, 83)
+	applyAll.ZIndex = 42
+	applyAll.Parent = objectColorSelector
+	do
+		local box = Instance.new("TextLabel")
+		box.Position = UDim2.fromOffset(46, 8)
+		box.Size = UDim2.fromOffset(20, 20)
+		box.Font = Enum.Font.GothamBold
+		box.TextSize = 17
+		box.TextColor3 = Color3.new(1, 1, 1)
+		box.ZIndex = 43
+		box.Parent = applyAll
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+		local outline = Instance.new("UIStroke", box)
+		outline.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		outline.Color = Color3.fromRGB(217, 89, 145)
+		local function refreshCheck()
+			local checked = applyAll:GetAttribute("Checked") == true
+			box.Text = if checked then "✓" else ""
+			box.BackgroundColor3 = if checked then Color3.fromRGB(217, 89, 145) else Color3.new(1, 1, 1)
+		end
+		applyAll:GetAttributeChangedSignal("Checked"):Connect(refreshCheck)
+		applyAll.Activated:Connect(function()
+			if selectedShelfPlacementData and not selectedShelfPlacementData.Placing then
+				applyAll:SetAttribute("Checked", not applyAll:GetAttribute("Checked"))
+			end
+		end)
+		refreshCheck()
+	end
 	local colorSelectorTitle = Instance.new("TextLabel")
 	colorSelectorTitle.Name = "ColorLabel"
 	colorSelectorTitle.Size = UDim2.fromOffset(58, 40)
@@ -1225,6 +1590,12 @@ function BuildMode.init(context)
 							originalColor.B * tint.B
 						)
 					end
+				end
+				if data.Path then updateCorners(data, objectColorTints[index]) end
+				if data.FloorCopies then
+					for _, tile in ipairs(data.FloorCopies) do tile:Destroy() end
+					table.clear(data.FloorCopies)
+					updateFloorCopies(data, selectedShelfPreview)
 				end
 			end
 		end)
@@ -1440,8 +1811,8 @@ function BuildMode.init(context)
 					end
 				end
 				local isOpen = placedSuccessfully and data ~= nil and (
-					(data.ItemName ~= "Wooden Door" and data.BoundTallWall ~= nil
-						and panel == data.BoundTallWall:FindFirstChild("WindowOpeningPanel", true))
+					(isWindow(data.ItemName) and table.find(data.WindowWalls, panel.Parent) ~= nil
+						and panel.Name == "WindowOpeningPanel")
 					or isDoorOpeningPanel
 				)
 				if placedSuccessfully then
@@ -1517,12 +1888,29 @@ function BuildMode.init(context)
 		local data = selectedShelfPlacementData
 		restorePreviewWallPanels(placedSuccessfully == true)
 		if data and data.HiddenOriginalParts then
+			for light, enabled in pairs(data.HiddenLampLights or {}) do
+				if light.Parent then light.Enabled = enabled end
+			end
 			for part, transparency in pairs(data.HiddenOriginalParts) do
 				if part.Parent then
 					part.LocalTransparencyModifier = transparency
 				end
 			end
 		end
+		if data and data.Corners then
+			for _, corner in ipairs(data.Corners) do corner:Destroy() end
+		end
+		if data and data.FloorOverlay then data.FloorOverlay:Destroy() end
+		if data and data.FloorOverlayCopies then
+			for _, part in ipairs(data.FloorOverlayCopies) do part:Destroy() end
+		end
+		if data and data.FloorCopies then
+			for _, tile in ipairs(data.FloorCopies) do tile:Destroy() end
+		end
+		shelfMoveUpButton.Rotation = 0
+		shelfMoveDownButton.Rotation = 0
+		shelfMoveLeftButton.Rotation = 0
+		shelfMoveRightButton.Rotation = 0
 		if selectedShelfPreview then
 			selectedShelfPreview:Destroy()
 			selectedShelfPreview = nil
@@ -1576,6 +1964,13 @@ function BuildMode.init(context)
 	updateShelfGridVisibility()
 
 	local updateShelfArrowPositions
+	-- Keep the original section as the anchor when extending either end.
+	local function wallRun(data)
+		local before, after = data.WallBefore or 0, data.WallAfter or 0
+		local axis = (CFrame.Angles(0, data.RotationY, 0) * data.SourceBoundsRotation).RightVector
+		local offset = (after - before) * buildGridCellSize / 2
+		return axis, data.BoundsCenter + axis * offset, data.WallLength + (before + after) * buildGridCellSize
+	end
 	local function refreshSelectedShelfPreviewCore()
 		local data = selectedShelfPlacementData
 		if not selectedShelfPreview or not data then
@@ -1583,30 +1978,37 @@ function BuildMode.init(context)
 		end
 		local centerCFrame = CFrame.new(data.BoundsCenter) * CFrame.Angles(0, data.RotationY, 0)
 		local targetBoundsCFrame = centerCFrame * data.SourceBoundsRotation
-		selectedShelfPreview:PivotTo(targetBoundsCFrame * data.BoundsRelativeToPivot:Inverse())
-		if data.ItemName == "Sitting Cushion" then
-			local lowestPartY = math.huge
-			for _, descendant in ipairs(selectedShelfPreview:GetDescendants()) do
-				if descendant:IsA("BasePart") and not descendant:IsA("Seat")
-					and descendant.Name ~= "SittingCushionPlacementFootprint" then
-					local halfSize = descendant.Size / 2
-					local verticalExtent = math.abs(descendant.CFrame.RightVector.Y) * halfSize.X
-						+ math.abs(descendant.CFrame.UpVector.Y) * halfSize.Y
-						+ math.abs(descendant.CFrame.LookVector.Y) * halfSize.Z
-					lowestPartY = math.min(lowestPartY, descendant.Position.Y - verticalExtent)
-				end
+		local seatBlocked = false
+		if data.ItemName == "Wooden Chair" or data.ItemName == "Sitting Cushion" then
+			local helper = ReplicatedStorage:FindFirstChild("BuildChairAlignment")
+			if helper then
+				local center = require(helper)(data.PlacementArea:FindFirstChild("PlacedFurniture"),
+					data.MovingModel, targetBoundsCFrame.Position, data.ItemName)
+				targetBoundsCFrame = CFrame.new(center) * targetBoundsCFrame.Rotation
 			end
-			if lowestPartY < math.huge then
-				local floorTopY = data.FloorPart.Position.Y + data.FloorPart.Size.Y / 2
-				local floorAdjustment = floorTopY - lowestPartY
-				if math.abs(floorAdjustment) > 0.001 then
-					local correction = Vector3.new(0, floorAdjustment, 0)
-					selectedShelfPreview:PivotTo(selectedShelfPreview:GetPivot() + correction)
-					targetBoundsCFrame += correction
-					data.BoundsCenter += correction
+		end
+		if data.ItemName == "Sitting Cushion" or data.ItemName == "Wooden Chair" then
+			local helper = ReplicatedStorage:FindFirstChild("BuildSeatPlacement")
+			if helper then
+				local snap
+				snap, seatBlocked = require(helper)(data.PlacementArea:FindFirstChild("PlacedFurniture"),
+					data.ItemName, data.MovingModel, data.BoundsCenter, targetBoundsCFrame, data.PlacementBoundsSize,
+					data.SourceBoundsRotation, data.FloorPart.Position.Y + data.FloorPart.Size.Y / 2, data.GridOriginX, data.GridOriginZ,
+					selectedShelfPreview)
+				if snap then targetBoundsCFrame = snap.Target end
+			end
+		end
+		if isWallBuildItem(data.ItemName) then
+			local _, center, length = wallRun(data)
+			targetBoundsCFrame = CFrame.new(center) * targetBoundsCFrame.Rotation
+			for part in pairs(data.PreviewOriginalColors) do
+				if part.Size.X ~= length then
+					part.Size = Vector3.new(length, part.Size.Y, part.Size.Z)
+					renderWallGrain(part)
 				end
 			end
 		end
+		selectedShelfPreview:PivotTo(targetBoundsCFrame * data.BoundsRelativeToPivot:Inverse())
 		if not selectedShelfDragHitbox then
 			selectedShelfDragHitbox = Instance.new("Part")
 			selectedShelfDragHitbox.Name = "SingleShelfDragHitbox"
@@ -1618,15 +2020,29 @@ function BuildMode.init(context)
 			selectedShelfDragHitbox.Parent = Workspace
 		end
 		local placementBoundsSize = getPlacementBoundsSize(data.ItemName, data.BoundsSize)
+		if isWallBuildItem(data.ItemName) then
+			local _, _, length = wallRun(data)
+			placementBoundsSize = Vector3.new(length, placementBoundsSize.Y, placementBoundsSize.Z)
+		end
 		selectedShelfDragHitbox.Size = placementBoundsSize
 		local placementCheckCFrame = targetBoundsCFrame
 		selectedShelfDragHitbox.CFrame = placementCheckCFrame
+		if data.FloorBounds then
+			local available, _, offsets = FloorTiles.available(data.BoundsCenter, data.FloorBounds, data.GroundFloors,
+				data.PlacementArea:FindFirstChild("PlacedFurniture"), data.MovingModel)
+			data.FloorOffsets = offsets
+			data.FloorOriginPivot = selectedShelfPreview:GetPivot()
+			updateFloorCopies(data, selectedShelfPreview)
+			showPlacementState(data, selectedShelfPreview, selectedShelfGridCells, available and not data.OutsideFloor)
+			if updateShelfArrowPositions then updateShelfArrowPositions() end
+			return
+		end
 
 		local footprintX, footprintZ = getPlacementFootprint(data.ItemName, targetBoundsCFrame, placementBoundsSize)
 		local overlapParams = OverlapParams.new()
 		overlapParams.FilterType = Enum.RaycastFilterType.Include
 		local overlapArea = data.PlacementArea
-		if overlapArea and overlapArea.Name == "Furnitures" then
+		if overlapArea and (overlapArea.Name == "Furnitures" or overlapArea.Name == "Book Products Area") then
 			-- Furniture area display models are examples, not placement obstructions.
 			overlapArea = overlapArea:FindFirstChild("PlacedFurniture")
 		end
@@ -1637,37 +2053,38 @@ function BuildMode.init(context)
 			math.max(0.01, data.BoundsSize.Y - 0.04),
 			math.max(0.01, placementBoundsSize.Z - 0.04)
 		)
-		local isSafePlacement = true
+		local isSafePlacement = not seatBlocked
 		local isWallItem = data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall"
-		if isWallItem and data.PlacementArea then
-			local placedFurniture = data.PlacementArea:FindFirstChild("PlacedFurniture")
-			if placedFurniture then
-				local targetBaseY = data.BoundsCenter.Y - data.BoundsSize.Y / 2
-				for _, candidate in ipairs(placedFurniture:GetChildren()) do
-					local isWall = candidate:IsA("Model")
-						and (candidate.Name == "Wooden Tall Wall" or candidate.Name == "Wooden Short Wall")
-					if isWall and candidate ~= data.MovingModel then
-						local candidateCFrame, candidateSize = candidate:GetBoundingBox()
-						local candidateBaseY = candidateCFrame.Position.Y - candidateSize.Y / 2
-						local samePosition = (Vector2.new(candidateCFrame.Position.X, candidateCFrame.Position.Z)
-							- Vector2.new(data.BoundsCenter.X, data.BoundsCenter.Z)).Magnitude <= 0.1
-							and math.abs(candidateBaseY - targetBaseY) <= 0.1
-						if samePosition then
-							isSafePlacement = false
-							break
-						end
-					end
-				end
-			end
+		if isWallItem then
+			local reason
+			data.Path, reason = getWallPath(data)
+			isSafePlacement = data.Path ~= nil and reason == nil
+			if data.Path then updateCorners(data, objectColorTints[data.ColorIndex]) end
 		end
 		local coverageSurfaces = if data.SupportTableTop then {data.SupportTableTop} else data.GroundFloors or data.Floors
-		for _, corner in ipairs({
+		local samples = {
 			Vector2.new(-footprintX / 2, -footprintZ / 2),
 			Vector2.new(-footprintX / 2, footprintZ / 2),
 			Vector2.new(footprintX / 2, -footprintZ / 2),
 			Vector2.new(footprintX / 2, footprintZ / 2),
-		}) do
-			local cornerPosition = Vector3.new(data.BoundsCenter.X + corner.X, data.BoundsCenter.Y, data.BoundsCenter.Z + corner.Y)
+		}
+		local attached = data.BoundTallWall ~= nil and (isWindow(data.ItemName) or data.ItemName == "Wooden Door")
+		if isWallItem or attached then table.clear(samples) end
+		if attached then
+			local window = isWindow(data.ItemName)
+			local supports, center = WallPath.openingWalls(data.PlacementArea:FindFirstChild("PlacedFurniture"),
+				data.BoundTallWall, if window then data.OriginalWindowWalls else data.OriginalDoorWalls, data.BoundsCenter, window)
+			isSafePlacement = supports ~= nil and math.abs(center.X - data.BoundsCenter.X) < 0.1
+				and math.abs(center.Z - data.BoundsCenter.Z) < 0.1
+		elseif isWindow(data.ItemName) then
+			isSafePlacement = false
+		end
+		if data.IncompleteDoorWall or data.OutsideFloor or (data.ItemName == "Ceiling Light" and data.SupportTableTop)
+			or (isWallItem and data.MovingModel and data.WallLength == 2 and data.MovingModel:GetAttribute("HasWindow")) then
+			isSafePlacement = false
+		end
+		for _, corner in ipairs(samples) do
+			local cornerPosition = targetBoundsCFrame.Position + Vector3.new(corner.X, 0, corner.Y)
 			local covered = false
 			for _, floorPart in ipairs(coverageSurfaces) do
 				if isPositionOnBuildFloor(floorPart, cornerPosition, isWallBuildItem(data.ItemName)) then
@@ -1682,7 +2099,7 @@ function BuildMode.init(context)
 		end
 		-- Floor coverings can sit underneath furniture, so only enforce object
 		-- overlap rules for other build items.
-		local allowsObjectOverlap = data.ItemName == "Tatami Floor"
+		local allowsObjectOverlap = attached or data.ItemName == "Tatami Floor"
 			or data.ItemName == "Wooden Grid Door" or data.ItemName == "Wooden Sliding Glass Window"
 			or isWallItem
 		if overlapArea and not allowsObjectOverlap and isSafePlacement then
@@ -1691,7 +2108,6 @@ function BuildMode.init(context)
 				local partOfSittingCushion = data.ItemName == "Small Table" and part:FindFirstAncestor("Sitting Cushion") ~= nil
 				local partOfChairTablePair = (data.ItemName == "Square Wooden Table" and part:FindFirstAncestor("Wooden Chair") ~= nil)
 					or (data.ItemName == "Wooden Chair" and part:FindFirstAncestor("Square Wooden Table") ~= nil)
-				local isWoodWallPlacement = data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall"
 				local partOfWoodWall = part:FindFirstAncestor("Wooden Tall Wall") ~= nil
 					or part:FindFirstAncestor("Wooden Short Wall") ~= nil
 				local partOfBoundDoorWall = false
@@ -1715,10 +2131,13 @@ function BuildMode.init(context)
 					and (part.Name == "PlotWallBarrier" or part.Name == "PlotLowWallCourse"
 						or part.Name == "PlotLowWallJoint" or part.Name == "PlotWallJoint"
 						or part.Name == "PlotGateBarrier")
-				local isThinPlotDivider = isPlotBoundaryPart and (part.Size.X <= 0.11 or part.Size.Z <= 0.11)
-				local plotBoundaryOverlapAllowed = isPlotBoundaryPart and (isWallItem or isThinPlotDivider)
-				local wallOverlapAllowed = partOfWoodWall and data.ItemName ~= "Checkout Counter"
+				local besideWall = (partOfWoodWall or isPlotBoundaryPart) and loadWallHelpers()
+					and WallPath.beside(part, placementCheckCFrame, placementBoundsSize, data.ItemName)
+				local plotBoundaryOverlapAllowed = isPlotBoundaryPart and (besideWall or part.Size.X <= 0.11 or part.Size.Z <= 0.11)
+				local wallOverlapAllowed = partOfWoodWall and (besideWall or (data.ItemName ~= "Checkout Counter"
+					and (data.ItemName ~= "Wooden Door" or not part:FindFirstAncestor("Wooden Tall Wall"))))
 				local partOfMovingModel = data.MovingModel ~= nil and part:IsDescendantOf(data.MovingModel)
+				if data.CarriedLamps and data.CarriedLamps[part:FindFirstAncestor("Table Lamp")] then continue end
 				if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfBoundDoorWall and not partOfWindow and not partOfDoor and not partOfTatamiFloor and not plotBoundaryOverlapAllowed
 					and part.Name ~= "GrayFloor" and part.Name ~= "SquareFloor"
 					and part.Name ~= "BuildGridLine" and part.Name ~= "FurnitureGridLine" then
@@ -1728,17 +2147,33 @@ function BuildMode.init(context)
 			end
 		end
 
+		if isSafePlacement and (data.ItemName == "Computer Table" or data.ItemName == "Checkout Counter"
+			or data.ItemName == "Small Table" or data.ItemName == "Square Wooden Table") then
+			local helper = ReplicatedStorage:FindFirstChild("BuildSeatPlacement")
+			if helper then
+				local floorY = data.FloorPart.Position.Y + data.FloorPart.Size.Y / 2
+				if data.SupportTableTop then
+					local highest = -math.huge
+					for _, floor in ipairs(data.GroundFloors) do
+						if isPositionOnBuildFloor(floor, data.BoundsCenter, false) then
+							highest = math.max(highest, floor.Position.Y + floor.Size.Y / 2)
+						end
+					end
+					if highest > -math.huge then floorY = highest end
+				end
+				local _, blocked = require(helper)(data.PlacementArea:FindFirstChild("PlacedFurniture"),
+					data.ItemName, data.MovingModel, data.BoundsCenter, targetBoundsCFrame,
+					placementBoundsSize, data.SourceBoundsRotation, floorY, data.GridOriginX, data.GridOriginZ)
+				if blocked then isSafePlacement = false end
+			end
+		end
 		local cellSize = 2
 		local columns, rows
 		if data.ItemName == "Checkout Counter" then
 			columns = math.max(1, math.ceil(footprintX / cellSize - 0.001))
 			rows = math.max(1, math.ceil(footprintZ / cellSize - 0.001))
-		elseif data.ItemName == "Sitting Cushion" then
-			-- Rotate the two-cell footprint with the cushion.
-			local quarterTurned = math.abs(math.sin(data.RotationY)) > 0.5
-			columns, rows = if quarterTurned then 1 else 2, if quarterTurned then 2 else 1
-		elseif data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall" then
-			columns, rows = 2, 2
+		elseif isWallItem then
+			columns, rows = if data.Path then #data.Path.Runs else 1, 1
 		elseif data.ItemName == "Single Wooden Shelf" or data.ItemName == "Double Wooden Shelf" then
 			columns = math.round(footprintX / cellSize)
 			rows = math.round(footprintZ / cellSize)
@@ -1746,7 +2181,7 @@ function BuildMode.init(context)
 			columns = math.max(1, math.ceil(footprintX / cellSize - 0.001))
 			rows = math.max(1, math.ceil(footprintZ / cellSize - 0.001))
 		end
-		local requiredCells = if data.ItemName == "Tatami Floor" then 0 else columns * rows
+		local requiredCells = columns * rows
 		while #selectedShelfGridCells < requiredCells do
 			local cell = Instance.new("Part")
 			cell.Name = "SingleShelfPlacementGridCell"
@@ -1764,7 +2199,7 @@ function BuildMode.init(context)
 			selectedShelfGridCells[index]:Destroy()
 			selectedShelfGridCells[index] = nil
 		end
-		local gridColor = isSafePlacement and Color3.fromRGB(72, 255, 120) or Color3.fromRGB(255, 58, 58)
+		showPlacementState(data, selectedShelfPreview, selectedShelfGridCells, isSafePlacement)
 		local floorTopY = data.FloorPart.Position.Y + data.FloorPart.Size.Y / 2
 		local isWoodenShelf = data.ItemName == "Single Wooden Shelf" or data.ItemName == "Double Wooden Shelf"
 		local highlightHeight = if isWoodenShelf then 0.06 else 0.22
@@ -1773,11 +2208,17 @@ function BuildMode.init(context)
 			for row = 1, rows do
 				cellIndex += 1
 				local cell = selectedShelfGridCells[cellIndex]
-				cell.Color = gridColor
+				if isWallItem and data.Path then
+					local run = data.Path.Runs[cellIndex]
+					cell.Size = Vector3.new(math.max(0.24, math.abs(run.Axis.X) * run.Length), 0.035,
+						math.max(0.24, math.abs(run.Axis.Z) * run.Length))
+					cell.Position = Vector3.new(run.Center.X, floorTopY + highlightHeight, run.Center.Z)
+					continue
+				end
 				cell.Position = Vector3.new(
-					data.BoundsCenter.X + (column - (columns + 1) / 2) * cellSize,
+					targetBoundsCFrame.Position.X + (column - (columns + 1) / 2) * cellSize,
 					floorTopY + highlightHeight,
-					data.BoundsCenter.Z + (row - (rows + 1) / 2) * cellSize
+					targetBoundsCFrame.Position.Z + (row - (rows + 1) / 2) * cellSize
 				)
 			end
 		end
@@ -1797,6 +2238,7 @@ function BuildMode.init(context)
 			return
 		end
 
+		showPlacementState(data, selectedShelfPreview, selectedShelfGridCells, false)
 		local centerCFrame = CFrame.new(data.BoundsCenter) * CFrame.Angles(0, data.RotationY, 0)
 		local targetBoundsCFrame = centerCFrame * data.SourceBoundsRotation
 		selectedShelfPreview:PivotTo(targetBoundsCFrame * data.BoundsRelativeToPivot:Inverse())
@@ -1812,6 +2254,18 @@ function BuildMode.init(context)
 	end
 
 	local function spawnSelectedShelfPreview(itemName, existingModel)
+		if itemName == "Tatami Floor" and not FloorTiles then
+			local module = ReplicatedStorage:FindFirstChild("BuildFloorTiles")
+			if not module then
+				showPlacementFeedback("Floor tools are still loading. Try again shortly.")
+				return
+			end
+			FloorTiles = require(module)
+		end
+		if (isWallBuildItem(itemName) or itemName == "Wooden Door" or isWindow(itemName)) and not loadWallHelpers() then
+			showPlacementFeedback("Wall tools are still loading. Try again shortly.")
+			return
+		end
 		local character = player.Character or player.CharacterAdded:Wait()
 		local rootPart = character:FindFirstChild("HumanoidRootPart") or character:WaitForChild("HumanoidRootPart", 5)
 		local previewModels = ReplicatedStorage:FindFirstChild("ShelfPreviewModels")
@@ -1860,43 +2314,31 @@ function BuildMode.init(context)
 		end
 
 		local sourceBoundsCFrame, boundsSize = shelfSource:GetBoundingBox()
+		if isWallBuildItem(itemName) then
+			local plank = shelfSource:FindFirstChildWhichIsA("BasePart", true)
+			sourceBoundsCFrame = CFrame.new(sourceBoundsCFrame.Position) * plank.CFrame.Rotation
+		end
 		local placementBoundsSize = getPlacementBoundsSize(itemName, boundsSize)
 		local boundsRelativeToPivot = shelfSource:GetPivot():ToObjectSpace(sourceBoundsCFrame)
 		local isWoodenWall = itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall"
 		local isWindowItem = itemName == "Wooden Grid Door" or itemName == "Wooden Sliding Glass Window"
 		local isDoorItem = itemName == "Wooden Door"
 		local boundTallWall
-		local originalBoundTallWall
+		local windowWalls, originalWindowWalls, windowCenter = {}, {}, nil
 		local originalDoorWalls = {}
 		if isWindowItem then
-			local placedFurniture = placementArea:FindFirstChild("PlacedFurniture")
-			if existingModel then
-				local binding = existingModel:FindFirstChild("BoundTallWall")
-				originalBoundTallWall = binding and binding:IsA("ObjectValue") and binding.Value or nil
-				boundTallWall = originalBoundTallWall
-			elseif placedFurniture then
-				local nearestDistance = math.huge
-				for _, candidate in ipairs(placedFurniture and placedFurniture:GetChildren() or {}) do
-					if candidate:IsA("Model") and candidate.Name == "Wooden Tall Wall"
-						and candidate:GetAttribute("HasWindow") ~= true
-						and candidate:GetAttribute("HasDoor") ~= true then
-						local wallCenter = candidate:GetBoundingBox().Position
-						local distance = (wallCenter - rootPart.Position).Magnitude
-						if distance < nearestDistance then
-							nearestDistance = distance
-							boundTallWall = candidate
-						end
+			local folder = placementArea:FindFirstChild("PlacedFurniture")
+			originalWindowWalls = WallPath.windowSupports(existingModel)
+			local target = if existingModel then sourceBoundsCFrame.Position else rootPart.Position
+			local nearest = if existingModel then math.huge else 12
+			for _, candidate in ipairs(if existingModel then originalWindowWalls elseif folder then folder:GetChildren() else {}) do
+				if candidate.Name == "Wooden Tall Wall" and (candidate:GetBoundingBox().Position - target).Magnitude <= nearest + 1 then
+					local walls, center = WallPath.openingWalls(folder, candidate, originalWindowWalls, target, true)
+					if walls and (center - target).Magnitude <= nearest then
+						nearest = (center - target).Magnitude
+						windowWalls, windowCenter, boundTallWall = walls, center, candidate
 					end
 				end
-				if nearestDistance > 12 then
-					boundTallWall = nil
-				end
-			end
-			if boundTallWall and (boundTallWall.Parent ~= placedFurniture or boundTallWall.Name ~= "Wooden Tall Wall") then
-				boundTallWall = nil
-			end
-			if boundTallWall and not boundTallWall:FindFirstChildWhichIsA("BasePart", true) then
-				boundTallWall = nil
 			end
 		elseif isDoorItem and existingModel then
 			local boundWallsFolder = existingModel:FindFirstChild("BoundTallWalls")
@@ -1920,13 +2362,16 @@ function BuildMode.init(context)
 		elseif existingModel
 			then CFrame.Angles(0, -initialRotationY, 0) * sourceBoundsCFrame.Rotation
 			else sourceBoundsCFrame.Rotation
+		if itemName == "Sitting Cushion" then
+			initialRotationY = math.rad(math.round(math.deg(initialRotationY) / 90) * 90)
+		end
 		local forward = Vector3.new(rootPart.CFrame.LookVector.X, 0, rootPart.CFrame.LookVector.Z)
 		if forward.Magnitude < 0.001 then
 			forward = Vector3.new(0, 0, -1)
 		else
 			forward = forward.Unit
 		end
-		local frontPosition = if (isWindowItem or isDoorItem) and boundTallWall then boundTallWall:GetBoundingBox().Position
+		local frontPosition = if windowCenter then windowCenter
 			elseif existingModel then sourceBoundsCFrame.Position else rootPart.Position + forward * 6
 
 		local floors = {}
@@ -1954,7 +2399,23 @@ function BuildMode.init(context)
 			gridOriginZ = plotCenterZ - (tonumber(placementArea:GetAttribute("PlotDepth")) or 64) / 2
 		end
 		local groundFloors = table.clone(floors)
-		local tabletops = getBuildTabletops(placementArea)
+		local tabletops = if isWoodenWall or itemName == "Tatami Floor" or itemName == "Sitting Cushion"
+			or itemName == "Wooden Chair"
+			then {} else getBuildTabletops(placementArea)
+		local carriedLamps
+		if existingModel and buildTableNames[itemName] then
+			local helper = ReplicatedStorage:FindFirstChild("BuildTabletopLamps")
+			if helper then carriedLamps = require(helper)(existingModel, tabletops) end
+			for index = #tabletops, 1, -1 do
+				if tabletops[index]:IsDescendantOf(existingModel) then table.remove(tabletops, index) end
+			end
+		end
+		-- Aim through nearby tabletops to reach the ground directly behind them.
+		-- Collect carried lamps above before removing these placement surfaces.
+		if itemName == "Small Table" or itemName == "Square Wooden Table"
+			or itemName == "Computer Table" or itemName == "Checkout Counter" then
+			tabletops = {}
+		end
 		if itemName ~= "Ceiling Light" then
 			for _, tabletop in ipairs(tabletops) do
 				if tabletop:FindFirstAncestorOfClass("Model") ~= existingModel then
@@ -2018,30 +2479,34 @@ function BuildMode.init(context)
 		local minGroundX, maxGroundX, minGroundZ, maxGroundZ = getGroundFloorBounds(groundFloors, floorPart, isWallBuildItem(itemName))
 		local initialPlacementRotation = CFrame.Angles(0, initialRotationY, 0) * sourceBoundsRotation
 		local initialFootprintX, initialFootprintZ = getPlacementFootprint(itemName, initialPlacementRotation, placementBoundsSize)
-		local snappedX = if existingModel then frontPosition.X else snapCenter(frontPosition.X, gridOriginX, initialFootprintX,
+		local keepPosition = existingModel ~= nil
+		local snappedX = if keepPosition then frontPosition.X else snapCenter(frontPosition.X, gridOriginX, initialFootprintX,
 			minGroundX, maxGroundX,
 			if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then 0
-				elseif itemName == "Sitting Cushion" or itemName == "Lantern" then 0
-				elseif itemName == "Table Lamp" then 1 else nil)
-		local snappedZ = if existingModel then frontPosition.Z else snapCenter(frontPosition.Z, gridOriginZ, initialFootprintZ,
-			minGroundZ, maxGroundZ,
-			if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then 0
-				elseif itemName == "Sitting Cushion" then 1
 				elseif itemName == "Lantern" then 0
 				elseif itemName == "Table Lamp" then 1 else nil)
-		if not existingModel then
-			local endOffset = getTallWallGridEndOffset(itemName, initialRotationY, sourceBoundsRotation)
-			snappedX += endOffset.X
-			snappedZ += endOffset.Z
-		end
+		local snappedZ = if keepPosition then frontPosition.Z else snapCenter(frontPosition.Z, gridOriginZ, initialFootprintZ,
+			minGroundZ, maxGroundZ,
+			if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" then 0
+				elseif itemName == "Lantern" then 0
+				elseif itemName == "Table Lamp" then 1 else nil)
 		local floorTopY = floorPart.Position.Y + floorPart.Size.Y / 2
 		local boundsCenter = if isWindowItem and boundTallWall
-			then boundTallWall:GetBoundingBox().Position
+			then windowCenter
 			else Vector3.new(snappedX, floorTopY
 				+ (if itemName == "Ceiling Light" then 9.5 else boundsSize.Y / 2), snappedZ)
 
 		clearSelectedShelfPreview()
 		local preview = shelfSource:Clone()
+		if carriedLamps and next(carriedLamps) then
+			-- Lock the furniture pivot before adding the taller preview geometry.
+			preview:PivotTo(shelfSource:GetPivot())
+			for lamp, relativePivot in pairs(carriedLamps) do
+				local copy = lamp:Clone()
+				copy:PivotTo(preview:GetPivot() * relativePivot)
+				copy.Parent = preview
+			end
+		end
 		preview.Name = itemName:gsub("[^%w]", "") .. "SelectionPreview"
 		for _, descendant in ipairs(preview:GetDescendants()) do
 			if descendant:IsA("BasePart") then
@@ -2055,9 +2520,20 @@ function BuildMode.init(context)
 		end
 		selectedShelfPreview = preview
 		updateCategoryPanelVisibility()
+		if (isWoodenWall or itemName == "Tatami Floor") and existingModel then
+			selectedObjectColorIndex = existingModel:GetAttribute("BuildColorIndex") or 1
+			refreshObjectColorSelection()
+		end
 		selectedShelfPlacementData = {
+			FloorBounds = if itemName == "Tatami Floor" then FloorTiles.new() else nil,
+			FloorCopies = if itemName == "Tatami Floor" then {} else nil,
+			FloorOverlayCopies = if itemName == "Tatami Floor" then {} else nil,
+			Turns = {},
+			Corners = {},
+			WallTemplate = isWoodenWall and ((previewModels and previewModels:FindFirstChild(itemName)) or shelfSource),
 			ItemName = itemName,
 			BoundsCenter = boundsCenter,
+			WallLength = shelfSource:GetAttribute("WallLength") or 4,
 			BoundsSize = boundsSize,
 			PlacementBoundsSize = placementBoundsSize,
 			BoundsRelativeToPivot = boundsRelativeToPivot,
@@ -2072,9 +2548,10 @@ function BuildMode.init(context)
 			GridOriginZ = gridOriginZ,
 			RotationY = initialRotationY,
 			MovingModel = existingModel,
+			CarriedLamps = carriedLamps,
 			BoundTallWall = boundTallWall,
-			OriginalBoundTallWall = originalBoundTallWall,
-			PreviewBoundWall = boundTallWall,
+			WindowWalls = windowWalls,
+			OriginalWindowWalls = originalWindowWalls,
 			BoundDoorWalls = originalDoorWalls,
 			OriginalDoorWalls = originalDoorWalls,
 			PreviewDoorWalls = originalDoorWalls,
@@ -2099,9 +2576,8 @@ function BuildMode.init(context)
 				local cushionExtent = math.abs(behindDirection.X) * footprintX / 2
 					+ math.abs(behindDirection.Z) * footprintZ / 2
 				local targetPosition = tableCFrame.Position + behindDirection * (tableExtent + cushionExtent)
-				local cushionQuarterTurned = math.abs(math.sin(initialRotationY)) > 0.5
-				local alignmentX = cushionQuarterTurned and 1 or 0
-				local alignmentZ = cushionQuarterTurned and 0 or 1
+				local alignmentX = (footprintX / 2) % buildGridCellSize
+				local alignmentZ = (footprintZ / 2) % buildGridCellSize
 				local snapX = math.round((targetPosition.X - gridOriginX - alignmentX) / buildGridCellSize)
 					* buildGridCellSize + gridOriginX + alignmentX
 				local snapZ = math.round((targetPosition.Z - gridOriginZ - alignmentZ) / buildGridCellSize)
@@ -2123,9 +2599,12 @@ function BuildMode.init(context)
 				end
 			end
 		end
+		local floorTemplate = itemName == "Tatami Floor" and previewModels and previewModels:FindFirstChild(itemName)
 		for _, descendant in ipairs(preview:GetDescendants()) do
 			if descendant:IsA("BasePart") then
-				selectedShelfPlacementData.PreviewOriginalColors[descendant] = descendant.Color
+				local floorPart = floorTemplate and floorTemplate:FindFirstChild(descendant.Name)
+				selectedShelfPlacementData.PreviewOriginalColors[descendant] = descendant:GetAttribute("WallBaseColor")
+					or (floorPart and floorPart.Color) or descendant.Color
 			end
 		end
 		for part, originalColor in pairs(selectedShelfPlacementData.PreviewOriginalColors) do
@@ -2139,20 +2618,22 @@ function BuildMode.init(context)
 			end
 		end
 		objectColorSelector.Visible = itemName ~= "Sitting Cushion"
+		applyAll:SetAttribute("Checked", false)
+		shelfControls.Size = UDim2.fromOffset(280, if objectColorSelector.Visible then 142 else 106)
 		shelfControls.Visible = true
 		rotateShelfButton.Visible = true
 		placeShelfButton.Visible = true
 		deleteShelfButton.Visible = existingModel ~= nil
 		cancelShelfButton.Visible = true
 		if isWindowItem then
-			placementInstruction.Text = "Place to 1 wall"
+			placementInstruction.Text = "Use 2 one-grid or 1 full tall wall"
 			placementInstruction.Visible = true
 		elseif isDoorItem then
-			placementInstruction.Text = "Place to 2 Walls"
+			placementInstruction.Text = "Use 4 one-grid or 2 full tall walls"
 			placementInstruction.Visible = true
 		end
 		if isWindowItem and boundTallWall then
-			setPreviewWallPanelState(boundTallWall, true)
+			for _, wall in ipairs(windowWalls) do setPreviewWallPanelState(wall, true) end
 		elseif isDoorItem then
 			for _, wall in ipairs(originalDoorWalls) do
 				setPreviewWallPanelState(wall, true, true)
@@ -2160,6 +2641,19 @@ function BuildMode.init(context)
 		end
 		if existingModel then
 			local hiddenOriginalParts = {}
+			local hiddenLights = {}
+			for lamp in pairs(carriedLamps or {}) do
+				for _, descendant in ipairs(lamp:GetDescendants()) do
+					if descendant:IsA("BasePart") then
+						hiddenOriginalParts[descendant] = descendant.LocalTransparencyModifier
+						descendant.LocalTransparencyModifier = 1
+					elseif descendant:IsA("Light") then
+						hiddenLights[descendant] = descendant.Enabled
+						descendant.Enabled = false
+					end
+				end
+			end
+			selectedShelfPlacementData.HiddenLampLights = hiddenLights
 			for _, descendant in ipairs(existingModel:GetDescendants()) do
 				if descendant:IsA("BasePart") then
 					hiddenOriginalParts[descendant] = descendant.LocalTransparencyModifier
@@ -2181,37 +2675,22 @@ function BuildMode.init(context)
 		spawnSelectedShelfPreview("Checkout Counter")
 	end)
 
-	local function setWindowPreviewTarget(data, wall)
-		if not wall or wall.Name ~= "Wooden Tall Wall" then
-			return false
+	local function setWindowPreviewTarget(data, wall, hitPosition)
+		local folder = data.PlacementArea:FindFirstChild("PlacedFurniture")
+		local walls, center = WallPath.openingWalls(folder, wall, data.OriginalWindowWalls, hitPosition, true)
+		if not walls then return false end
+		for _, old in ipairs(data.WindowWalls) do
+			if not table.find(walls, old) then setPreviewWallPanelState(old, false) end
 		end
-		local placedFurniture = data.PlacementArea:FindFirstChild("PlacedFurniture")
-		if wall.Parent ~= placedFurniture then
-			return false
-		end
-		if wall ~= data.OriginalBoundTallWall and wall ~= data.PreviewBoundWall
-			and (wall:GetAttribute("HasWindow") == true or wall:GetAttribute("HasDoor") == true) then
-			return false
-		end
-		local wallFramePart = wall:FindFirstChildWhichIsA("BasePart", true)
-		if not wallFramePart then
-			return false
-		end
-		if data.PreviewBoundWall == wall then
-			return true
-		end
-		if data.PreviewBoundWall then
-			setPreviewWallPanelState(data.PreviewBoundWall, false)
-		end
-		setPreviewWallPanelState(wall, true)
-		data.PreviewBoundWall = wall
+		for _, support in ipairs(walls) do setPreviewWallPanelState(support, true) end
+		data.WindowWalls = walls
 		data.BoundTallWall = wall
-		data.SourceBoundsRotation = wallFramePart.CFrame.Rotation
-		data.BoundsCenter = wall:GetBoundingBox().Position
-		for _, floorPart in ipairs(data.GroundFloors or data.Floors) do
-			local localPosition = floorPart.CFrame:PointToObjectSpace(data.BoundsCenter)
-			if isPositionOnBuildFloor(floorPart, data.BoundsCenter, isWallBuildItem(data.ItemName)) then
-				data.FloorPart = floorPart
+		data.SupportTableTop = nil
+		data.SourceBoundsRotation = wall:FindFirstChildWhichIsA("BasePart", true).CFrame.Rotation
+		data.BoundsCenter = center
+		for _, floor in ipairs(data.GroundFloors) do
+			if isPositionOnBuildFloor(floor, center, true) then
+				data.FloorPart = floor
 				break
 			end
 		end
@@ -2219,51 +2698,15 @@ function BuildMode.init(context)
 		return true
 	end
 
-	local function getDoorWallPair(data, primaryWall)
-		if not primaryWall or primaryWall.Name ~= "Wooden Tall Wall" then
-			return nil
-		end
-		local placedFurniture = data.PlacementArea:FindFirstChild("PlacedFurniture")
-		if primaryWall.Parent ~= placedFurniture then
-			return nil
-		end
-		local primaryIsOriginal = table.find(data.OriginalDoorWalls or {}, primaryWall) ~= nil
-		if not primaryIsOriginal and (primaryWall:GetAttribute("HasWindow") == true
-			or primaryWall:GetAttribute("HasDoor") == true) then
-			return nil
-		end
-		local primaryPart = primaryWall:FindFirstChildWhichIsA("BasePart", true)
-		if not primaryPart then
-			return nil
-		end
-		local primaryCenter = primaryWall:GetBoundingBox().Position
-		local axis = primaryPart.CFrame.RightVector
-		for _, candidate in ipairs(placedFurniture:GetChildren()) do
-			if candidate:IsA("Model") and candidate.Name == "Wooden Tall Wall" and candidate ~= primaryWall then
-				local candidateIsOriginal = table.find(data.OriginalDoorWalls or {}, candidate) ~= nil
-				local available = candidateIsOriginal or (candidate:GetAttribute("HasWindow") ~= true
-					and candidate:GetAttribute("HasDoor") ~= true)
-				local candidatePart = candidate:FindFirstChildWhichIsA("BasePart", true)
-				if available and candidatePart and math.abs(candidatePart.CFrame.RightVector:Dot(axis)) > 0.98 then
-					local delta = primaryPart.CFrame:VectorToObjectSpace(candidate:GetBoundingBox().Position - primaryCenter)
-					if math.abs(math.abs(delta.X) - 4) < 0.3
-						and math.abs(delta.Y) < 0.3 and math.abs(delta.Z) < 0.3 then
-						return {primaryWall, candidate}
-					end
-				end
-			end
-		end
-		return nil
-	end
-
-	local function setDoorPreviewTarget(data, primaryWall)
-		local boundWalls = getDoorWallPair(data, primaryWall)
+	local function setDoorPreviewTarget(data, primaryWall, hitPosition)
+		local folder = data.PlacementArea:FindFirstChild("PlacedFurniture")
+		local boundWalls, center = WallPath.openingWalls(folder, primaryWall, data.OriginalDoorWalls, hitPosition, false)
 		if not boundWalls then
 			return false
 		end
 		local oldWalls = data.PreviewDoorWalls or {}
-		if #oldWalls == 2 and ((oldWalls[1] == boundWalls[1] and oldWalls[2] == boundWalls[2])
-			or (oldWalls[1] == boundWalls[2] and oldWalls[2] == boundWalls[1])) then
+		if #oldWalls == #boundWalls and table.find(oldWalls, boundWalls[1])
+			and table.find(oldWalls, boundWalls[#boundWalls]) then
 			return true
 		end
 		for _, wall in ipairs(oldWalls) do
@@ -2281,7 +2724,7 @@ function BuildMode.init(context)
 			return false
 		end
 		data.SourceBoundsRotation = wallFramePart.CFrame.Rotation
-		local center = (boundWalls[1]:GetBoundingBox().Position + boundWalls[2]:GetBoundingBox().Position) / 2
+		-- The opening is centered between the outermost panels.
 		local doorFloor
 		for _, floorPart in ipairs(data.GroundFloors or data.Floors) do
 			local localCenter = floorPart.CFrame:PointToObjectSpace(center)
@@ -2312,10 +2755,8 @@ function BuildMode.init(context)
 	end
 
 	local function detachWindowPreviewFromWall(data)
-		if data.PreviewBoundWall then
-			setPreviewWallPanelState(data.PreviewBoundWall, false)
-		end
-		data.PreviewBoundWall = nil
+		for _, wall in ipairs(data.WindowWalls) do setPreviewWallPanelState(wall, false) end
+		data.WindowWalls = {}
 		data.BoundTallWall = nil
 		data.SourceBoundsRotation = data.FreeSourceBoundsRotation
 		data.SupportTableTop = nil
@@ -2326,13 +2767,10 @@ function BuildMode.init(context)
 		if not placedFurniture then
 			return nil
 		end
-		local closestWall
+		local closestWall, closestHit
 		local closestDistance = math.huge
 		for _, wall in ipairs(placedFurniture:GetChildren()) do
-			if wall:IsA("Model") and wall.Name == "Wooden Tall Wall"
-				and (wall == data.OriginalBoundTallWall or wall == data.PreviewBoundWall
-					or table.find(data.OriginalDoorWalls or {}, wall)
-					or (wall:GetAttribute("HasWindow") ~= true and wall:GetAttribute("HasDoor") ~= true)) then
+			if wall:IsA("Model") and wall.Name == "Wooden Tall Wall" then
 				local wallFramePart = wall:FindFirstChildWhichIsA("BasePart", true)
 				if wallFramePart then
 					local wallBoundsCFrame, wallBoundsSize = wall:GetBoundingBox()
@@ -2344,10 +2782,11 @@ function BuildMode.init(context)
 						if distance >= 0 and distance < closestDistance then
 							local hitPosition = ray.Origin + ray.Direction * distance
 							local localHit = wallFrame:PointToObjectSpace(hitPosition)
-							if math.abs(localHit.X) <= wallBoundsSize.X / 2 + 0.15
+							if math.abs(localHit.X) <= (wall:GetAttribute("WallLength") or 4) / 2 + 0.15
 								and math.abs(localHit.Y) <= wallBoundsSize.Y / 2 + 0.15
 								and math.abs(localHit.Z) <= wallBoundsSize.Z / 2 + 0.5 then
 								closestWall = wall
+								closestHit = hitPosition
 								closestDistance = distance
 							end
 						end
@@ -2355,7 +2794,7 @@ function BuildMode.init(context)
 				end
 			end
 		end
-		return closestWall
+		return closestWall, closestHit
 	end
 
 	local function getDoorAtRay(data, ray)
@@ -2439,17 +2878,81 @@ function BuildMode.init(context)
 		data.SourceBoundsRotation = data.FreeSourceBoundsRotation
 	end
 
+	-- Snap before testing coverage so the outer half of a perimeter line is selectable.
+	local function positionWallOnGrid(data, point, keepAnchor)
+		local step = buildGridCellSize
+		local function snap(value, origin)
+			return origin + math.round((value - origin) / step) * step
+		end
+		local target = Vector3.new(snap(point.X, data.GridOriginX), point.Y, snap(point.Z, data.GridOriginZ))
+		local function floorAt(position)
+			for _, floor in ipairs(data.GroundFloors) do
+				if isPositionOnBuildFloor(floor, position, true) then
+					return floor
+				end
+			end
+			return nil
+		end
+		data.OutsideFloor = true
+		if not floorAt(target) then
+			if keepAnchor then return end
+			-- Mouse and touch can overshoot the perimeter. Snap to the nearest
+			-- unlocked square individually so a missing square stays off limits.
+			local nearest = math.huge
+			for _, floor in ipairs(data.GroundFloors) do
+				local p = floor.CFrame:PointToObjectSpace(point)
+				local half = floor.Size / 2
+				local edge = floor.CFrame:PointToWorldSpace(Vector3.new(
+					math.clamp(p.X, -half.X, half.X), p.Y, math.clamp(p.Z, -half.Z, half.Z)
+				))
+				local candidate = Vector3.new(snap(edge.X, data.GridOriginX), point.Y, snap(edge.Z, data.GridOriginZ))
+				local distance = (candidate - point).Magnitude
+				if distance < nearest and isPositionOnBuildFloor(floor, candidate, true) then
+					target, nearest = candidate, distance
+				end
+			end
+			if nearest == math.huge then return end
+		end
+
+		-- Follow the selected line across adjacent unlocked squares, stopping at gaps.
+		local axis, _, length = wallRun(data)
+		axis = Vector3.new(math.round(axis.X), 0, math.round(axis.Z))
+		local function available(sign)
+			for distance = step, length, step do
+				if not floorAt(target + axis * (sign * distance)) then
+					return distance - step
+				end
+			end
+			return length
+		end
+		local left, right = available(-1), available(1)
+		if left + right < length then return end
+		-- Snap the start, since an odd number of cells has a center between grid lines.
+		local anchorOffset = ((data.WallAfter or 0) - (data.WallBefore or 0)) * step / 2
+		local desiredCenter = (point - target):Dot(axis) + (if keepAnchor then anchorOffset else 0)
+		local start = math.round((desiredCenter - length / 2) / step) * step
+		local shift = math.clamp(start, -left, right - length) + length / 2
+		local anchor = target + axis * (shift - anchorOffset)
+		local floor = floorAt(anchor)
+		if not floor then return end
+		data.OutsideFloor = false
+		data.FloorPart = floor
+		data.BoundsCenter = Vector3.new(anchor.X, floor.Position.Y + (floor.Size.Y + data.BoundsSize.Y) / 2, anchor.Z)
+	end
+
 	local function updateShelfPreviewFromPointer(pointerPosition)
 		if selectedShelfPlacementData and selectedShelfPlacementData.TutorialLocked then
 			return
 		end
 		local data = selectedShelfPlacementData
+		if data then data.TurnChoice = nil end
 		local camera = Workspace.CurrentCamera
 		if not data or not camera then
 			return
 		end
+		data.OutsideFloor = false
 		local ray = camera:ScreenPointToRay(pointerPosition.X, pointerPosition.Y)
-		if data.ItemName == "Wooden Tall Wall" then
+		if data.ItemName == "Wooden Tall Wall" and data.WallLength == 4 then
 			local door, side = getDoorAtRay(data, ray)
 			if door and setWallPreviewTargetAtDoor(data, door, side) then
 				return
@@ -2457,19 +2960,33 @@ function BuildMode.init(context)
 				detachWallPreviewFromDoor(data)
 			end
 		elseif data.ItemName == "Wooden Door" then
-			local wall = getWindowWallAtRay(data, ray)
-			if wall and setDoorPreviewTarget(data, wall) then
+			local wall, hitPosition = getWindowWallAtRay(data, ray)
+			if data.IncompleteDoorWall then
+				placementInstruction.Text = "Use 4 one-grid or 2 full tall walls"
+			end
+			data.IncompleteDoorWall = false
+			if wall and setDoorPreviewTarget(data, wall, hitPosition) then
+				return
+			elseif wall then
+				detachDoorPreviewFromWalls(data)
+				data.IncompleteDoorWall = true
+				data.BoundsCenter = wall:GetBoundingBox().Position + Vector3.new(0, (data.BoundsSize.Y - 10) / 2, 0)
+				placementInstruction.Text = "Use 4 one-grid or 2 full unused tall walls"
+				placementInstruction.Visible = true
+				refreshSelectedShelfPreview()
 				return
 			elseif #(data.BoundDoorWalls or {}) > 0 then
 				detachDoorPreviewFromWalls(data)
 			end
 		elseif data.ItemName == "Wooden Grid Door" or data.ItemName == "Wooden Sliding Glass Window" then
-			local wall = getWindowWallAtRay(data, ray)
+			local wall, hitPosition = getWindowWallAtRay(data, ray)
+			if wall and setWindowPreviewTarget(data, wall, hitPosition) then return end
+			if data.BoundTallWall then detachWindowPreviewFromWall(data) end
 			if wall then
-				setWindowPreviewTarget(data, wall)
+				data.BoundsCenter = wall:GetBoundingBox().Position
+				data.SourceBoundsRotation = wall:FindFirstChildWhichIsA("BasePart", true).CFrame.Rotation
+				refreshSelectedShelfPreview()
 				return
-			elseif data.BoundTallWall then
-				detachWindowPreviewFromWall(data)
 			end
 		end
 		if data.Tabletops and #data.Tabletops > 0 then
@@ -2479,12 +2996,17 @@ function BuildMode.init(context)
 			local tabletopResult = Workspace:Raycast(ray.Origin, ray.Direction * 1000, tabletopRaycastParams)
 			if tabletopResult and tabletopResult.Normal.Y >= 0.7 then
 				local tabletop = tabletopResult.Instance
+			if stackingShelf(data.ItemName, tabletop) then
+				local rotation = CFrame.Angles(0, data.RotationY, 0) * data.SourceBoundsRotation
+				if math.abs(rotation.RightVector:Dot(tabletop.CFrame.RightVector)) < 0.5 then
+					data.RotationY = (data.RotationY + math.pi / 2) % (2 * math.pi)
+				end
+			end
 			local placementBoundsSize = data.PlacementBoundsSize or getPlacementBoundsSize(data.ItemName, data.BoundsSize)
 			local placementRotation = CFrame.Angles(0, data.RotationY, 0) * data.SourceBoundsRotation
 			local footprintX, footprintZ = getPlacementFootprint(data.ItemName, placementRotation, placementBoundsSize)
 			local localHit = tabletop.CFrame:PointToObjectSpace(tabletopResult.Position)
-			local localX = snapTableCoordinate(localHit.X, tabletop.Size.X, footprintX)
-			local localZ = snapTableCoordinate(localHit.Z, tabletop.Size.Z, footprintZ)
+			local localX, localZ = snapOnSurface(data, tabletop, localHit, footprintX, footprintZ)
 			local targetCenter = tabletop.CFrame:PointToWorldSpace(Vector3.new(
 				localX,
 				tabletop.Size.Y / 2 + data.BoundsSize.Y / 2,
@@ -2510,6 +3032,11 @@ function BuildMode.init(context)
 			return
 		end
 		local hitPosition = ray.Origin + ray.Direction * distance
+		if isWallBuildItem(data.ItemName) then
+			positionWallOnGrid(data, hitPosition)
+			refreshSelectedShelfPreview()
+			return
+		end
 		local floorPart
 		for _, candidate in ipairs(groundFloors) do
 			local localPosition = candidate.CFrame:PointToObjectSpace(hitPosition)
@@ -2519,6 +3046,8 @@ function BuildMode.init(context)
 			end
 		end
 		if not floorPart then
+			data.OutsideFloor = true
+			refreshSelectedShelfPreview()
 			return
 		end
 
@@ -2540,25 +3069,28 @@ function BuildMode.init(context)
 			return origin + alignment + math.clamp(requestedIndex, minimumIndex, maximumIndex) * cellSize
 		end
 		local minGroundX, maxGroundX, minGroundZ, maxGroundZ = getGroundFloorBounds(groundFloors, floorPart, isWallBuildItem(data.ItemName))
-		local cushionQuarterTurned = data.ItemName == "Sitting Cushion" and math.abs(math.sin(data.RotationY)) > 0.5
 		local isGridLineWall = data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall"
 		local cushionAlignmentX = if isGridLineWall then 0
 			elseif data.ItemName == "Lantern" then 0
-			elseif data.ItemName == "Table Lamp" then 1
-			elseif data.ItemName == "Sitting Cushion" then (if cushionQuarterTurned then 1 else 0) else nil
+			elseif data.ItemName == "Table Lamp" then 1 else nil
 		local cushionAlignmentZ = if isGridLineWall then 0
 			elseif data.ItemName == "Lantern" then 0
-			elseif data.ItemName == "Table Lamp" then 1
-			elseif data.ItemName == "Sitting Cushion" then (if cushionQuarterTurned then 0 else 1) else nil
+			elseif data.ItemName == "Table Lamp" then 1 else nil
 		local snappedX = snapCenter(hitPosition.X, data.GridOriginX, footprintX,
 			minGroundX, maxGroundX,
 			cushionAlignmentX)
 		local snappedZ = snapCenter(hitPosition.Z, data.GridOriginZ, footprintZ,
 			minGroundZ, maxGroundZ,
 			cushionAlignmentZ)
-		local endOffset = getTallWallGridEndOffset(data.ItemName, data.RotationY, data.SourceBoundsRotation)
-		snappedX += endOffset.X
-		snappedZ += endOffset.Z
+		if data.FloorBounds then
+			local bounds = data.FloorBounds
+			local size = FloorTiles.Size
+			snappedX = snapCenter(hitPosition.X, data.GridOriginX, size,
+				minGroundX + bounds.West * size, maxGroundX - bounds.East * size, size / 2)
+			snappedZ = snapCenter(hitPosition.Z, data.GridOriginZ, size,
+				minGroundZ + bounds.North * size, maxGroundZ - bounds.South * size, size / 2)
+			if not FloorTiles.fits(Vector3.new(snappedX, 0, snappedZ), bounds, groundFloors) then return end
+		end
 		data.FloorPart = floorPart
 		data.BoundsCenter = Vector3.new(
 			snappedX,
@@ -2578,6 +3110,56 @@ function BuildMode.init(context)
 		if not data or not camera then
 			return
 		end
+		if isWallBuildItem(data.ItemName) then
+			if direction.X == 0 or data.Placing then return end
+			local path = data.Path
+			if not path or path.Length >= 128 then
+				showPlacementFeedback("Place this wall before extending it further.")
+				return
+			end
+			local key = data.TurnChoice or (if direction.X < 0 then "Before" else "After")
+			local tip = path.Tips[key]
+			local steps = data.Turns[key] or ""
+			local turn
+			if data.TurnChoice then
+				turn = if direction.X < 0 then "L" else "R"
+				data.TurnChoice = nil
+			elseif not wallFloorAt(data, tip.Point + tip.Direction * buildGridCellSize) then
+				local function canTurn(code)
+					data.Turns[key] = steps .. code
+					local candidate, reason = getWallPath(data)
+					data.Turns[key] = steps
+					return candidate and not reason
+				end
+				local left, right = canTurn("L"), canTurn("R")
+				if left and right then
+					data.TurnChoice = key
+					showPlacementFeedback("Choose a direction at the corner.")
+					return
+				elseif left or right then
+					turn = if left then "L" else "R"
+				else
+					showPlacementFeedback("No open grid line at this corner.")
+					return
+				end
+			end
+			local countKey = "Wall" .. key
+			local count = data[countKey] or 0
+			if turn or #steps > 0 then
+				data.Turns[key] = steps .. (turn or "S")
+			else
+				data[countKey] = count + 1
+			end
+			local candidate, reason = getWallPath(data)
+			if not candidate or reason then
+				data[countKey] = count
+				data.Turns[key] = steps
+				showPlacementFeedback(reason or "Cannot extend this wall.")
+				return
+			end
+			refreshSelectedShelfPreview()
+			return
+		end
 		local screenRight = Vector3.new(camera.CFrame.RightVector.X, 0, camera.CFrame.RightVector.Z)
 		local screenForward = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
 		if screenRight.Magnitude < 0.001 then
@@ -2595,6 +3177,8 @@ function BuildMode.init(context)
 			screenForward = screenForward.Unit
 		end
 		local worldDirection = screenRight * direction.X - screenForward * direction.Z
+		data.OutsideFloor = false
+		data.IncompleteDoorWall = false
 		local requestedPosition = data.BoundsCenter + worldDirection * 2
 		if data.PreviewDoorAnchor then
 			detachWallPreviewFromDoor(data)
@@ -2606,13 +3190,10 @@ function BuildMode.init(context)
 		local placementBoundsSize = data.PlacementBoundsSize or getPlacementBoundsSize(data.ItemName, data.BoundsSize)
 		local placementRotation = CFrame.Angles(0, data.RotationY, 0) * data.SourceBoundsRotation
 		local footprintX, footprintZ = getPlacementFootprint(data.ItemName, placementRotation, placementBoundsSize)
-		local endOffset = getTallWallGridEndOffset(data.ItemName, data.RotationY, data.SourceBoundsRotation)
-		local gridAnchorPosition = requestedPosition - endOffset
 		if data.SupportTableTop then
 			local tabletop = data.SupportTableTop
 			local localRequested = tabletop.CFrame:PointToObjectSpace(requestedPosition)
-			local localX = snapTableCoordinate(localRequested.X, tabletop.Size.X, footprintX)
-			local localZ = snapTableCoordinate(localRequested.Z, tabletop.Size.Z, footprintZ)
+			local localX, localZ = snapOnSurface(data, tabletop, localRequested, footprintX, footprintZ)
 			data.BoundsCenter = tabletop.CFrame:PointToWorldSpace(Vector3.new(
 				localX,
 				tabletop.Size.Y / 2 + data.BoundsSize.Y / 2,
@@ -2623,12 +3204,13 @@ function BuildMode.init(context)
 		end
 		local floorPart
 		for _, candidate in ipairs(data.Floors) do
-			local localPosition = candidate.CFrame:PointToObjectSpace(gridAnchorPosition)
-			if isPositionOnBuildFloor(candidate, gridAnchorPosition, isWallBuildItem(data.ItemName)) then
+			local localPosition = candidate.CFrame:PointToObjectSpace(requestedPosition)
+			if isPositionOnBuildFloor(candidate, requestedPosition, isWallBuildItem(data.ItemName)) then
 				floorPart = candidate
 				break
 			end
 		end
+		local groundFloors = data.GroundFloors or data.Floors
 		if not floorPart then
 			return
 		end
@@ -2646,26 +3228,20 @@ function BuildMode.init(context)
 			local requestedIndex = math.round((value - origin - alignment) / cellSize)
 			return origin + alignment + math.clamp(requestedIndex, minimumIndex, maximumIndex) * cellSize
 		end
-		local groundFloors = data.GroundFloors or {floorPart}
 		local minGroundX, maxGroundX, minGroundZ, maxGroundZ = getGroundFloorBounds(groundFloors, floorPart, isWallBuildItem(data.ItemName))
-		local cushionQuarterTurned = data.ItemName == "Sitting Cushion" and math.abs(math.sin(data.RotationY)) > 0.5
 		local isGridLineWall = data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall"
 		local cushionAlignmentX = if isGridLineWall then 0
 			elseif data.ItemName == "Lantern" then 0
-			elseif data.ItemName == "Table Lamp" then 1
-			elseif data.ItemName == "Sitting Cushion" then (if cushionQuarterTurned then 1 else 0) else nil
+			elseif data.ItemName == "Table Lamp" then 1 else nil
 		local cushionAlignmentZ = if isGridLineWall then 0
 			elseif data.ItemName == "Lantern" then 0
-			elseif data.ItemName == "Table Lamp" then 1
-			elseif data.ItemName == "Sitting Cushion" then (if cushionQuarterTurned then 0 else 1) else nil
-		local snappedX = snapCenter(gridAnchorPosition.X, data.GridOriginX, footprintX,
+			elseif data.ItemName == "Table Lamp" then 1 else nil
+		local snappedX = snapCenter(requestedPosition.X, data.GridOriginX, footprintX,
 			minGroundX, maxGroundX,
 			cushionAlignmentX)
-		local snappedZ = snapCenter(gridAnchorPosition.Z, data.GridOriginZ, footprintZ,
+		local snappedZ = snapCenter(requestedPosition.Z, data.GridOriginZ, footprintZ,
 			minGroundZ, maxGroundZ,
 			cushionAlignmentZ)
-		snappedX += endOffset.X
-		snappedZ += endOffset.Z
 		data.FloorPart = floorPart
 		data.BoundsCenter = Vector3.new(
 			snappedX,
@@ -2683,6 +3259,16 @@ function BuildMode.init(context)
 			return
 		end
 		rotateShelfButton.Visible = true
+		if data.FloorBounds then
+			positionFloorArrow(camera, shelfMoveUpButton, data, Vector3.new(-1, 0, -1), -90)
+			positionFloorArrow(camera, shelfMoveRightButton, data, Vector3.new(1, 0, -1), 0)
+			positionFloorArrow(camera, shelfMoveDownButton, data, Vector3.new(1, 0, 1), 90)
+			positionFloorArrow(camera, shelfMoveLeftButton, data, Vector3.new(-1, 0, 1), 180)
+			local anchor, visible = camera:WorldToScreenPoint(data.BoundsCenter)
+			moveObjectHandle.Visible = visible
+			moveObjectHandle.Position = UDim2.fromOffset(anchor.X, anchor.Y)
+			return
+		end
 		local boundsCFrame, boundsSize = selectedShelfPreview:GetBoundingBox()
 		local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
 		local onScreen = false
@@ -2706,8 +3292,28 @@ function BuildMode.init(context)
 			end
 		end
 		local hasBoundsOnScreen = minX < math.huge and onScreen
+		if isWallBuildItem(data.ItemName) and minX < math.huge then
+			local viewport = camera.ViewportSize
+			hasBoundsOnScreen = maxX >= 0 and minX <= viewport.X and maxY >= 0 and minY <= viewport.Y
+			minX = math.max(minX, 52)
+			maxX = math.min(maxX, viewport.X - 52)
+		end
 		for _, button in ipairs({shelfMoveUpButton, shelfMoveDownButton, shelfMoveLeftButton, shelfMoveRightButton}) do
 			button.Visible = hasBoundsOnScreen
+		end
+		if isWallBuildItem(data.ItemName) then
+			shelfMoveUpButton.Visible = false
+			shelfMoveDownButton.Visible = false
+			if data.Path then
+				moveObjectHandle.Visible = hasBoundsOnScreen
+				if hasBoundsOnScreen then
+					moveObjectHandle.Position = UDim2.fromOffset((minX + maxX) / 2, (minY + maxY) / 2)
+				end
+				local tips, choice = data.Path.Tips, data.TurnChoice
+				wallArrowPosition(camera, shelfMoveLeftButton, tips[choice or "Before"], choice and "L", true)
+				wallArrowPosition(camera, shelfMoveRightButton, tips[choice or "After"], choice and "R", false)
+				return
+			end
 		end
 		moveObjectHandle.Visible = hasBoundsOnScreen
 		if not hasBoundsOnScreen then
@@ -2744,7 +3350,78 @@ function BuildMode.init(context)
 		return false
 	end
 
+	local function activateArrow(data, direction, sign)
+		if data and data.FloorBounds then
+			if data.Placing then return end
+			if resizeFloor(data, sign, data.FloorBounds, 1, 1) then
+				refreshSelectedShelfPreview()
+			else
+				showPlacementFeedback("No room to extend this corner.")
+			end
+		else
+			moveShelfPreviewFromArrow(direction)
+		end
+	end
+
+	local function bindBuildArrow(button, direction, sign)
+		local side = direction.X
+		button.InputBegan:Connect(function(input)
+			local touch = input.UserInputType == Enum.UserInputType.Touch
+			if not touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+			local data = selectedShelfPlacementData
+			local camera = Workspace.CurrentCamera
+			if not data or not (data.FloorBounds or (data.Path and side ~= 0)) or not camera or data.ArrowDrag or data.Placing
+				or data.TutorialLocked or isDraggingMoveHandle then return end
+			local key = data.TurnChoice or (if side < 0 then "Before" else "After")
+			local corner = data.FloorBounds and FloorTiles.corner(data.BoundsCenter, data.FloorBounds, sign)
+			local point = camera:WorldToScreenPoint(corner or data.Path.Tips[key].Point)
+			local position = if touch then input.Position else UserInputService:GetMouseLocation()
+			data.ArrowDrag = {
+				Sign = sign,
+				Corner = corner,
+				Initial = data.FloorBounds,
+				Input = input,
+				Touch = touch,
+				Key = key,
+				Direction = direction,
+				Choice = if data.TurnChoice then (if side < 0 then "L" else "R") else nil,
+				Start = Vector2.new(position.X, position.Y),
+				ScreenTip = Vector2.new(point.X, point.Y),
+			}
+			pendingShelfPositionTouch = nil
+			isDraggingSelectedShelf = false
+			isTouchDraggingSelectedShelf = false
+		end)
+		button.Activated:Connect(function(input)
+			local data = selectedShelfPlacementData
+			-- Pointer releases are handled globally so leaving the button cannot
+			-- lose a swipe or cause an extra extension on release.
+			if data and (data.FloorBounds or isWallBuildItem(data.ItemName)) and input
+				and (input.UserInputType == Enum.UserInputType.Touch
+					or input.UserInputType == Enum.UserInputType.MouseButton1) then return end
+			activateArrow(data, direction, sign)
+		end)
+	end
+	bindBuildArrow(shelfMoveUpButton, Vector3.new(0, 0, -1), Vector3.new(-1, 0, -1))
+	bindBuildArrow(shelfMoveRightButton, Vector3.new(1, 0, 0), Vector3.new(1, 0, -1))
+	bindBuildArrow(shelfMoveDownButton, Vector3.new(0, 0, 1), Vector3.new(1, 0, 1))
+	bindBuildArrow(shelfMoveLeftButton, Vector3.new(-1, 0, 0), Vector3.new(-1, 0, 1))
+
+	local function updateArrowDrag(data, position)
+		local camera = Workspace.CurrentCamera
+		if not camera or data.Placing then return end
+		local changed = if data.FloorBounds then dragFloorCorner(data, data.ArrowDrag, position, camera)
+			else data.Path and dragWallEnd(data, data.ArrowDrag, position, camera, buildGridCellSize)
+		if changed then
+			refreshSelectedShelfPreview()
+		end
+	end
+	UserInputService.WindowFocusReleased:Connect(function()
+		if selectedShelfPlacementData then selectedShelfPlacementData.ArrowDrag = nil end
+	end)
+
 	moveObjectHandle.InputBegan:Connect(function(input)
+		if selectedShelfPlacementData and selectedShelfPlacementData.ArrowDrag then return end
 		if input.UserInputType ~= Enum.UserInputType.Touch
 			and input.UserInputType ~= Enum.UserInputType.MouseButton1 then
 			return
@@ -2904,7 +3581,7 @@ function BuildMode.init(context)
 	end
 
 	UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
-		if gameProcessedEvent then
+		if gameProcessedEvent or (selectedShelfPlacementData and selectedShelfPlacementData.ArrowDrag) then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -2932,6 +3609,16 @@ function BuildMode.init(context)
 	end)
 
 	UserInputService.InputChanged:Connect(function(input)
+		local data = selectedShelfPlacementData
+		local drag = data and data.ArrowDrag
+		if drag then
+			if drag.Touch and input == drag.Input then
+				updateArrowDrag(data, input.Position)
+			elseif not drag.Touch and input.UserInputType == Enum.UserInputType.MouseMovement then
+				updateArrowDrag(data, UserInputService:GetMouseLocation())
+			end
+			return
+		end
 		if isDraggingMoveHandle then
 			if isTouchDraggingMoveHandle and input.UserInputType == Enum.UserInputType.Touch then
 				updateShelfPreviewFromPointer(input.Position)
@@ -2949,6 +3636,17 @@ function BuildMode.init(context)
 	end)
 
 	UserInputService.InputEnded:Connect(function(input)
+		local data = selectedShelfPlacementData
+		local drag = data and data.ArrowDrag
+		if drag and (input == drag.Input or (not drag.Touch and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+			local cancelled = input.UserInputState == Enum.UserInputState.Cancel
+			if not cancelled then
+				updateArrowDrag(data, if drag.Touch then input.Position else UserInputService:GetMouseLocation())
+			end
+			data.ArrowDrag = nil
+			if not cancelled and not drag.Moved then activateArrow(data, drag.Direction, drag.Sign) end
+			return
+		end
 		if input.UserInputType == Enum.UserInputType.Touch and input == pendingShelfPositionTouch then
 			local startPosition = shelfPositionTouchStart
 			pendingShelfPositionTouch = nil
@@ -2988,27 +3686,18 @@ function BuildMode.init(context)
 		end
 	end)
 
-	shelfMoveUpButton.Activated:Connect(function()
-		moveShelfPreviewFromArrow(Vector3.new(0, 0, -1))
-	end)
-	shelfMoveDownButton.Activated:Connect(function()
-		moveShelfPreviewFromArrow(Vector3.new(0, 0, 1))
-	end)
-	shelfMoveLeftButton.Activated:Connect(function()
-		moveShelfPreviewFromArrow(Vector3.new(-1, 0, 0))
-	end)
-	shelfMoveRightButton.Activated:Connect(function()
-		moveShelfPreviewFromArrow(Vector3.new(1, 0, 0))
-	end)
-
 	rotateShelfButton.Activated:Connect(function()
 		if selectedShelfPlacementData then
 			local data = selectedShelfPlacementData
+			data.ArrowDrag = nil
+			data.TurnChoice = nil
 			local isWallBoundOpening = (data.ItemName == "Wooden Grid Door" or data.ItemName == "Wooden Sliding Glass Window")
-				and data.BoundTallWall or (data.ItemName == "Wooden Door" and #(data.BoundDoorWalls or {}) == 2)
+				and data.BoundTallWall or (data.ItemName == "Wooden Door" and #(data.BoundDoorWalls or {}) > 0)
 			local rotationStep = if data.PreviewDoorAnchor or isWallBoundOpening then math.pi else math.rad(90)
 			data.RotationY = (data.RotationY + rotationStep) % (math.pi * 2)
-			if data.ItemName == "Checkout Counter" and not data.SupportTableTop then
+			if isWallBuildItem(data.ItemName) and not data.PreviewDoorAnchor then
+				positionWallOnGrid(data, data.BoundsCenter, true)
+			elseif data.ItemName == "Checkout Counter" and not data.SupportTableTop then
 				local placementRotation = CFrame.Angles(0, data.RotationY, 0) * data.SourceBoundsRotation
 				local footprintX, footprintZ = getPlacementFootprint(
 					data.ItemName,
@@ -3036,8 +3725,6 @@ function BuildMode.init(context)
 					snapAxis(data.BoundsCenter.Z, data.GridOriginZ, footprintZ, minZ, maxZ)
 				)
 			end
-			-- Rotate around the current bounds center; don't run the movement snap,
-			-- which can shift a wall when its grid-aligned end changes sides.
 			refreshSelectedShelfPreview()
 		end
 	end)
@@ -3071,7 +3758,9 @@ function BuildMode.init(context)
 			return deleteFunction:InvokeServer(data.MovingModel)
 		end)
 		if ok and deleted then
-			clearSelectedShelfPreview(false)
+			data.WindowWalls = {}
+			data.BoundDoorWalls = {}
+			clearSelectedShelfPreview(true)
 		else
 			showPlacementFeedback(if ok and message then message else "Could not delete this object.")
 		end
@@ -3082,19 +3771,49 @@ function BuildMode.init(context)
 		if not data then
 			return
 		end
+		if data.IncompleteDoorWall then
+			showPlacementFeedback("Use 4 one-grid or 2 full unused tall walls.")
+			return
+		end
+		if isWindow(data.ItemName) and not data.BoundTallWall then
+			showPlacementFeedback("Use 2 adjoining one-grid tall walls or 1 full tall wall.")
+			return
+		end
+		if data.OutsideFloor then
+			showPlacementFeedback("Choose an unlocked grid line or floor.")
+			return
+		end
+		if isWallBuildItem(data.ItemName) then
+			local path, reason = getWallPath(data)
+			if not path or reason then
+				showPlacementState(data, selectedShelfPreview, selectedShelfGridCells, false)
+				showPlacementFeedback(reason or "Invalid wall path.")
+				return
+			end
+		end
+		if data.FloorBounds then
+			local available, reason = FloorTiles.available(data.BoundsCenter, data.FloorBounds, data.GroundFloors,
+				data.PlacementArea:FindFirstChild("PlacedFurniture"), data.MovingModel)
+			if not available then
+				showPlacementState(data, selectedShelfPreview, selectedShelfGridCells, false)
+				showPlacementFeedback(reason)
+				return
+			end
+		end
 		local placeFunction = ReplicatedStorage:FindFirstChild("PlaceBuildShelf")
 		if not placeFunction or not placeFunction:IsA("RemoteFunction") then
 			return
 		end
-		local endOffset = getTallWallGridEndOffset(data.ItemName, data.RotationY, data.SourceBoundsRotation)
 		local keepPlacementPreview = (
 			data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall" or data.ItemName == "Tatami Floor"
 		) and data.MovingModel == nil
 		local surfacePosition = if data.BoundTallWall then data.BoundsCenter else Vector3.new(
-			data.BoundsCenter.X - endOffset.X,
+			data.BoundsCenter.X,
 			data.FloorPart.Position.Y + data.FloorPart.Size.Y / 2,
-			data.BoundsCenter.Z - endOffset.Z
+			data.BoundsCenter.Z
 		)
+		if data.Placing then return end
+		data.Placing = true
 		local ok, placed, message = pcall(function()
 			return placeFunction:InvokeServer(
 				data.ItemName,
@@ -3103,14 +3822,27 @@ function BuildMode.init(context)
 				data.MovingModel,
 				data.BoundTallWall,
 				data.BoundTallWall ~= nil,
-				data.ColorIndex
+				data.ColorIndex,
+				data.WallBefore,
+				data.WallAfter,
+				data.Turns,
+				data.FloorBounds,
+				data.WallLength,
+				applyAll:GetAttribute("Checked") == true
 			)
 		end)
+		data.Placing = false
+		if data ~= selectedShelfPlacementData then return end
 		if ok and placed then
-			if not keepPlacementPreview then
+			if not keepPlacementPreview or (data.Path and #data.Path.Sections > 0)
+				or (data.FloorBounds and (data.FloorBounds.West + data.FloorBounds.East
+					+ data.FloorBounds.North + data.FloorBounds.South) > 0) then
 				clearSelectedShelfPreview(true)
+			else
+				refreshSelectedShelfPreview()
 			end
 		elseif ok and message then
+			showPlacementState(data, selectedShelfPreview, selectedShelfGridCells, false)
 			warn(tostring(data.ItemName) .. " placement failed: " .. tostring(message))
 			showPlacementFeedback(message)
 		elseif not ok then

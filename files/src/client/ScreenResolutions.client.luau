@@ -111,6 +111,11 @@ local function bindInteractionButton(button)
 end
 
 local function bindScreenGui(screenGui)
+	if screenGui.Name == "BookProductsComputerGui" then
+		screenGui:GetAttributeChangedSignal("ScaleContentsTogether"):Connect(function()
+			if updateScale then updateScale() end
+		end)
+	end
 	local function bindResponsiveDescendant(descendant)
 		if descendant:IsA("GuiObject") and descendant:GetAttribute("UseResolutionScale") == true then
 			bindGuiObject(descendant)
@@ -151,17 +156,21 @@ updateScale = function()
 	local usableHeight = math.max(1, viewport.Y - safeInsets.Y)
 	local scale = math.clamp(math.min(viewport.X / 1280, usableHeight / 720), 0.72, 1.15)
 	local interactionButtonScale = math.clamp(0.85 + (scale - 0.72) * (0.15 / 0.28), 0.85, 1)
+	-- The desktop computer scales its entire window. Its nested controls
+	-- still use the existing per-control adjustments on compact screens.
+	local computer = playerGui:FindFirstChild("BookProductsComputerGui")
+	local scaleTogether = computer and computer:GetAttribute("ScaleContentsTogether")
 	playerGui:SetAttribute("BookProductsThumbnailColumns", 3)
 	for guiObject, uiScale in pairs(scaleByGuiObject) do
 		if guiObject.Parent and uiScale.Parent == guiObject then
-			uiScale.Scale = scale
+			uiScale.Scale = if scaleTogether and guiObject:IsDescendantOf(computer) then 1 else scale
 		else
 			scaleByGuiObject[guiObject] = nil
 		end
 	end
 	for button, uiScale in pairs(scaleByInteractionButton) do
 		if button.Parent and uiScale.Parent == button then
-			uiScale.Scale = interactionButtonScale
+			uiScale.Scale = if scaleTogether and button:IsDescendantOf(computer) then 1 else interactionButtonScale
 		else
 			scaleByInteractionButton[button] = nil
 		end

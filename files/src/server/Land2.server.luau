@@ -173,7 +173,6 @@ local function makePlotMailbox(xSign, doorCenterZ, number)
 end
 
 local function makeInteractiveNarrowSideGate(xSign, z, sideWallZ, doorCenterX)
-	return nil
 	local doorModel = Instance.new("Model")
 	doorModel.Name = "InteractivePlotSideGate"
 	doorModel.Parent = map

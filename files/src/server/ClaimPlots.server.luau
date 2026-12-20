@@ -243,6 +243,25 @@ local function createAuthorizationHook(plot)
 	end
 end
 
+local confirmUnclaim = Instance.new("RemoteEvent")
+confirmUnclaim.Name = "ConfirmPlotUnclaim"
+confirmUnclaim.Parent = ReplicatedStorage
+local pendingUnclaims = {}
+local requestId = 0
+confirmUnclaim.OnServerEvent:Connect(function(player, id, accepted)
+	local request = pendingUnclaims[player]
+	if not request or request.id ~= id then return end
+	pendingUnclaims[player] = nil
+	if accepted ~= true then return end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not root or not request.post.Parent or (root.Position - request.post.Position).Magnitude > 13
+		or os.clock() > request.expires then
+		noticeEvent:FireClient(player, "Use the mailbox again to unclaim your plot.", 3)
+		return
+	end
+	request.confirm(player, true)
+end)
+
 local function makeMailboxPrompt(plotNumber, plot, mailbox)
 	local post = mailbox.PrimaryPart
 	if not post then
@@ -257,13 +276,14 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = post
 
-	prompt.Triggered:Connect(function(player)
+	local function useMailbox(player, confirmed)
 		if player:GetAttribute("Land1ProgressReady") ~= true then
 			noticeEvent:FireClient(player, "Your plot data is still loading. Try again shortly.", 2)
 			return
 		end
 		local ownerUserId = owners[plotNumber] or 0
 		local currentPlot = playerClaims[player.UserId]
+		if confirmed and (ownerUserId ~= player.UserId or currentPlot ~= plotNumber) then return end
 		if busy[player.UserId] then
 			return
 		end
@@ -282,8 +302,25 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 		end
 
 		if ownerUserId == player.UserId and currentPlot == plotNumber then
+			if not confirmed then
+				requestId += 1
+				pendingUnclaims[player] = {
+					id = requestId, post = post, confirm = useMailbox, expires = os.clock() + 60,
+				}
+				busy[player.UserId] = nil
+				confirmUnclaim:FireClient(player, requestId)
+				return
+			end
 			local resetBuildEvent = plot:FindFirstChild("ResetPlotBuild")
-			invokePlotBuildHook("SaveSavedPlotBuild", player, plot)
+			if not invokePlotBuildHook("SaveSavedPlotBuild", player, plot) then
+				noticeEvent:FireClient(player, "Could not save your plot. Please try unclaiming again.", 3)
+				busy[player.UserId] = nil
+				local customers = script.Parent:FindFirstChild("FinishPlotCustomers")
+				if customers and plot:GetAttribute("OwnerUserId") == player.UserId then
+					customers:Invoke(plot, true)
+				end
+				return
+			end
 			if resetBuildEvent and resetBuildEvent:IsA("BindableEvent") then
 				resetBuildEvent:Fire()
 			end
@@ -371,6 +408,9 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 		end
 		noticeEvent:FireClient(player, claimNotice, 2.5)
 		busy[player.UserId] = nil
+	end
+	prompt.Triggered:Connect(function(player)
+		useMailbox(player, false)
 	end)
 end
 
@@ -645,6 +685,7 @@ end)
 
 Players.PlayerAdded:Connect(loadPlayerClaim)
 Players.PlayerRemoving:Connect(function(player)
+	pendingUnclaims[player] = nil
 	local plotNumber = playerClaims[player.UserId]
 	if not plotNumber then
 		for ownedPlot, ownerUserId in pairs(owners) do
