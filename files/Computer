@@ -79,3 +79,43 @@ Delivery
 - fix the computer UI screen resolution. the Computer UI is compatible to smaller screens but in big screens like monitor the UI's are forced to fit to the small computer UI 
 - but now the order page columns which is the delivery details scattered in smaller screen device
 - if players order a books then leave/unclaim the plot. save the time delivery progress. the hour/minutes that hasn't done yet will continue when they rejoin/claim a plot again. and the Delivery Time column in the Delivery Details should be edited/updated based on the server game time.
+
+ORDER STATUS
+- Preparing = red
+- In Transit = blue
+ - Delivered = green
+
+- display only the Box 12 pcs price, Sell Price aand Rent Price to the computer UI. Sell Price and Rent Price should be in 2 columns instead
+
+- inside the Plot button in computer UI add 2 buttons. HR button and Expand Plot button. the buttons should have icons
+
+* HR BUTTON
+- Hire
+- Staff 
+- Payroll
+
+inside the Hire button add 10 random profiles of a staff that can be hired by the player plot owner. Rely with this details dependency for their background .try to still make it random without exceeding their dependencies.
+
+STAFF DEPENDENCY (COMPUTER UI)
+
+Cashier
+- Hourly Rate: ¥1,200
+- Hourly Overtime Rate: ¥1,300
+- Hours Work/Day: 8
+
+Stocker
+- Hourly Rate: ¥1,400
+- Hourly Overtime Rate: ¥1,500
+- Hours Work/Day: 8 
+
+Bookseller                  
+- Hourly Rate: ¥1,600
+- Hourly Overtime Rate: ¥1,700
+- Hours Work/Day: 8
+
+Receiver   
+- Hourly Rate: ¥1,800
+- Hourly Overtime Rate: ¥1,900      
+- Hours Work/Day: 8
+
+- include staff age and gender in the Hire Page

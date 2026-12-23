@@ -12,3 +12,51 @@ don't add label to the books while delivering it. the sound effects for the "Ord
 the interaction should be to the Delivery Model before it leaves. it must be "Sign" interaction
 - the carton with books delivery should be place/release near where the delivery rider stops
 
+Each box contains 12 books. Unit cost, sell price and rent price are per book.
+
+1. Periodicals
+
+| Category                         | Box cost | Unit cost |   Sell |  Rent |
+|----------------------------------|---------:|----------:|-------:|------:|
+| Magazines                        |   ¥7,440 |      ¥620 |   ¥800 |  ¥160 |
+| Newspapers                       |   ¥1,440 |      ¥120 |   ¥160 |   ¥40 |
+
+2. Age-Specific & Format Categories
+
+| Category                         | Box cost | Unit cost |   Sell |  Rent |
+|----------------------------------|---------:|----------:|-------:|------:|
+| Children's Books & Picture Books |  ¥13,080 |    ¥1,090 | ¥1,400 |  ¥280 |
+| Illustrated Encyclopedias        |  ¥20,640 |    ¥1,720 | ¥2,200 |  ¥440 |
+| Study Guides & Textbooks         |  ¥15,960 |    ¥1,330 | ¥1,700 |  ¥340 |
+| Pocket Paperbacks                |   ¥6,960 |      ¥580 |   ¥750 |  ¥150 |
+
+3. Fiction & Literature Categories
+
+| Category                         | Box cost | Unit cost |   Sell |  Rent |
+|----------------------------------|---------:|----------:|-------:|------:|
+| Manga                            |   ¥5,640 |      ¥470 |   ¥600 |  ¥120 |
+| Novels / Fiction                 |  ¥15,000 |    ¥1,250 | ¥1,600 |  ¥320 |
+| Light Novels                     |   ¥7,440 |      ¥620 |   ¥800 |  ¥160 |
+| Historical Fiction               |  ¥16,800 |    ¥1,400 | ¥1,800 |  ¥360 |
+| Classical Literature             |   ¥8,400 |      ¥700 |   ¥900 |  ¥180 |
+
+4. Non-Fiction & Practical Categories
+
+| Category                         | Box cost | Unit cost |   Sell |  Rent |
+|----------------------------------|---------:|----------:|-------:|------:|
+| Practical / How-To Books         |  ¥14,040 |    ¥1,170 | ¥1,500 |  ¥300 |
+| Business & Self-Help             |  ¥15,480 |    ¥1,290 | ¥1,650 |  ¥330 |
+| History & Humanities             |  ¥18,720 |    ¥1,560 | ¥2,000 |  ¥400 |
+| Science & Technology             |  ¥22,440 |    ¥1,870 | ¥2,400 |  ¥480 |
+| Art & Photography                |  ¥30,000 |    ¥2,500 | ¥3,200 |  ¥640 |
+
+- create another book into products area.
+Magazine Section
+- Journey Japan
+- Gourmet Nippon
+
+Thumbnail
+- 131216687794112 Journey Japan
+- 131755711848455 Gourmet Nippon
+
+- create also a simple image icon in inventory bar for the 2 new books like the first 4 books

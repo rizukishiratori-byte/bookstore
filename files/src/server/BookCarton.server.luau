@@ -12,6 +12,9 @@ local function getOrCreateRemoteEvent(name)
 	return remote
 end
 
+local CartonCarry = require(script.Parent:WaitForChild("CartonCarry"))
+local carryCartonEvent = getOrCreateRemoteEvent("CarryDeliveryCarton")
+local stockShelfEvent = getOrCreateRemoteEvent("StockShelfFromCarton")
 local placeBookInCartonEvent = getOrCreateRemoteEvent("PlaceBookInCarton")
 local takeBookFromCartonEvent = getOrCreateRemoteEvent("TakeBookFromCarton")
 local placementResultEvent = ReplicatedStorage:WaitForChild("ShelfBookPlacementResult")
@@ -32,12 +35,76 @@ local toolNamesBySource = {
 	Newspaper = "Morning Sun Newspaper",
 	TokyoTimesNewspaper = "Tokyo Times",
 	MainichiNewspaper = "Mainichi News",
+	JourneyJapan = "Journey Japan",
+	GourmetNippon = "Gourmet Nippon",
 }
 
 local function rejectPlacement(player, message)
 	placementResultEvent:FireClient(player, message)
 	return false
 end
+
+local lastLift = setmetatable({}, {__mode = "k"})
+carryCartonEvent.OnServerEvent:Connect(function(player, carton)
+	if typeof(carton) ~= "Instance" or not carton:IsDescendantOf(Workspace)
+		or not CartonCarry.loaded(carton, player.UserId) then return end
+	local plot = carton.Parent
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId
+		or player:GetAttribute("Land1ProgressReady") ~= true then return end
+	local now = os.clock()
+	if now - (lastLift[player] or -1) < 0.65 then return end
+	lastLift[player] = now
+	local holder = CartonCarry.holder(carton)
+	if holder == character then
+		CartonCarry.putDown(carton)
+		return
+	end
+	if carton:GetAttribute("InInventory") then return end
+	if character:FindFirstChildOfClass("Tool") or character:GetAttribute("HoldingCarton") then return end
+	if not CartonCarry.hasSpace(player) then
+		bookPickupNoticeEvent:FireClient(player, "InventoryFull")
+		return
+	end
+	if (root.Position - carton.CartonBase.Position).Magnitude > 8 then
+		rejectPlacement(player, "Move closer to pick up the carton.")
+		return
+	end
+	if holder then
+		if holder:GetAttribute("StaffOwnerId") ~= player.UserId then return end
+		CartonCarry.release(holder)
+	end
+	if CartonCarry.store(player, carton, true) then bookInteractionSoundEvent:FireClient(player) end
+end)
+
+local Stocker = require(script.Parent:WaitForChild("Stocker"))
+local stocking = {}
+stockShelfEvent.OnServerEvent:Connect(function(player, shelf)
+	local character = player.Character
+	if not character or stocking[player] or not character:GetAttribute("HoldingCarton")
+		or player:GetAttribute("Land1ProgressReady") ~= true then return end
+	if typeof(shelf) ~= "Instance" or not shelf:IsA("Model")
+		or (shelf.Name ~= "Single Wooden Shelf" and shelf.Name ~= "Double Wooden Shelf") then return end
+	local furniture = shelf.Parent
+	local plot = furniture and furniture.Parent
+	if not plot or furniture.Name ~= "PlacedFurniture" or plot.Parent ~= Workspace:FindFirstChild("LandLayout")
+		or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then return end
+	for _, box in ipairs(plot:GetChildren()) do
+		if CartonCarry.holder(box) ~= character or not CartonCarry.loaded(box, player.UserId) then continue end
+		stocking[player] = true
+		character:SetAttribute("StockingShelf", true)
+		local ok, message = pcall(Stocker.stockSelectedShelf, player, box, shelf, bookInteractionSoundEvent)
+		stocking[player] = nil
+		character:SetAttribute("StockingShelf", nil)
+		if not ok then
+			warn("Carton stocking failed", message)
+			message = "Stocking stopped. Please try again."
+		end
+		if message and player.Parent then placementResultEvent:FireClient(player, message) end
+		return
+	end
+end)
 
 local function getCarton()
 	local area = Workspace:FindFirstChild("Book Products Area")
@@ -76,6 +143,10 @@ local function getBookSourceName(tool, assets)
 		return "TokyoTimesNewspaper"
 	elseif string.find(lowerName, "mainichi news", 1, true) then
 		return "MainichiNewspaper"
+	elseif lowerName == "journey japan" then
+		return "JourneyJapan"
+	elseif lowerName == "gourmet nippon" then
+		return "GourmetNippon"
 	end
 	return nil
 end
@@ -110,7 +181,7 @@ local function placeBookInCarton(player, carton, hitPosition)
 		return rejectPlacement(player, "Your inventory is still loading. Try again shortly.")
 	end
 	local canUseCarton, isDeliveryCarton = canPlayerUseCarton(player, carton)
-	if not canUseCarton or typeof(hitPosition) ~= "Vector3" then
+	if not canUseCarton or CartonCarry.holder(carton) or typeof(hitPosition) ~= "Vector3" then
 		return rejectPlacement(player, "Tap the carton to put your book inside.")
 	end
 	local character = player.Character
@@ -226,6 +297,7 @@ takeBookFromCarton = function(player, book)
 		return
 	end
 	local bookCarton = book.Parent
+	if CartonCarry.holder(bookCarton) then return end
 	local isDeliveryBook = book:GetAttribute("IsDeliveryCartonBook") == true
 	if (isDeliveryBook and (bookCarton:GetAttribute("IsDeliveryCarton") ~= true
 		or tonumber(bookCarton:GetAttribute("DeliveryOwnerUserId")) ~= player.UserId

@@ -25,23 +25,7 @@ Message should be 1 per customer then leave
 (Bubble chat should be translucent black with pink border) i want the percentage of each renters/buyer and customer type to split accurately
 
 Customer Rent a book
-- some customers rent a book by picking 1 book from shelf then go to cashier to pay a half percent from the book price for its rent then read the book for a sec/minute into available sitting/chair after that customer return the book 
-
-Customer Type
-1. Casual (40% chance) white floating label
-- Buyer = 1 book
-- Renter = 1 book/2min reading time
-2. Enthusiast (35% chance) pink floating label
-- Buyer = 1-2 books
-- Renter = 1-2 books 1.5min/book reading time
-3. VIP (15% chance) yellow floating label
-- Buyer = 2-5 books
-- Renter = 2 books 1min/book reading time
-4. Celebrity (10% chance) rainbow floating label
-- Buyer = 3-6 books
-- Renter = 2 books 30sec/book reading time
-
--remove the floating name of the customers
+- some customers rent a book by picking 1 book from shelf then go to cashier to pay a half percent from the book price for its rent then read the book for a sec/minute into available sitting/chair after that customer return the book s
 
 Checkout Details Screen 
 (make this a vertical screen,, the design should be like a receipt)
@@ -142,6 +126,42 @@ save the delivery orders of the player to their progress including
 - "I'll visit when it's less crowded."
 - "Wow, it's busy today!"
 - "There's barely any space left!"
-
 if there no more counters available
 
+- customers still struggles to sit to the chair with a table. make customer only reach the closest side of the table to chair which will they sit
+- some customers are only taking back the book after paying for rent in the counter. i thiink they can't still reach a seat when there is many objects or table/chairs
+- sometimes customer are spinning when they can't move. make the customer undistractable to any other customers/players or even objects
+
+CUSTOMER TYPES
+
+- Student — Study Guides & Textbooks, Manga, Light Novels
+- Office Worker — Newspapers, Magazines, Business & Self-Help
+- Casual Reader — Magazines, Pocket Paperbacks, Novels / Fiction
+- Bookworm — Novels / Fiction, Historical Fiction, Classical Literature
+- Manga Fan — Manga, Light Novels
+- Anime Fan — Manga, Light Novels, Magazines
+- Child — Children’s Books & Picture Books, Illustrated Encyclopedias
+- Parent — Children’s Books & Picture Books, Practical / How-To Books
+- Elderly Reader — Newspapers, Historical Fiction, Classical Literature, History & Humanities
+- Teacher — Study Guides & Textbooks, Illustrated Encyclopedias, History & Humanities
+- University Student — Study Guides & Textbooks, Science & Technology, History & Humanities
+- Businessperson — Newspapers, Business & Self-Help
+- Hobbyist — Practical / How-To Books, Magazines
+- Artist — Art & Photography, Magazines
+- Photographer — Art & Photography, Magazines
+- Researcher — Illustrated Encyclopedias, Science & Technology, History & Humanities
+- Tourist — Magazines, Pocket Paperbacks, History & Humanities
+- Technology Enthusiast — Science & Technology, Practical / How-To Books
+- History Enthusiast — Historical Fiction, History & Humanities, Classical Literature
+Use these for customer types remove the old.
+
+- Customer types can only unlock until their categories are unlocked by the player. if all 4 categories are unlocked by the player give each 25% customer types for the whole day
+- there still  many customers that not interested in periodicals.  i only unlocked periodicals category
+
+- Renters — 50%
+- Buyers — 40%
+- Browser - 10%
+This applies to every whole 1 day. Customer can also ask assistant/players to an specific book they  want to buy.
+
+- Customers with concerns = 40%
+- Normal customer = 60%

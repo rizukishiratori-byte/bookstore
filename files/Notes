@@ -228,3 +228,11 @@ BUILD MODE
 - they are saying i can't reach a free seat. i want customers to always reach any seats that snapped to the correct table
 - customers should be able to sit the chairs that are at the end of the wall. force to make it possible by reaching only the nearest part of the table to the chair then customers can be teleported to it
 - if players are holding a book then tries to pick a book from the table objects. prompt the "You ar holding an item!" and the warning sound effects. this only applies to the players getting a book to the table
+- can you also try to get the actual roblox default model of a Man and a Woman and use  it as Staff Models?
+- now we will create our own interaction UI for all the interaction we have in the game. i want to be smaller. i can let you create design for it now and check it after. for now try atleast you best that can be suitable for an interaction UI
+- now players can only  pick up the delivered carton. but there is no stock book  to shelf function while in the carton holding by a player. add also a interaction to the shelf while holding the carton to
+stock the books in the specefic shelf players are holding
+
+- add ui interaction to the carton. "Pick Up Box".
+- for the shelves add only a tap and hold interaction to the shelf that players wants to stock the 
+book in the carton they are holding/carrying.

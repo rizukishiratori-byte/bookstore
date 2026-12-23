@@ -1,6 +1,8 @@
+local Cashier = require(script.Parent:WaitForChild("Cashier"))
 local CheckoutLine = {}
 local capacity = 6 -- Includes the customer at the register.
 local lines = {}
+local helpSpots = {}
 
 local function counters(furniture)
 	local available = {}
@@ -11,7 +13,7 @@ local function counters(furniture)
 		local line = lines[top]
 		local count = if line then #line.entries else 0
 		if count < capacity then
-			table.insert(available, {top = top, count = count})
+			table.insert(available, {top = top, count = count, staffed = Cashier.atCounter(top) ~= nil})
 		end
 	end
 	return available
@@ -22,6 +24,7 @@ function CheckoutLine.available(furniture)
 end
 
 function CheckoutLine.leave(visit)
+	helpSpots[visit] = nil
 	local line = visit.checkoutLine
 	if not line then return end
 	visit.checkoutLine = nil
@@ -34,6 +37,9 @@ function CheckoutLine.leave(visit)
 end
 
 local function clearOfLines(furniture, point)
+	for _, spot in pairs(helpSpots) do
+		if spot.furniture == furniture and (spot.point - point).Magnitude < 2.9 then return false end
+	end
 	for top, line in pairs(lines) do
 		if top.Parent and top.Parent.Parent == furniture then
 			for _, slot in ipairs(line.slots) do
@@ -44,15 +50,58 @@ local function clearOfLines(furniture, point)
 	return true
 end
 
+-- Reserve a place beside the register without taking a payment slot.
+function CheckoutLine.approachForHelp(visit, nav, furniture)
+	local choices = counters(furniture)
+	local origin = nav:position()
+	table.sort(choices, function(a, b)
+		if a.staffed ~= b.staffed then return a.staffed end
+		return (a.top.Position - origin).Magnitude < (b.top.Position - origin).Magnitude
+	end)
+	local floors = nav:floors()
+	for _, choice in ipairs(choices) do
+		local top = choice.top
+		local frame = top.CFrame
+		local center = Vector3.new(top.Position.X, nav.y, top.Position.Z)
+		local function valid()
+			return nav.active() and not visit.released and top.Parent and top.Parent.Parent == furniture
+				and furniture.Parent == nav.plot and top.CFrame == frame
+		end
+		local corner = center - frame.LookVector * (top.Size.Z / 2 + 1.6)
+		for _, side in ipairs({1, -1}) do
+			local edge = frame.RightVector * side
+			for _, point in ipairs({
+				corner + edge * (top.Size.X / 2),
+				center + edge * (top.Size.X / 2 + 1.6),
+				corner + edge * (top.Size.X / 2 + 1.6),
+			}) do
+				if not clearOfLines(furniture, point) or not nav:canWalk(floors, point, point) then continue end
+				local route = nav:route(floors, {point})
+				if not valid() then return end
+				if not route or not clearOfLines(furniture, point) then continue end
+				helpSpots[visit] = {point = point, furniture = furniture}
+				if nav:follow(floors, route) and valid() then
+					nav:face(center)
+					return valid
+				end
+				helpSpots[visit] = nil
+				if not valid() then return end
+			end
+		end
+	end
+end
+
 local function nextSlots(nav, top, line)
 	local front, right = -top.CFrame.LookVector, top.CFrame.RightVector
 	local tail = line and line.slots[#line.slots]
 	local options = {}
 	if not tail then
 		local center = Vector3.new(top.Position.X, nav.y, top.Position.Z)
-		local first = center + front * (top.Size.Z / 2 + 2)
-		for _, offset in ipairs({0, -1.5, 1.5}) do
-			table.insert(options, first + right * offset)
+		for _, distance in ipairs({2, 1}) do
+			local first = center + front * (top.Size.Z / 2 + distance)
+			for _, offset in ipairs({0, -1.5, 1.5}) do
+				table.insert(options, first + right * offset)
+			end
 		end
 	else
 		-- Continue straight where possible, then turn around shelves and walls.
@@ -70,6 +119,7 @@ local function reserve(visit, nav, furniture, tried)
 	local choices = counters(furniture)
 	local position = nav:position()
 	table.sort(choices, function(a, b)
+		if not visit.tutorial and a.staffed ~= b.staffed then return a.staffed end
 		if a.count ~= b.count then return a.count < b.count end
 		return (a.top.Position - position).Magnitude < (b.top.Position - position).Magnitude
 	end)

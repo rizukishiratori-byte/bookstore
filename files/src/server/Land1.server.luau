@@ -953,6 +953,7 @@ local function makePlotFloatingLabel(number, x, z)
 	label.Parent = billboard
 end
 
+local plotsBySide = {[-1] = {}, [1] = {}}
 for zIndex, z in ipairs(plotZs) do
 	for _, xSign in ipairs({1, -1}) do
 		-- Number from the spawn end, with the first plot on the player's left.
@@ -973,6 +974,7 @@ for zIndex, z in ipairs(plotZs) do
 		plotModel:SetAttribute("Land1SpaceProgress", 0)
 		plotModel:SetAttribute("ShopOpen", false)
 		plotModel.Parent = map
+		plotsBySide[xSign][z] = plotModel
 
 		local buildGrid = Instance.new("Folder")
 		buildGrid.Name = "PlotBuildGrid"
@@ -1265,12 +1267,19 @@ local function makeStreetLight(sideSign, z, number, xOverride, baseHeightOffset,
 end
 
 -- Place one lantern near the road-facing right corner of every plot.
+local makePlotTrashCan = require(script.Parent.PlotTrashCan)
 local streetLightNumber = 0
 for _, xSign in ipairs({-1, 1}) do
 	for _, z in ipairs(plotZs) do
 		streetLightNumber += 1
 		local rightCornerZ = z + xSign * (plotDepth / 2 - 1.5)
 		makeStreetLight(xSign, rightCornerZ, streetLightNumber)
+		local binX = xSign * (laneWidth / 2 + sidewalkWidth / 2 + 0.7)
+		local binBase = origin + Vector3.new(binX, roadTopOffset + sidewalkHeight, rightCornerZ - xSign * 1.8)
+		local bin = Instance.new("ObjectValue")
+		bin.Name = "TrashCan"
+		bin.Value = makePlotTrashCan(makePart, map, binBase, streetLightNumber)
+		bin.Parent = plotsBySide[xSign][z]
 	end
 end
 

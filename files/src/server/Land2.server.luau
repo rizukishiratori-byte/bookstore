@@ -490,12 +490,16 @@ local function makeStreetLight(sideSign, z, number, xOverride, baseHeightOffset)
 end
 
 -- Place one lantern near the road-facing right corner of every plot.
+local makePlotTrashCan = require(script.Parent.PlotTrashCan)
 local streetLightNumber = 0
 for _, xSign in ipairs({-1, 1}) do
 	for _, z in ipairs(plotZs) do
 		streetLightNumber += 1
 		local rightCornerZ = z + xSign * (plotDepth / 2 - 1.5)
 		makeStreetLight(xSign, rightCornerZ, streetLightNumber)
+		local binX = xSign * (laneWidth / 2 + sidewalkWidth / 2 + 0.7)
+		local binBase = origin + Vector3.new(binX, roadTopOffset + sidewalkHeight, rightCornerZ - xSign * 1.8)
+		makePlotTrashCan(makePart, map, binBase, streetLightNumber)
 	end
 end
 

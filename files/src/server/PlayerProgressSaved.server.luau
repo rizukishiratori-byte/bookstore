@@ -20,6 +20,8 @@ local bookInventoryToolNames = {
 	Newspaper = "Morning Sun Newspaper",
 	TokyoTimesNewspaper = "Tokyo Times",
 	MainichiNewspaper = "Mainichi News",
+	JourneyJapan = "Journey Japan",
+	GourmetNippon = "Gourmet Nippon",
 }
 local legacyStoreNames = {
 	"Land1PlayerProgress_v1",
@@ -398,7 +400,50 @@ task.spawn(function()
 end)
 
 local function normalizeProgress(value)
+	if type(value) == "table" then value = value.SpaceProgress end
 	return math.clamp(math.floor(tonumber(value) or 0), 0, 3)
+end
+
+local legacyCategories = DataStoreService:GetDataStore("BookCategoryUnlocks_v2")
+local categoryAttributes = {
+	["Periodicals"] = "BookCategoryUnlock_Periodicals",
+	["Age-Specific & Format Categories"] = "BookCategoryUnlock_AgeSpecific",
+	["Fiction & Literature Categories"] = "BookCategoryUnlock_Fiction",
+	["Non-Fiction & Practical Categories"] = "BookCategoryUnlock_NonFiction",
+}
+
+local function progressRecord(current)
+	if type(current) == "table" then return current end
+	return {SpaceProgress = normalizeProgress(current)}
+end
+
+local function applyCategories(player, unlocks)
+	for name, attribute in pairs(categoryAttributes) do
+		-- A free unlock can arrive while a prior read is still in flight.
+		player:SetAttribute(attribute, unlocks[name] == true
+			or (name == "Periodicals" and player:GetAttribute(attribute) == true))
+	end
+	player:SetAttribute("BookCategoriesReady", true)
+end
+
+-- Only a missing field needs migration. An empty table is a valid fresh start.
+local function loadCategories(player, progress)
+	local key = tostring(player.UserId)
+	local unlocks = progressRecord(progress).BookCategoryUnlocks
+	if type(unlocks) ~= "table" then
+		local legacy = legacyCategories:GetAsync(key)
+		local imported = {}
+		for name in pairs(categoryAttributes) do
+			if type(legacy) == "table" and legacy[name] == true then imported[name] = true end
+		end
+		local saved = progressStore:UpdateAsync(key, function(current)
+			local record = progressRecord(current)
+			if type(record.BookCategoryUnlocks) ~= "table" then record.BookCategoryUnlocks = imported end
+			return record
+		end)
+		unlocks = saved.BookCategoryUnlocks
+	end
+	applyCategories(player, unlocks)
 end
 
 local function normalizeYen(value)
@@ -429,7 +474,7 @@ developerAddMoneyEvent.OnServerEvent:Connect(function(player)
 	player:SetAttribute("Yen", normalizeYen(currentYen + 10000))
 end)
 
-local function saveProgress(userId, progress)
+local function saveProgress(userId, progress, category, freeUnlocked)
 	if resettingUsers[userId] then
 		return
 	end
@@ -444,16 +489,58 @@ local function saveProgress(userId, progress)
 	end
 	saveLocks[userId] = true
 	progress = normalizeProgress(progress)
-	local ok, err = pcall(function()
-		progressStore:UpdateAsync(tostring(userId), function(current)
-			return math.max(normalizeProgress(current), progress)
+	local ok, result = pcall(function()
+		return progressStore:UpdateAsync(tostring(userId), function(current)
+			local record = progressRecord(current)
+			record.SpaceProgress = math.max(normalizeProgress(record), progress)
+			if freeUnlocked and type(record.BookCategoryUnlocks) == "table" then
+				record.BookCategoryUnlocks.Periodicals = true
+			end
+			if category then
+				if type(record.BookCategoryUnlocks) ~= "table" then return nil end
+				record.BookCategoryUnlocks[category] = true
+			end
+			return record
 		end)
 	end)
 	saveLocks[userId] = nil
 	if not ok then
-		warn("Could not save plot progress for user " .. tostring(userId) .. ":", err)
+		warn("Could not save plot progress for user " .. tostring(userId) .. ":", result)
+		return nil
 	end
+	return result
 end
+
+local categoryProgress = Instance.new("BindableFunction")
+categoryProgress.Name = "BookCategoryProgress"
+categoryProgress.OnInvoke = function(player, category)
+	local userId = player.UserId
+	if resettingUsers[userId] or player:GetAttribute("Land1ProgressReady") ~= true then return false end
+	if not player:GetAttribute("BookCategoriesReady") then
+		if saveLocks[userId] then return false end
+		saveLocks[userId] = true
+		local ok, message = pcall(function()
+			loadCategories(player, progressStore:GetAsync(tostring(userId)))
+		end)
+		saveLocks[userId] = nil
+		if not ok then
+			warn("Could not retry category load:", message)
+			return false
+		end
+	end
+	if category then
+		if not categoryAttributes[category] then return false end
+		local saved = saveProgress(userId, player:GetAttribute("Land1SpaceProgress"), category)
+		if not saved then return false end
+		applyCategories(player, saved.BookCategoryUnlocks)
+	end
+	local statuses = {}
+	for name, attribute in pairs(categoryAttributes) do
+		statuses[name] = player:GetAttribute(attribute) == true
+	end
+	return statuses
+end
+categoryProgress.Parent = script.Parent
 
 local RentalPayments = require(script.Parent:WaitForChild("RentalPayments"))
 local function saveYen(player, refundId)
@@ -690,7 +777,12 @@ local function resetPlayerProgress(player)
 	local progressOk, progressError
 	for attempt = 1, 3 do
 		progressOk, progressError = pcall(function()
-			progressStore:RemoveAsync(tostring(userId))
+			-- Preserve existing category purchases, including Robux unlocks, on plot reset.
+			progressStore:UpdateAsync(tostring(userId), function(current)
+				local record = progressRecord(current)
+				record.SpaceProgress = 0
+				return record
+			end)
 		end)
 		if progressOk then
 			break
@@ -828,7 +920,8 @@ end
 grantFirstPlotClaimYenFunction.Parent = ReplicatedStorage
 
 local function queueProgressSave(player)
-	task.spawn(saveProgress, player.UserId, player:GetAttribute("Land1SpaceProgress"))
+	task.spawn(saveProgress, player.UserId, player:GetAttribute("Land1SpaceProgress"), nil,
+		player:GetAttribute("BookCategoryUnlock_Periodicals"))
 end
 
 local function queueYenSave(player)
@@ -854,8 +947,9 @@ local function loadPlayerProgress(player)
 	if not ok then
 		warn("Could not load plot progress for " .. player.Name .. "; progress will be session-only if storage is unavailable.")
 		savedProgress = 0
-	elseif savedProgress == nil then
-		savedProgress = 0
+	else
+		local loaded, message = pcall(loadCategories, player, savedProgress)
+		if not loaded then warn("Could not load saved book categories for " .. player.Name, message) end
 	end
 	local tutorialOk, savedTutorialStage = pcall(function()
 		return tutorialStore:GetAsync(tostring(player.UserId))
@@ -894,12 +988,25 @@ local function loadPlayerProgress(player)
 		queueYenSave(player)
 	end)
 	player:SetAttribute("Land1ProgressReady", true)
+	local function persistPeriodicals()
+		if not player:GetAttribute("BookCategoryUnlock_Periodicals") then return end
+		for attempt = 1, 3 do
+			if not player.Parent then return end
+			local statuses = categoryProgress:Invoke(player, "Periodicals")
+			if statuses and statuses.Periodicals then return end
+			task.wait(attempt * 2)
+		end
+	end
+	player:GetAttributeChangedSignal("BookCategoryUnlock_Periodicals"):Connect(persistPeriodicals)
+	local savedUnlocks = progressRecord(savedProgress).BookCategoryUnlocks
+	if type(savedUnlocks) ~= "table" or not savedUnlocks.Periodicals then persistPeriodicals() end
 end
 
 Players.PlayerAdded:Connect(loadPlayerProgress)
 Players.PlayerRemoving:Connect(function(player)
 	RentalPayments.refundUnfinished(player)
-	saveProgress(player.UserId, player:GetAttribute("Land1SpaceProgress"))
+	saveProgress(player.UserId, player:GetAttribute("Land1SpaceProgress"), nil,
+		player:GetAttribute("BookCategoryUnlock_Periodicals"))
 	saveYen(player)
 	saveBookInventory(player)
 	for _, connection in ipairs(bookInventoryConnections[player.UserId] or {}) do
@@ -917,7 +1024,7 @@ end
 
 game:BindToClose(function()
 	for _, player in ipairs(Players:GetPlayers()) do
-		task.spawn(saveProgress, player.UserId, player:GetAttribute("Land1SpaceProgress"))
+		queueProgressSave(player)
 		RentalPayments.refundUnfinished(player)
 		task.spawn(saveYen, player)
 		task.spawn(saveBookInventory, player)

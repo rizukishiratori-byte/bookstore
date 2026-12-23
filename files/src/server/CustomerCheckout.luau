@@ -1,20 +1,65 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
+local Cashier = require(script.Parent:WaitForChild("Cashier"))
+local cashierSeconds = 3
 
 local remote = Instance.new("RemoteEvent")
 remote.Name = "CustomerCheckoutReceipt"
 
-local names = {
-	Newspaper = "Morning Sun Newspaper",
-	MagazineCover = "Japan Life — Weekly Magazine",
-	TokyoTimesNewspaper = "Tokyo Times",
-	MainichiNewspaper = "Mainichi News",
-}
+local cashierBooks = Instance.new("RemoteEvent")
+cashierBooks.Name = "CashierBooks"
+cashierBooks.Parent = ReplicatedStorage
 
 local queues = {}
 local monitorWarnings = setmetatable({}, {__mode = "k"})
 local sequence = 0
 local Checkout = {}
+
+-- All amounts are yen. Orders are in whole boxes of 12 books.
+local packQuantity = 12
+local prices = {
+	["Magazines"] = {UnitCost = 620, Selling = 800, Rental = 160},
+	["Newspapers"] = {UnitCost = 120, Selling = 160, Rental = 40},
+	["Children's Books & Picture Books"] = {UnitCost = 1090, Selling = 1400, Rental = 280},
+	["Illustrated Encyclopedias"] = {UnitCost = 1720, Selling = 2200, Rental = 440},
+	["Study Guides & Textbooks"] = {UnitCost = 1330, Selling = 1700, Rental = 340},
+	["Pocket Paperbacks"] = {UnitCost = 580, Selling = 750, Rental = 150},
+	["Manga"] = {UnitCost = 470, Selling = 600, Rental = 120},
+	["Novels / Fiction"] = {UnitCost = 1250, Selling = 1600, Rental = 320},
+	["Light Novels"] = {UnitCost = 620, Selling = 800, Rental = 160},
+	["Historical Fiction"] = {UnitCost = 1400, Selling = 1800, Rental = 360},
+	["Classical Literature"] = {UnitCost = 700, Selling = 900, Rental = 180},
+	["Practical / How-To Books"] = {UnitCost = 1170, Selling = 1500, Rental = 300},
+	["Business & Self-Help"] = {UnitCost = 1290, Selling = 1650, Rental = 330},
+	["History & Humanities"] = {UnitCost = 1560, Selling = 2000, Rental = 400},
+	["Science & Technology"] = {UnitCost = 1870, Selling = 2400, Rental = 480},
+	["Art & Photography"] = {UnitCost = 2500, Selling = 3200, Rental = 640},
+}
+for _, price in pairs(prices) do
+	price.BoxCost = price.UnitCost * packQuantity
+end
+
+-- Only titles with physical book assets can be delivered.
+local products = {
+	["Journey Japan"] = {Source = "JourneyJapan", Type = "Magazines"},
+	["Gourmet Nippon"] = {Source = "GourmetNippon", Type = "Magazines"},
+	["Japan Life — Weekly Magazine"] = {Source = "MagazineCover", Type = "Magazines"},
+	["Morning Sun Newspaper"] = {Source = "Newspaper", Type = "Newspapers"},
+	["Tokyo Times"] = {Source = "TokyoTimesNewspaper", Type = "Newspapers"},
+	["Mainichi News"] = {Source = "MainichiNewspaper", Type = "Newspapers"},
+}
+local bySource, names, categories = {}, {}, {}
+for title, product in pairs(products) do
+	prices[title] = prices[product.Type]
+	bySource[product.Source] = prices[title]
+	names[product.Source] = title
+	categories[product.Source] = product.Type
+end
+
+Checkout.BookPrices = {
+	PackQuantity = packQuantity, ByName = prices, BySource = bySource, Products = products,
+	TitleBySource = names, CategoryBySource = categories,
+}
 
 local function formatYen(amount)
 	local digits = tostring(math.floor(amount))
@@ -53,7 +98,7 @@ local function makeReceipt(visit, renting)
 		if not line then
 			line = {
 				product = names[source] or source, qty = 0,
-				price = if renting then item.price / 2 else item.price,
+				price = if renting then item.prices.Rental else item.prices.Selling,
 			}
 			bySource[source] = line
 			table.insert(receipt.lines, line)
@@ -79,6 +124,20 @@ local function close(player, order)
 	if player.Parent == Players then remote:FireClient(player, "Close") end
 end
 
+-- Only send display data. The reserved books stay in the customer's visit.
+local function showCashierBooks(order)
+	local visit = order.visit
+	local belt = order.counterTop.Parent:FindFirstChild("CheckoutBelt")
+	local held = visit.carried and visit.carried:FindFirstChild("BookVisual")
+	if not belt or not held then return end
+	local sources = {}
+	for _, item in ipairs(visit.items) do
+		table.insert(sources, item.book:GetAttribute("ShelfBookSource"))
+	end
+	cashierBooks:FireAllClients(order.receipt.id, belt, held, order.cashier, sources,
+		workspace:GetServerTimeNow(), cashierSeconds)
+end
+
 -- Each counter has its own front customer. The player has one receipt UI.
 local function selectCounter(player, queue)
 	local first = queue[1]
@@ -87,7 +146,7 @@ local function selectCounter(player, queue)
 	if not root then return end
 	local best, distance = 1, math.huge
 	for index, order in ipairs(queue) do
-		if not order.counterTop.Parent then continue end
+		if order.cashier or not order.counterTop.Parent then continue end
 		local gap = (root.Position - order.counterTop.Position).Magnitude
 		if gap <= interactionDistance and gap < distance then
 			best, distance = index, gap
@@ -105,6 +164,10 @@ function Checkout.cancel(visit)
 	if not queue then return end
 	for index, order in ipairs(queue) do
 		if order.visit == visit then
+			if order.cashier then
+				-- Only a completed sale sends the register's sound source.
+				cashierBooks:FireAllClients(order.receipt.id, if order.paid then order.counterTop else nil)
+			end
 			if not order.paid then
 				updateCounterMonitor(order.counterTop, "READY", 0)
 			end
@@ -150,9 +213,28 @@ function Checkout.waitForPrint(visit, renting, counterTop, valid)
 	table.insert(queue, order)
 	updateCounterMonitor(counterTop, "AWAITING PAYMENT", order.receipt.total)
 	while not order.cancelled and valid() do
+		-- Both paths finish in this visit's payment code. Never credit yen here.
+		if order.requested then return order.receipt.total end
+		local cashier = if visit.tutorial then nil else Cashier.atCounter(counterTop)
+		if cashier ~= order.cashier then
+			if order.cashier then cashierBooks:FireAllClients(order.receipt.id) end
+			order.cashier = cashier
+			if cashier then
+				close(player, order)
+				order.finishAt = os.clock() + cashierSeconds
+				updateCounterMonitor(counterTop, "PROCESSING", order.receipt.total)
+				showCashierBooks(order)
+			else
+				updateCounterMonitor(counterTop, "AWAITING PAYMENT", order.receipt.total)
+			end
+		end
+		if cashier then
+			if os.clock() >= order.finishAt then return order.receipt.total end
+			task.wait(0.1)
+			continue
+		end
 		selectCounter(player, queue)
 		if queue[1] == order then
-			if order.requested then return order.receipt.total end
 			if not nearby(player, order) then
 				close(player, order)
 			elseif not order.waiting then
@@ -168,13 +250,14 @@ end
 
 function Checkout.paid(visit)
 	local player = visit.player
-	local queue = queues[player]
-	local order = queue and queue[1]
-	if order and order.visit == visit then
+	-- Staffed counters can finish independently of the player's selected receipt.
+	for _, order in ipairs(queues[player] or {}) do
+		if order.visit ~= visit then continue end
 		order.paid = true
 		updateCounterMonitor(order.counterTop, "PAID", order.receipt.total)
-		remote:FireClient(player, "Printed", order.receipt.id)
+		if not order.cashier then remote:FireClient(player, "Printed", order.receipt.id) end
 		Checkout.cancel(visit)
+		return
 	end
 end
 

@@ -1,24 +1,19 @@
-local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local unlockStore = DataStoreService:GetDataStore("BookCategoryUnlocks_v2")
 local yenSymbol = utf8.char(165)
 local categories = {
-	["Periodicals"] = {Attribute = "BookCategoryUnlock_Periodicals", Free = true},
+	["Periodicals"] = {Free = true},
 	["Age-Specific & Format Categories"] = {
-		Attribute = "BookCategoryUnlock_AgeSpecific",
 		YenPrice = 10000,
 		ProductId = 3740873592,
 	},
 	["Fiction & Literature Categories"] = {
-		Attribute = "BookCategoryUnlock_Fiction",
 		YenPrice = 15000,
 		ProductId = 3740732160,
 	},
 	["Non-Fiction & Practical Categories"] = {
-		Attribute = "BookCategoryUnlock_NonFiction",
 		YenPrice = 20000,
 		ProductId = 3740889192,
 	},
@@ -40,63 +35,40 @@ end
 
 local purchaseLocks = {}
 
-local function loadUnlocks(player)
-	while player.Parent and ReplicatedStorage:GetAttribute("PlayerProgressResetReady") ~= true do
-		task.wait(0.25)
+local function categoryProgress(player, grant)
+	local handler = script.Parent:FindFirstChild("BookCategoryProgress")
+	if not handler or player:GetAttribute("Land1ProgressReady") ~= true then
+		return false, "Plot progress is still loading. Try again."
 	end
-	if not player.Parent then
-		return false, "Player left before unlocks could load."
-	end
-
-	local ok, record = pcall(function()
-		return unlockStore:GetAsync(tostring(player.UserId))
-	end)
-	if not ok then
-		warn("Could not load book category unlocks for " .. player.Name .. ":", record)
-		return false, "Could not load your unlocks. Try again."
-	end
-	record = if type(record) == "table" then record else {}
-	local statuses = {}
-	for categoryName, config in pairs(categories) do
-		local isUnlocked = record[categoryName] == true
-			or player:GetAttribute(config.Attribute) == true
-		player:SetAttribute(config.Attribute, isUnlocked)
-		statuses[categoryName] = isUnlocked
+	local ok, statuses = pcall(function() return handler:Invoke(player, grant) end)
+	if not ok or type(statuses) ~= "table" then
+		return false, "Could not access category progress. Try again."
 	end
 	return statuses
 end
 
-local function saveUnlock(userId, categoryName)
-	return unlockStore:UpdateAsync(tostring(userId), function(record)
-		if type(record) ~= "table" then
-			record = {}
-		end
-		record[categoryName] = true
-		return record
-	end)
-end
-
 local function grantUnlock(player, categoryName)
-	local ok, result = pcall(saveUnlock, player.UserId, categoryName)
-	if not ok then
-		warn("Could not save " .. categoryName .. " unlock for " .. player.Name .. ":", result)
-		return false, "Purchase failed. Try again."
-	end
-	player:SetAttribute(categories[categoryName].Attribute, true)
+	local statuses, message = categoryProgress(player, categoryName)
+	if not statuses or not statuses[categoryName] then return false, message or "Purchase failed." end
 	return true, categoryName .. " unlocked!"
 end
 
 purchaseFunction.OnServerInvoke = function(player, action, categoryName)
+	if action == "Status" then
+		return categoryProgress(player)
+	end
 	local config = categories[categoryName]
 	if not config then
 		return false, "That category is unavailable."
 	end
-	if action == "Status" then
-		local statuses, message = loadUnlocks(player)
-		return statuses, message
-	end
 	if action ~= "UnlockFree" and action ~= "BuyWithYen" then
 		return false, "Invalid purchase request."
+	end
+	if action == "UnlockFree" then
+		if not config.Free then return false, "That category cannot be unlocked for free." end
+		-- No currency or receipt is involved. Plot progress persists this flag.
+		player:SetAttribute("BookCategoryUnlock_Periodicals", true)
+		return true, "Periodicals unlocked!"
 	end
 	if purchaseLocks[player.UserId] then
 		return false, "Please wait for the current purchase to finish."
@@ -106,19 +78,12 @@ purchaseFunction.OnServerInvoke = function(player, action, categoryName)
 		purchaseLocks[player.UserId] = nil
 		return ok, message
 	end
-	local statuses, loadError = loadUnlocks(player)
+	local statuses, loadError = categoryProgress(player)
 	if not statuses then
 		return finish(false, loadError)
 	end
 	if statuses[categoryName] then
 		return finish(true, "Already unlocked.")
-	end
-	if action == "UnlockFree" then
-		if not config.Free then
-			return finish(false, "That category cannot be unlocked for free.")
-		end
-		local ok, message = grantUnlock(player, categoryName)
-		return finish(ok, message)
 	end
 	if config.Free or not config.YenPrice then
 		return finish(false, "That category cannot be purchased with Yen.")
@@ -137,22 +102,6 @@ purchaseFunction.OnServerInvoke = function(player, action, categoryName)
 		return finish(false, message .. " Your Yen was returned.")
 	end
 	return finish(true, message)
-end
-
-Players.PlayerAdded:Connect(function(player)
-	for _, config in pairs(categories) do
-		player:SetAttribute(config.Attribute, false)
-	end
-	loadUnlocks(player)
-end)
-
-for _, player in ipairs(Players:GetPlayers()) do
-	task.spawn(function()
-		for _, config in pairs(categories) do
-			player:SetAttribute(config.Attribute, false)
-		end
-		loadUnlocks(player)
-	end)
 end
 
 MarketplaceService.ProcessReceipt = function(receiptInfo)

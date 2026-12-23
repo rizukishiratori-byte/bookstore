@@ -1113,6 +1113,290 @@ if mainichiNewspaper then
 	)
 end
 
+local journeyJapan, gourmetNippon
+do
+	local template = magazineCover
+	local rgb = Color3.fromRGB
+	local wine, ink, paper = rgb(128, 4, 40), rgb(24, 19, 23), rgb(255, 250, 246)
+	local pink, blush, scarlet = rgb(255, 139, 166), rgb(255, 203, 214), rgb(214, 41, 24)
+
+	-- Layout in 200 x 300 print coordinates, shared by the physical issue and previews.
+	local function draw(parent, back, source)
+		local page = Instance.new("Frame")
+		page.Name = source .. "Art"
+		page.Size = UDim2.fromScale(1, 1)
+		page.BackgroundColor3 = paper
+		page.BorderSizePixel = 0
+		page.ClipsDescendants = true
+		page.ZIndex = if parent:IsA("GuiObject") then parent.ZIndex else 1
+		page.Parent = parent
+
+		local function printBlock(name, x, y, w, h, color, text, angle)
+			local item = Instance.new(if text then "TextLabel" else "Frame")
+			item.Name = name
+			item.Position = UDim2.fromScale(x / 200, y / 300)
+			item.Size = UDim2.fromScale(w / 200, h / 300)
+			item.Rotation = angle or 0
+			item.BorderSizePixel = 0
+			item.ZIndex = page.ZIndex
+			if text then
+				item.BackgroundTransparency = 1
+				item.Text = text
+				item.Font = Enum.Font.GothamBold
+				item.TextScaled = true
+				item.TextColor3 = color
+			else
+				item.BackgroundColor3 = color
+			end
+			item.Parent = page
+			return item
+		end
+		local function branch(x, y, direction)
+			printBlock("Branch", x, y, 69, 2, rgb(88, 39, 46), nil, direction * 14)
+			for i = 0, 6 do
+				local size = 12 + (i % 3) * 4
+				local px = x + i * 9
+				local py = y + direction * (i - 3) * 2.3 - size / 2 + (i % 2 * 10 - 5)
+				printBlock("Sakura", px, py, size, size, if i % 2 == 0 then pink else blush, "✿", i * 25)
+				printBlock("Stamen", px + size * 0.33, py + size * 0.33, size * 0.34, size * 0.34, wine, "✳")
+			end
+		end
+		if source == "GourmetNippon" then
+			local blue, red, gold = rgb(4, 48, 112), rgb(181, 13, 28), rgb(247, 177, 48)
+			local function oval(name, x, y, w, h, color)
+				local shape = printBlock(name, x, y, w, h, color)
+				local corner = Instance.new("UICorner")
+				corner.CornerRadius = UDim.new(0.5, 0)
+				corner.Parent = shape
+			end
+			if back then
+				printBlock("Title", 7, 6, 66, 17, blue, "グルメ日本")
+				printBlock("RomanTitle", 7, 24, 68, 7, red, "GOURMET NIPPON")
+				printBlock("Rule", 80, 19, 51, 1, blue)
+				for i = 0, 22 do
+					printBlock("Barcode", 144 + i * 2, 7, 0.6 + i * 3 % 5 * 0.25, 19, ink)
+				end
+				printBlock("IssueCode", 140, 26, 53, 6, ink, "9 772367 003674")
+				branch(81, 63, -1)
+				branch(126, 69, 1)
+				branch(126, 91, -1)
+				printBlock("Tagline", 25, 112, 150, 22, ink, "日本の“おいしい”")
+				printBlock("Tagline", 30, 137, 140, 21, ink, "をもっと身近に。")
+				printBlock("Brush", 34, 165, 126, 3, red, nil, -4)
+				for _, p in ipairs({{6, 45}, {25, 37}, {1, 186}, {22, 199}, {2, 213}, {169, 187}}) do
+					printBlock("Maple", p[1], p[2], 28, 28, if p[1] > 20 then gold else red, "✷", p[2])
+				end
+				for i = 1, 7 do
+					printBlock("Petal", 8 + i * 63 % 174, 178 + i * 29 % 68, 9, 6, pink, "◆", -32)
+				end
+				for i = 1, 6 do
+					printBlock("GoldWave", 23 + i * 22, 271 - i * 9, 42, 42, gold, "◎")
+				end
+			else
+				printBlock("Banner", 0, 0, 200, 21, blue)
+				printBlock("Topics", 6, 4, 141, 12, paper, "グルメ・レシピ・カフェ・食のトレンド")
+				printBlock("IssueBox", 155, 0, 45, 21, red)
+				printBlock("Issue", 159, 4, 37, 12, paper, "No.367")
+				printBlock("Title", 4, 23, 192, 50, blue, "グルメ日本")
+				printBlock("RomanTitle", 8, 74, 184, 12, red, "──  G O U R M E T   N I P P O N  ──")
+				printBlock("Year", 10, 91, 30, 11, blue, "2025")
+				printBlock("Month", 8, 101, 34, 27, red, "12")
+				printBlock("IssueMonth", 14, 129, 22, 9, blue, "月号")
+				printBlock("Rule", 50, 93, 1, 44, red)
+				printBlock("Feature", 60, 90, 91, 25, ink, "日本の味")
+				printBlock("Underline", 59, 116, 94, 2, gold, nil, -3)
+				printBlock("Deck", 57, 122, 104, 10, ink, "～全国の美味しいもの～")
+				local sky = printBlock("Sky", 0, 134, 200, 70, paper)
+				local gradient = Instance.new("UIGradient")
+				gradient.Rotation = 90
+				gradient.Color = ColorSequence.new(Color3.new(1, 1, 1), rgb(110, 181, 230))
+				gradient.Parent = sky
+				for i = 0, 10 do
+					printBlock("Fuji", 95 - i * 5, 140 + 4 * i, 9 + i * 10, 5,
+						if i < 3 then paper else rgb(103 - i * 5, 175 - i * 6, 239 - i * 5))
+				end
+				for i, line in ipairs({"ご当地グルメ", "人気の和食", "話題のスイーツ"}) do
+					printBlock("Bullet", 10, 136 + i * 12, 6, 6, ({red, blue, gold})[i])
+					printBlock("Contents", 19, 134 + i * 12, 52, 10, ink, line).TextXAlignment = Enum.TextXAlignment.Left
+				end
+				branch(125, 94, -1)
+				printBlock("Shop", 145, 144, 55, 73, rgb(110, 55, 29))
+				for i = 0, 5 do printBlock("Timber", 145 + i * 10, 143, 3, 69, ink) end
+				printBlock("Roof", 125, 128, 78, 10, ink, nil, -32)
+				printBlock("Curtain", 155, 153, 25, 34, red)
+				printBlock("ShopSign", 157, 157, 21, 25, paper, "食")
+				oval("Lantern", 184, 144, 15, 28, gold)
+				printBlock("Table", 0, 208, 200, 33, rgb(191, 127, 83))
+				oval("Bowl", 74, 192, 72, 57, blue)
+				oval("Rim", 64, 186, 91, 44, paper)
+				oval("Broth", 67, 189, 85, 38, rgb(186, 82, 21))
+				for i = 0, 3 do
+					printBlock("Noodles", 77, 193 + i * 6, 65, 7, gold, "～～～～～～")
+				end
+				oval("Egg", 82, 204, 21, 14, paper)
+				oval("Yolk", 87, 206, 11, 9, gold)
+				printBlock("Scallions", 103, 196, 22, 16, rgb(91, 143, 32), "✿✿")
+				printBlock("FishCake", 124, 205, 14, 13, blush, "◎")
+				oval("Tray", 2, 215, 78, 25, ink)
+				for i = 0, 1 do
+					oval("Rice", 15 + i * 27, 218 + i * 4, 28, 14, paper)
+					oval("Sushi", 12 + i * 27, 213 + i * 4, 32, 12, if i == 0 then scarlet else rgb(255, 133, 62))
+				end
+				oval("Cup", 162, 210, 29, 25, paper)
+				oval("GreenTea", 164, 212, 25, 8, rgb(127, 132, 42))
+				oval("Saucer", 123, 242, 67, 17, paper)
+				oval("MatchaRoll", 136, 226, 45, 28, rgb(119, 145, 37))
+				oval("Cream", 141, 232, 22, 20, paper)
+				printBlock("Strawberry", 145, 235, 14, 15, red, "♥")
+				printBlock("Badge", 8, 241, 27, 11, red)
+				printBlock("Special", 10, 242, 23, 9, paper, "特集")
+				printBlock("Headline", 7, 253, 96, 17, ink, "和のグルメ旅")
+				printBlock("Subtitle", 7, 271, 93, 9, ink, "～食でめぐる日本の魅力～")
+			end
+			for i = 0, 12 do
+				local y = 296 - i * (if back then 4.2 else 2.2)
+				printBlock("Ribbon", 44 + i * 12, y, 12, 300 - y, blue)
+				printBlock("Trim", 44 + i * 12, y + 5, 12, 2, gold)
+				if y < 292 then printBlock("Band", 44 + i * 12, y + 7, 12, 293 - y, red) end
+			end
+			return page
+		end
+		if back then
+			printBlock("Title", 6, 6, 57, 17, wine, "旅の日本")
+			printBlock("RomanTitle", 6, 24, 63, 6, wine, "TABINO NIPPON")
+			printBlock("Rule", 73, 19, 56, 1, wine)
+			for i = 0, 22 do
+				printBlock("Barcode", 144 + 2 * i, 7, 0.6 + (i * 7 % 5) * 0.25, 19, ink)
+			end
+			printBlock("IssueCode", 140, 26, 53, 6, ink, "9 772941 002945")
+			branch(126, 62, 1)
+			branch(77, 64, -1)
+			branch(127, 87, -1)
+			printBlock("Travel", 31, 113, 132, 24, ink, "旅で出会う、")
+			printBlock("Japan", 43, 142, 127, 23, ink, "日本の魅力。")
+			printBlock("Brush", 43, 172, 112, 3, scarlet, nil, -4)
+			branch(3, 227, 1)
+			branch(2, 258, -1)
+			for _, point in ipairs({{16, 68}, {174, 129}, {13, 171}, {149, 193}, {93, 224}, {64, 204}}) do
+				printBlock("Petal", point[1], point[2], 10, 6, pink, "◆", -36)
+			end
+		else
+			printBlock("Banner", 0, 0, 200, 21, wine)
+			printBlock("Topics", 7, 4, 129, 12, paper, "旅・観光・絶景・グルメ・文化")
+			printBlock("Divider", 157, 3, 1, 15, paper)
+			printBlock("Issue", 161, 4, 35, 12, paper, "No.294")
+			printBlock("Title", 4, 21, 192, 52, wine, "旅の日本")
+			printBlock("RomanTitle", 5, 74, 190, 12, wine, "──  T A B I N O   N I P P O N  ──")
+			printBlock("Year", 10, 94, 30, 10, wine, "2025")
+			printBlock("Month", 8, 104, 34, 24, wine, "12")
+			printBlock("IssueMonth", 14, 129, 22, 9, wine, "月号")
+			printBlock("Rule", 50, 94, 1, 44, wine)
+			printBlock("Feature", 61, 92, 110, 26, ink, "日本の旅")
+			printBlock("Deck", 57, 120, 117, 10, ink, "～見つける、まだ知らない日本～")
+			local sky = printBlock("Sky", 0, 142, 200, 80, paper)
+			local gradient = Instance.new("UIGradient")
+			gradient.Rotation = 90
+			gradient.Color = ColorSequence.new(Color3.new(1, 1, 1), rgb(112, 187, 251))
+			gradient.Parent = sky
+			-- Widen the snowy summit into layered blue foothills.
+			for i = 0, 15 do
+				local half = 5 + i * 5.5
+				local color = if i < 3 then paper else rgb(103 - i * 4, 174 - i * 4, 240 - i * 4)
+				printBlock("Fuji", 111 - half, 157 + i * 3.6, half * 2, 4, color)
+			end
+			for i = 1, 5 do
+				printBlock("Snow", 90 + i * 7, 162, 2, 13 + i % 3 * 4, paper, nil, (3 - i) * 18)
+			end
+			for i, line in ipairs({"おすすめの旅行先", "絶景スポット", "ご当地グルメ"}) do
+				printBlock("Bullet", 10, 137 + i * 11, 5, 5, wine)
+				printBlock("Contents", 19, 135 + i * 11, 60, 9, ink, line).TextXAlignment = Enum.TextXAlignment.Left
+			end
+			printBlock("Shore", 0, 211, 200, 10, rgb(36, 100, 88))
+			local lake = printBlock("Lake", 0, 221, 200, 34, paper)
+			local water = Instance.new("UIGradient")
+			water.Rotation = 90
+			water.Color = ColorSequence.new(rgb(63, 153, 224), Color3.new(1, 1, 1))
+			water.Parent = lake
+			for i = 0, 9 do
+				printBlock("Ripple", 12 + i * 16, 224 + i * 7 % 23, 14, 0.8, paper)
+			end
+			for _, x in ipairs({78, 106}) do
+				printBlock("GatePost", x, 203, 5, 34, scarlet)
+				printBlock("Foot", x, 232, 5, 5, ink)
+			end
+			printBlock("Lintel", 70, 210, 49, 3, scarlet)
+			printBlock("Crossbar", 69, 202, 51, 4, scarlet)
+			printBlock("Cap", 67, 200, 55, 2, ink)
+			printBlock("Shrine", 163, 197, 37, 42, paper)
+			for x = 164, 196, 10 do printBlock("Pillar", x, 197, 4, 42, scarlet) end
+			printBlock("Eaves", 150, 193, 50, 6, scarlet)
+			printBlock("Roof", 146, 181, 52, 10, ink, nil, -19)
+			printBlock("Railing", 151, 231, 49, 4, scarlet)
+			branch(125, 145, -1)
+			branch(0, 203, -1)
+			branch(128, 249, 1)
+			printBlock("Badge", 10, 238, 26, 11, wine)
+			printBlock("Special", 12, 239, 22, 9, paper, "特集")
+			printBlock("Seasons", 8, 251, 93, 16, ink, "四季の絶景")
+			printBlock("Subtitle", 8, 268, 103, 9, ink, "～日本の美しい風景をめぐる～")
+		end
+		for i = 0, 6 do
+			printBlock("Wave", i * 23, 279, 29, 27, blush, "◎")
+		end
+		for i = 0, 12 do
+			local y = 294 - i * (if back then 4 else 2.3)
+			printBlock("Ribbon", 57 + i * 11, y, 11, 300 - y, wine)
+			printBlock("Trim", 57 + i * 11, y + 6, 11, 2, paper)
+		end
+		return page
+	end
+
+	local function createIssue(title, source, offset)
+		local model = Instance.new("Model")
+		model.Name = title .. " Magazine"
+		local part = template:Clone()
+		part:ClearAllChildren()
+		part.Name = source
+		part.Position = template.Position + Vector3.new(offset, 0, 0)
+		part.Parent = model
+		-- A cosmetic failure must never interrupt showroom setup.
+		local ok, err = pcall(function()
+			for _, face in ipairs({Enum.NormalId.Front, Enum.NormalId.Back}) do
+				local gui = Instance.new("SurfaceGui")
+				gui.Name = "Magazine" .. face.Name .. "Cover"
+				gui.Face = face
+				gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+				gui.PixelsPerStud = 100
+				gui.LightInfluence = 1
+				draw(gui, face == Enum.NormalId.Back, source)
+				gui.Parent = part
+			end
+
+			-- Publish the finished artwork so the UI needs no separate cover module.
+			local preview = part.MagazineFrontCover[source .. "Art"]:Clone()
+			preview.Name = source .. "Preview"
+			preview.AnchorPoint = Vector2.new(0.5, 0.5)
+			preview.Position = UDim2.fromScale(0.5, 0.5)
+			local ratio = Instance.new("UIAspectRatioConstraint")
+			ratio.AspectRatio = 2 / 3
+			ratio.Parent = preview
+			preview.Parent = ReplicatedStorage
+		end)
+		if not ok then warn("Could not draw " .. title, err) end
+		model.Parent = template.Parent.Parent
+		return part
+	end
+	journeyJapan = createIssue("Journey Japan", "JourneyJapan", 2)
+	gourmetNippon = createIssue("Gourmet Nippon", "GourmetNippon", 4)
+end
+addProductFloatingLabel(journeyJapan, "JourneyJapanFloatingLabel", "Journey Japan\n旅の日本 (Tabi no Nippon)")
+addBookSpineDesign(journeyJapan, "旅\nの\n日\n本", Color3.fromRGB(129, 4, 39),
+	Color3.fromRGB(255, 177, 193), Color3.fromRGB(255, 249, 244))
+
+addProductFloatingLabel(gourmetNippon, "GourmetNipponFloatingLabel", "Gourmet Nippon\nグルメ日本")
+addBookSpineDesign(gourmetNippon, "グ\nル\nメ\n日\n本", Color3.fromRGB(7, 51, 116),
+	Color3.fromRGB(246, 175, 46), Color3.fromRGB(255, 250, 242))
+
 local function addBookPaperEdgeLines(bookPart, face, lineCount)
 	local edgeGui = Instance.new("SurfaceGui")
 	edgeGui.Name = "BookPaperEdge" .. face.Name
@@ -1142,7 +1426,7 @@ local function addBookPaperEdgeLines(bookPart, face, lineCount)
 	end
 end
 
-for _, bookPart in ipairs({magazineCover, newspaper, tokyoTimesNewspaper, mainichiNewspaper}) do
+for _, bookPart in ipairs({magazineCover, newspaper, tokyoTimesNewspaper, mainichiNewspaper, journeyJapan, gourmetNippon}) do
 	if bookPart and bookPart:IsA("BasePart") then
 		addBookPaperEdgeLines(bookPart, Enum.NormalId.Right, 3)
 		addBookPaperEdgeLines(bookPart, Enum.NormalId.Top, 20)
@@ -2854,7 +3138,7 @@ local woodMaterial = Enum.Material.Wood
 local bookProductsFloorTopY = bookProductsFloor.Position.Y + bookProductsFloor.Size.Y / 2
 local bookFloatHeight = 2.5
 
-for _, bookPart in ipairs({magazineCover, newspaper, tokyoTimesNewspaper, mainichiNewspaper}) do
+for _, bookPart in ipairs({magazineCover, newspaper, tokyoTimesNewspaper, mainichiNewspaper, journeyJapan, gourmetNippon}) do
 	if bookPart and bookPart:IsA("BasePart") then
 		local currentPosition = bookPart.Position
 		bookPart.Position = Vector3.new(
@@ -3195,6 +3479,8 @@ if singleShelfPreview then
 				newspaper,
 				tokyoTimesNewspaper,
 				mainichiNewspaper,
+				journeyJapan,
+				gourmetNippon,
 			}
 			local gridCellCount = 24
 			local cellWidth = 0.15
@@ -5142,6 +5428,8 @@ local shelfBookSourceParts = {
 	Newspaper = newspaper,
 	TokyoTimesNewspaper = tokyoTimesNewspaper,
 	MainichiNewspaper = mainichiNewspaper,
+	JourneyJapan = journeyJapan,
+	GourmetNippon = gourmetNippon,
 }
 local shelfBookAssets = ReplicatedStorage:FindFirstChild("ShelfBookAssets")
 if not shelfBookAssets then
@@ -5156,12 +5444,7 @@ for sourceName, sourcePart in pairs(shelfBookSourceParts) do
 		asset.Parent = shelfBookAssets
 	end
 end
-local shelfBookCellWidth = 0.15
-
-local function getShelfBookCellCount(board)
-	local usableWidth = board.Size.Z - (board.Name == "Bottom" and 0.36 or 0)
-	return math.max(1, math.floor((usableWidth + 1e-4) / shelfBookCellWidth))
-end
+local ShelfGrid = require(script.Parent:WaitForChild("ShelfGrid"))
 
 ensureDefaultStartingBooks = function(data)
 	if not isStartingPlotData(data) then return false end
@@ -5204,7 +5487,7 @@ ensureDefaultStartingBooks = function(data)
 		for _, boardName in ipairs({"Bottom", "Shelf1"}) do
 			local board = sourceShelf:FindFirstChild(boardName, true)
 			if not board or not board:IsA("BasePart") then continue end
-			for cellIndex = 1, getShelfBookCellCount(board) do
+			for cellIndex = 1, ShelfGrid.count(board) do
 				if not occupied[boardName .. ":" .. tostring(cellIndex)] then
 					table.insert(availableCells, {Board = boardName, Cell = cellIndex})
 				end
@@ -5248,32 +5531,6 @@ ensureDefaultStartingBooks = function(data)
 	return missingCount > 0
 end
 
-local function getShelfBookCellCFrame(board, book, cellIndex)
-	local cellCount = getShelfBookCellCount(board)
-	local gridWidth = cellCount * shelfBookCellWidth
-	local localZ = -gridWidth / 2 + (cellIndex - 0.5) * shelfBookCellWidth
-	local localX = board.Size.X / 2 - 0.5
-	return board.CFrame
-		* CFrame.new(localX, board.Size.Y / 2 + book.Size.Y / 2, localZ)
-		* CFrame.Angles(0, math.rad(180), 0)
-end
-
-local function isShelfBookCellOccupied(shelf, boardName, cellIndex)
-	local staticLayerIndex = if boardName == "Bottom" then 1 else 2
-	local staticBookName = string.format("PeriodicalsLayer%dBook%02d", staticLayerIndex, cellIndex)
-	for _, child in ipairs(shelf:GetChildren()) do
-		if child.Name == staticBookName then
-			return true
-		end
-		if child:GetAttribute("IsPlacedShelfBook") == true
-			and child:GetAttribute("ShelfBookBoard") == boardName
-			and child:GetAttribute("ShelfBookCell") == cellIndex then
-			return true
-		end
-	end
-	return false
-end
-
 local function createPlacedShelfBook(shelf, boardName, cellIndex, sourceName)
 	local board = shelf:FindFirstChild(boardName)
 	local source = shelfBookSourceParts[sourceName]
@@ -5283,11 +5540,11 @@ local function createPlacedShelfBook(shelf, boardName, cellIndex, sourceName)
 		or cellIndex == -math.huge or cellIndex % 1 ~= 0 then
 		return nil
 	end
-	local cellCount = getShelfBookCellCount(board)
+	local cellCount = ShelfGrid.count(board)
 	if cellIndex < 1 or cellIndex > cellCount or cellIndex % 1 ~= 0 then
 		return nil
 	end
-	if isShelfBookCellOccupied(shelf, boardName, cellIndex) then
+	if ShelfGrid.occupied(shelf, boardName, cellIndex) then
 		return nil
 	end
 
@@ -5304,7 +5561,7 @@ local function createPlacedShelfBook(shelf, boardName, cellIndex, sourceName)
 			descendant:Destroy()
 		end
 	end
-	book.CFrame = getShelfBookCellCFrame(board, book, cellIndex)
+	book.CFrame = ShelfGrid.frame(board, book, cellIndex)
 	book:SetAttribute("IsPlacedShelfBook", true)
 	book:SetAttribute("ShelfBookBoard", boardName)
 	book:SetAttribute("ShelfBookCell", cellIndex)
@@ -5342,7 +5599,7 @@ restoreShelfBookFunction.OnInvoke = function(shelf, book, preferredBoardName, pr
 	local function isValidShelfBookCell(board, cellIndex)
 		return type(cellIndex) == "number" and cellIndex == cellIndex
 			and math.abs(cellIndex) < math.huge and cellIndex % 1 == 0
-			and cellIndex >= 1 and cellIndex <= getShelfBookCellCount(board)
+			and cellIndex >= 1 and cellIndex <= ShelfGrid.count(board)
 	end
 
 	local function tryPlace(boardName, cellIndex)
@@ -5352,12 +5609,12 @@ restoreShelfBookFunction.OnInvoke = function(shelf, book, preferredBoardName, pr
 		local board = shelf:FindFirstChild(boardName, true)
 		if not board or not board:IsA("BasePart")
 			or not isValidShelfBookCell(board, cellIndex)
-			or isShelfBookCellOccupied(shelf, boardName, cellIndex) then
+			or ShelfGrid.occupied(shelf, boardName, cellIndex) then
 			return false
 		end
 		book:SetAttribute("ShelfBookBoard", boardName)
 		book:SetAttribute("ShelfBookCell", cellIndex)
-		book.CFrame = getShelfBookCellCFrame(board, book, cellIndex)
+		book.CFrame = ShelfGrid.frame(board, book, cellIndex)
 		book.Parent = shelf
 		return true
 	end
@@ -5370,7 +5627,7 @@ restoreShelfBookFunction.OnInvoke = function(shelf, book, preferredBoardName, pr
 	for _, boardName in ipairs({"Bottom", "Shelf1"}) do
 		local board = shelf:FindFirstChild(boardName, true)
 		if board and board:IsA("BasePart") then
-			for cellIndex = 1, getShelfBookCellCount(board) do
+			for cellIndex = 1, ShelfGrid.count(board) do
 				if tryPlace(boardName, cellIndex) then
 					return true
 				end
@@ -5804,7 +6061,12 @@ local function saveClosingPlot(plot)
 	local finish = script.Parent:FindFirstChild("FinishPlotCustomers")
 	if finish then finish:Invoke(plot) end
 	if plot:GetAttribute("OwnerUserId") ~= ownerId then return false end
-	return persistPlotBuild(plot)
+	local staff = script.Parent:FindFirstChild("SavePlotStaff")
+	local staffSaved = not staff or staff:Invoke(plot)
+	if plot:GetAttribute("OwnerUserId") ~= ownerId then return false end
+	local saved, message = persistPlotBuild(plot)
+	if not staffSaved then return false, "Could not save staff progress" end
+	return saved, message
 end
 
 exposePlotBuildFunction("SaveSavedPlotBuild", function(player, plot)

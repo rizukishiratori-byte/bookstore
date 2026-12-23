@@ -8,6 +8,7 @@ local Workspace = game:GetService("Workspace")
 local player = Players.LocalPlayer
 local placeBookOnShelfRemote = ReplicatedStorage:WaitForChild("PlaceBookOnShelf")
 local placeBookInCartonRemote = ReplicatedStorage:WaitForChild("PlaceBookInCarton")
+local carryCartonRemote = ReplicatedStorage:WaitForChild("CarryDeliveryCarton")
 local takeBookFromCartonRemote = ReplicatedStorage:WaitForChild("TakeBookFromCarton")
 local bookPickupNoticeRemote = ReplicatedStorage:WaitForChild("BookPickupNotice")
 local shelfBookPlacementResultRemote = ReplicatedStorage:WaitForChild("ShelfBookPlacementResult")
@@ -232,6 +233,28 @@ barStroke.Transparency = 0.12
 barStroke.Thickness = 1.75
 barStroke.Parent = bar
 
+local bookTitle = Instance.new("TextLabel")
+bookTitle.Name = "EquippedBookTitle"
+bookTitle.AnchorPoint = Vector2.new(0.5, 1)
+bookTitle.Position = UDim2.new(0.5, 0, 0, -8)
+bookTitle.Size = UDim2.fromOffset(0, 30)
+bookTitle.AutomaticSize = Enum.AutomaticSize.X
+bookTitle.BackgroundColor3 = BAR_BLACK
+bookTitle.BackgroundTransparency = 0.16
+bookTitle.BorderSizePixel = 0
+bookTitle.Font = Enum.Font.GothamBold
+bookTitle.TextSize = 15
+bookTitle.TextColor3 = LIGHT_TEXT
+bookTitle.Text = ""
+bookTitle.Visible = false
+bookTitle.Parent = bar
+
+local titlePadding = Instance.new("UIPadding")
+titlePadding.PaddingLeft = UDim.new(0, 14)
+titlePadding.PaddingRight = UDim.new(0, 14)
+titlePadding.Parent = bookTitle
+barCorner:Clone().Parent = bookTitle
+
 local slotsFrame = Instance.new("Frame")
 slotsFrame.Name = "Slots"
 slotsFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -340,7 +363,7 @@ local function isBookTool(tool)
 		return true
 	end
 	local lowerName = string.lower(tool.Name)
-	return string.find(lowerName, "weekly magazine", 1, true) ~= nil
+	return lowerName == "journey japan" or lowerName == "gourmet nippon" or string.find(lowerName, "weekly magazine", 1, true) ~= nil
 		or string.find(lowerName, "morning sun newspaper", 1, true) ~= nil
 		or string.find(lowerName, "tokyo times", 1, true) ~= nil
 		or string.find(lowerName, "mainichi news", 1, true) ~= nil
@@ -370,7 +393,39 @@ local function makeBookCoverDesign(button, tool)
 	local ink = Color3.fromRGB(24, 24, 23)
 	local newspaperRed = Color3.fromRGB(179, 28, 33)
 	local mainichiRed = Color3.fromRGB(190, 22, 30)
-	if string.find(lowerName, "japan life", 1, true) then
+	if lowerName == "journey japan" or lowerName == "gourmet nippon" then
+		local travel = lowerName == "journey japan"
+		local accent = if travel then Color3.fromRGB(128, 4, 40) else Color3.fromRGB(7, 51, 116)
+		local offset = UDim2.fromOffset
+		addCoverBlock(cover, "IssueBand", offset(0, 0), offset(34, 5), accent)
+		addCoverPrint(cover, "IssueNumber", if travel then "No.294" else "No.367",
+			offset(2, 0), offset(30, 5), 4, Color3.new(1, 1, 1))
+		addCoverPrint(cover, "MagazineTitle", if travel then "旅の日本" else "グルメ日本",
+			offset(2, 6), offset(30, 9), 7, accent)
+		addCoverPrint(cover, "MagazineSubtitle", if travel then "JOURNEY JAPAN" else "GOURMET NIPPON",
+			offset(2, 16), offset(30, 4), 3, ink)
+		addCoverBlock(cover, "Footer", offset(0, 43), offset(34, 3), accent)
+		if travel then
+			local vermilion = Color3.fromRGB(215, 49, 29)
+			addCoverBlock(cover, "Lake", offset(0, 36), offset(34, 7), Color3.fromRGB(123, 193, 224))
+			addCoverPrint(cover, "Fuji", "▲", offset(8, 19), offset(24, 19), 18, Color3.fromRGB(70, 127, 190))
+			addCoverPrint(cover, "Blossom", "✿", offset(1, 21), offset(10, 10), 9, PINK)
+			local gate = addCoverBlock(cover, "Torii", offset(5, 30), offset(19, 2), ink)
+			addCoverBlock(gate, "LeftPost", offset(3, 2), offset(2, 10), vermilion)
+			addCoverBlock(gate, "RightPost", offset(14, 2), offset(2, 10), vermilion)
+			addCoverBlock(gate, "Crossbar", offset(1, 4), offset(17, 2), vermilion)
+		else
+			local gold = Color3.fromRGB(248, 162, 42)
+			addCoverPrint(cover, "Steam", "〰", offset(8, 20), offset(14, 6), 5, newspaperRed)
+			addCoverBlock(cover, "Chopsticks", offset(18, 25), offset(15, 2), newspaperRed).Rotation = -35
+			addCoverBlock(cover, "BowlFoot", offset(11, 39), offset(12, 2), accent)
+			local bowl = addCoverBlock(cover, "RamenBowl", offset(5, 27), offset(24, 13), accent, true)
+			local soup = addCoverBlock(bowl, "Broth", offset(1, 0), offset(22, 7), gold, true)
+			local egg = addCoverBlock(soup, "Egg", offset(3, 0), offset(8, 6), Color3.new(1, 1, 1), true)
+			addCoverBlock(egg, "Yolk", offset(2, 1), offset(4, 4), gold, true)
+			addCoverBlock(soup, "Scallion", offset(13, 1), offset(5, 4), Color3.fromRGB(74, 131, 50), true)
+		end
+	elseif string.find(lowerName, "japan life", 1, true) then
 		local magazineRed = Color3.fromRGB(198, 31, 47)
 		addCoverBlock(cover, "MagazineRedHeader", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 5), magazineRed)
 		addCoverPrint(cover, "MagazineMasthead", utf8.char(0x6700, 0x65B0, 0x306E, 0x30C8, 0x30EC, 0x30F3, 0x30C9),
@@ -447,6 +502,7 @@ local function refreshSlots()
 	table.clear(watchedToolConnections)
 
 	local tools = getTools()
+	local equippedTitle
 	for index, button in ipairs(slotButtons) do
 		local tool = tools[index]
 		slotTools[index] = tool
@@ -471,6 +527,7 @@ local function refreshSlots()
 
 		if tool then
 			if isBookTool(tool) then
+				if equipped then equippedTitle = tool.Name end
 				icon.Visible = false
 				icon.Image = ""
 				nameLabel.Visible = false
@@ -490,6 +547,8 @@ local function refreshSlots()
 			nameLabel.Visible = false
 		end
 	end
+	bookTitle.Text = equippedTitle or ""
+	bookTitle.Visible = equippedTitle ~= nil
 end
 
 local function makeSlot(index)
@@ -641,6 +700,64 @@ end
 player:GetAttributeChangedSignal("Land1ProgressReady"):Connect(refreshAfterPlayerDataLoad)
 task.defer(refreshAfterPlayerDataLoad)
 
+local function stockFromCarton(shelf)
+	local remote = ReplicatedStorage:FindFirstChild("StockShelfFromCarton")
+	if remote and currentCharacter and currentCharacter:GetAttribute("HoldingCarton")
+		and not currentCharacter:GetAttribute("StockingShelf") and not player:GetAttribute("BuildModeOpen") then
+		remote:FireServer(shelf)
+	end
+end
+
+-- Only the carrier sees these prompts. Roblox picks the nearest eligible
+-- shelf for the key binding, and the server checks the exact shelf again.
+do
+	local prompts = {}
+	local function clearPrompts()
+		for shelf, prompt in pairs(prompts) do
+			prompt:Destroy()
+			prompts[shelf] = nil
+		end
+	end
+	local function showShelf(shelf)
+		if not shelf:IsA("Model") or not isShelfModelName(shelf.Name) then return end
+		local board = shelf:FindFirstChild("Shelf1")
+		if not board or not board:IsA("BasePart") then return end
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.Name = "StockShelfFromCarton"
+		prompt.ActionText = "Stock Books"
+		prompt.ObjectText = shelf.Name
+		prompt.KeyboardKeyCode = Enum.KeyCode.E
+		prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+		prompt.HoldDuration = 0.25
+		prompt.MaxActivationDistance = 7
+		prompt.RequiresLineOfSight = false
+		prompt.Triggered:Connect(function()
+			stockFromCarton(shelf)
+		end)
+		prompts[shelf] = prompt
+		prompt.Parent = board
+	end
+	local function refresh()
+		clearPrompts()
+		local character = player.Character
+		if not character or not character:GetAttribute("HoldingCarton") or character:GetAttribute("StockingShelf") then return end
+		local land = Workspace:FindFirstChild("LandLayout")
+		local plot = land and land:FindFirstChild("Land1Plot" .. tostring(player:GetAttribute("ClaimedPlot")))
+		local furniture = plot and plot:FindFirstChild("PlacedFurniture")
+		if not furniture or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then return end
+		for _, shelf in ipairs(furniture:GetChildren()) do showShelf(shelf) end
+	end
+	local function bindCarrier(character)
+		character:GetAttributeChangedSignal("HoldingCarton"):Connect(refresh)
+		character:GetAttributeChangedSignal("StockingShelf"):Connect(refresh)
+		refresh()
+	end
+	player.CharacterAdded:Connect(bindCarrier)
+	player.CharacterRemoving:Connect(clearPrompts)
+	player:GetAttributeChangedSignal("ClaimedPlot"):Connect(refresh)
+	if player.Character then bindCarrier(player.Character) end
+end
+
 local lastShelfPlacementRequestAt = 0
 local function requestShelfBookPlacementFromTarget(target, hitPosition)
 	if not target or not target:IsA("BasePart") or typeof(hitPosition) ~= "Vector3" then
@@ -701,7 +818,7 @@ end
 local function tryTakeCartonBookAtScreenPosition(screenPosition)
 	local heldTool = currentCharacter and currentCharacter:FindFirstChildOfClass("Tool")
 	local camera = Workspace.CurrentCamera
-	if heldTool or not camera then
+	if (heldTool and not heldTool:GetAttribute("IsDeliveryCarton")) or not camera then
 		return
 	end
 	for _, guiObject in ipairs(playerGui:GetGuiObjectsAtPosition(screenPosition.X, screenPosition.Y)) do
@@ -714,9 +831,18 @@ local function tryTakeCartonBookAtScreenPosition(screenPosition)
 	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
 	raycastParams.FilterDescendantsInstances = if currentCharacter then {currentCharacter} else {}
 	local result = Workspace:Raycast(screenRay.Origin, screenRay.Direction * 500, raycastParams)
-	if result and result.Instance:IsA("BasePart")
-		and result.Instance:GetAttribute("IsCartonBook") == true then
-		takeBookFromCartonRemote:FireServer(result.Instance)
+	if not result then return end
+	local part = result.Instance
+	local carton = part:FindFirstAncestorOfClass("Model")
+	if carton and isShelfModelName(carton.Name) and currentCharacter and currentCharacter:GetAttribute("HoldingCarton") then
+		stockFromCarton(carton)
+		return
+	end
+	if carton and carton:GetAttribute("IsDeliveryCarton")
+		and (carton:GetAttribute("CarryHome") or not part:GetAttribute("IsCartonBook")) then
+		carryCartonRemote:FireServer(carton)
+	elseif part:GetAttribute("IsCartonBook") then
+		takeBookFromCartonRemote:FireServer(part)
 	end
 end
 
@@ -754,6 +880,7 @@ player.CharacterAdded:Connect(bindCharacterBookTools)
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if gameProcessed and currentCharacter and currentCharacter:GetAttribute("HoldingCarton") then return end
 		local screenPosition = UserInputService:GetMouseLocation()
 		tryPlaceBookAtScreenPosition(screenPosition)
 		tryTakeCartonBookAtScreenPosition(screenPosition)
@@ -761,7 +888,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		-- MouseButton1 is never sent for touchscreen taps. Raycast the touch point
 		-- directly so tapping a shelf works on phones and tablets as well.
 		tryPlaceBookAtScreenPosition(input.Position)
-		tryTakeCartonBookAtScreenPosition(input.Position)
+		-- TouchTapInWorld handles pickup once, after the finger is released.
 	end
 	if gameProcessed then
 		return

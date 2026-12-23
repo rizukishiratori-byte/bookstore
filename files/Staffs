@@ -1,0 +1,213 @@
+
+Simple Progression & Unlock Order
+
+1. Starter shop: Player handles cashiering and shelving solo so the core loop is clear right
+ away.
+2. First hire — Cashier: Frees the player to focus on decorating, arranging shelves, and pick
+ing stock.
+3. Second hire — Stocker: Keeps high-traffic shelves filled automatically once you add more 
+bookcases.
+4. Mid-game — Assistant: Boosts profit per customer once you unlock multiple genre sections
+5. Late-game — Receiver & Shift Lead: Automates crate restocking and smooths out rush-hour 
+spikes.
+
+STAFF PAYOUTS (USING GAME TIME)
+
+Cashier = ¥1,200/hour
+Stocker = ¥1,400/hour
+Assistant = ¥1,600/hour
+Receiver = ¥1,800/hour
+
+STAFF DEPENDENCY (COMPUTER UI)
+
+Cashier (WOMAN)
+- Hourly Rate: ¥1,200
+- Hourly Overtime Rate: ¥1,300
+- Hours Work/Day: 8
+
+Stocker (MAN)
+- Hourly Rate: ¥1,400
+- Hourly Overtime Rate: ¥1,500
+- Hours Work/Day: 8 
+
+Assistant (WOMAN)                 
+- Hourly Rate: ¥1,600
+- Hourly Overtime Rate: ¥1,700
+- Hours Work/Day: 8
+
+Receiver (MAN)  
+- Hourly Rate: ¥1,800
+- Hourly Overtime Rate: ¥1,900      
+- Hours Work/Day: 8
+
+- use different skin tones
+- add facial features and hairstyles to differentiate staff visually (use other
+roblox features if available)
+- use a uniform for each staff roles choose outfit from roblox marketplace
+
+STAFF APPEARANCE (ROBLOX AVATAR CUSTOMIZATION) MIX AND MATCH THIS!
+
+WOMAN 
+
+BODY: 
+230898440449011
+
+OUTFIT: 
+89163012515115 (CASHIER)
+73252585459127 (ASSISTANT)
+115833143987005 (shorts)
+
+HAIR: 
+13445564742
+135994124276740
+138259899883352
+84310006092784
+
+HEAD:
+156762548125401
+62339835672996
+12563158379294
+
+MAN
+
+BODY: 
+69187660171670
+
+OUTFIT:
+83817137801191 (STOCKER)
+103557651236986 (RECEIVER)
+
+HAIR:
+92615235859374
+83072398033915
+15610743158
+
+HEAD:
+459144750584312
+190686932781882
+
+SHOES:
+22340962107013
+
+
+- add floating label to each staff model. use the color codings.
+- 73252585459127 (ASSISTANT)
+- MIX AND MATCH THE HAIR AND HEAD AND SKIN TONES OF EACH STAFF. generate it randomly
+- add more height to the male's staff model 
+- use black shoes for the male model staff
+- add facial expression to the staff models like blinking of the eyes
+
+STAFF SCRIPT
+- if players hired a staff. these details should be added to payroll page.
+
+Columns:
+- Name
+- Role
+- Hours Worked
+- Overall Salary
+- Status: PAY (red button with total salary), PAID green text
+- In staff details page add green Pay button beside the red Fire button
+- Remove all the Overtime rates of the staff
+- Remove all the 8 hrs / day for all the staff
+- Add a blue button also called "Assign Shift"
+
+There would be 3 shifts: (ADD ICONS)
+- Morning (5AM to 1PM)
+- Mid-Shift (1PM to 9PM)
+- Night Shift (9PM to 5AM)
+add pink border to the UI.
+
+If Players press the assign shift button a UI should appear and displays the 3 shift available for the staff to clock in and clock out. Add also a blue assign button in that UI.
+
+- if the staff already clocked in with its right assigned shift auto calcualte the hours worked and Overall Salary depending on their roles in the Payroll page. if players pays for them the Hours Worked and Overall Salary should reset. 
+
+- if the shift of the staff starts they should spawn in the central road in front of the player's plot. after they come in the plot their woking hours should start to count and auto calculates the Salary.
+- copy the walking animation of the customers and reapply to all the staff models
+
+- add status to the staff details: Punched In / Punched Out
+- add also status to the Payroll page after the Overall salary column
+
+STOCKER SCRIPT
+Description: Stocker is the one who stocks the ordered books from the carton and return books of the customers that are left on the table back to the shelves. Its main role is to stock the ordered books from the carton to the shelf.
+
+- let this staff inherit the book pick up animations.
+- this kind of staff carry 3 books at a time.
+- we will first creater his animation. we will try to let allow this staff and players to pick up the whole carton with books. they should hold it with 2 hands. allow players to tap the carton for them to hold it. make this staff first role to hold a carton with books from the players plot and stop it for us to fix the carton holding animation.
+- the carton carry works to the stocker staff but still don't work for players but we will fix first the stocker staff. now after stocker carry the carton let him go to the available shelves and place the book 1 by 1 while carrying the carton then stop
+- the stocking of books of the staff stocker is working. i want now the stocker to pick up books from the tables and return it to the shelves. 
+- carton must be dispose to the trash can
+- allow staffs and customers to be able to walk even in 1 grid paths
+- for the stocker carrying of books. adjust the 3 books higher than their hands. make the movement speed of staffs slower
+
+CASHIER SCRIPT
+Description: Cashier is the one that is able to process payments of the customers at the Checkout Counter. 
+- try to make a cashier staff process customer payments.
+- add cash register and scan sound effects
+- add a scanner to the hand of the cashier
+- don't use too dark skin tone for Woman model
+A Cashier is responsible for processing customer purchases and handling payments.
+Responsibilities:
+- Scan books and other products.
+- Calculate the total purchase amount.
+- Accept customer payments.
+- Provide change and receipts.
+- Pack purchased books into shopping bags.
+- Process customer refunds.
+- Manage the checkout counter.
+- Serve customers waiting in line.
+Gameplay benefits:
+- Automatically process customer purchases.
+- Reduce checkout waiting time.
+- Prevent long customer queues.
+- Improve customer satisfaction.
+- Reduce the chance of customers leaving due to impatience.
+Main function: Automatically serve customers at the checkout counter and collect payments for purchased books.
+
+ASSISTANT SCRIPT
+Description: Guides customers.
+- some customers will ask for an specific book depending on their customer type.
+- the customer's should ask the assistant then if the book is unavailable the assistant will answer before the customer leave
+* A Bookstore Assistant helps customers and maintains the bookstore's daily operations.
+Their responsibilities include:
+- Welcome customers entering the store.
+- Help customers find specific books.
+- Guide customers to the correct bookshelves.
+- Answer customer inquiries.
+- Recommend books to customers.
+- Organize and arrange bookshelves.
+- Return misplaced books to their proper shelves.
+- Check product availability.
+- Maintain store cleanliness.
+- Assist other bookstore staff when needed.
+For your bookstore game, the Assistant could provide these gameplay benefits:
+- Increase customer satisfaction.
+- Reduce customer browsing time.
+- Increase customer patience.
+- Reduce the chance of customers leaving without purchasing.
+- Increase the chance of additional purchases.
+Recommended main function: Automatically assist customers in finding their desired books, 
+allowing them to shop faster and improving customer satisfaction.
+- the customers should get close to the assistant they want to ask something. 
+assistant should also get close to the customers they are talking to or greeting.  
+assistant should prioritize greeting and guiding to the customers than keeping the books back to the shelf
+- assistant should wait for customers to come
+- customers should browse first to the shelves. if they are looking for something they 
+should approach assistants, 
+or assistant will come to guide them.
+- if there's no assistants available, the customers will keep browsing. players can 
+also help the customer by giving them the specific book they need.
+- instead of customers finding categories , try to make customers ask an specific 
+book titles that only covers their customer type. if there's no available books 
+right now because i haven't done all the book design right now, just only make
+them browse or ask assistant or either assitant will come to them to ask before leaving.
+- the assistant should help returnong books while entertaining customers. assistants
+can hold books while talking then return it to the shelf.
+- customers should ask for an specific book to the assistant only if they only want to
+ask if it  is available to buy/rent. Then the assistant will assist them.
+- but first if there is no available assistant teh customers that has a concern like
+should only stand near the cashier or counter while asking. the player can make the customer wait
+by interacting "Wait" (triggers +30minutes waiting time)  but if no player interacts to it the customer will leave
+after 15 sec. add also the "Give Book" interaction at the same time.
+- the assistant should  prioritize the customers concern. customer can also approach assitant
+if available.
+- 

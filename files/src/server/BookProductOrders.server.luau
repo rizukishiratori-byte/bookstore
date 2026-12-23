@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
+local CartonCarry = require(script.Parent:WaitForChild("CartonCarry"))
 local Lighting = game:GetService("Lighting")
 local DataStoreService = game:GetService("DataStoreService")
 local land1SoundEffect = ReplicatedStorage:WaitForChild("Land1SoundEffect")
@@ -35,14 +36,10 @@ if not bookCartUpdateEvent then
 	bookCartUpdateEvent.Parent = ReplicatedStorage
 end
 
-local weeklyMagazineName = "Japan Life " .. utf8.char(0x2014) .. " Weekly Magazine"
-local products = {
-	[weeklyMagazineName] = {Price = 2400, Source = "MagazineCover"},
-	["Morning Sun Newspaper"] = {Price = 2400, Source = "Newspaper"},
-	["Tokyo Times"] = {Price = 3000, Source = "TokyoTimesNewspaper"},
-	["Mainichi News"] = {Price = 4200, Source = "MainichiNewspaper"},
-}
-local packQuantity = 12
+local bookPrices = require(script.Parent:WaitForChild("CustomerCheckout")).BookPrices
+bookCartLoadFunction:SetAttribute("CatalogPrices", game:GetService("HttpService"):JSONEncode(bookPrices.ByName))
+local products = bookPrices.Products
+local packQuantity = bookPrices.PackQuantity
 local maxOrderQuantity = 1200
 local maxBookTypesPerOrder = 4
 local orderLocks = {}
@@ -189,7 +186,9 @@ local function legacyItems(record)
 	elseif count ~= #names * packQuantity then
 		-- For two distinct prices the total cost uniquely determines the split.
 		if #names ~= 2 then return nil end
-		local a, b = products[names[1]].Price, products[names[2]].Price
+		-- Older records without item counts were charged the original pack prices.
+		local legacy = {MagazineCover = 2400, Newspaper = 2400, TokyoTimesNewspaper = 3000, MainichiNewspaper = 4200}
+		local a, b = legacy[products[names[1]].Source], legacy[products[names[2]].Source]
 		if a == b or not record.Price then return nil end
 		items[1].Quantity = (record.Price * packQuantity - count * b) / (a - b)
 		items[2].Quantity = count - items[1].Quantity
@@ -361,7 +360,7 @@ local function normalizeOrderRequest(itemNameOrItems, quantity)
 			Product = product,
 		})
 		totalQuantity += itemQuantity
-		totalCost += product.Price * (itemQuantity / packQuantity)
+		totalCost += bookPrices.ByName[item.Name].BoxCost * (itemQuantity / packQuantity)
 	end
 	return normalized, totalCost, totalQuantity
 end
@@ -469,7 +468,18 @@ local function getDeliverySlots(plot, land, needed, preferredFrame, ignoredInsta
 	local halfRow = math.floor((depth - spacing) / (2 * spacing))
 	local preferredAdded = false
 	local preferredPosition = preferredFrame and preferredFrame.Position
+	-- A lifted carton returns here after the pose test.
+	local reserved = {}
+	for _, box in ipairs(plot:GetChildren()) do
+		local home = box:GetAttribute("CarryHome")
+		if home then table.insert(reserved, home.Position) end
+	end
 	local function checkSlot(frame)
+		for _, point in ipairs(reserved) do
+			if math.abs(frame.X - point.X) < spacing and math.abs(frame.Z - point.Z) < spacing then
+				return false
+			end
+		end
 		local check = frame + Vector3.yAxis * (clearance.Y / 2 + 0.01)
 		local blocked, empty = false, nil
 		for _, part in ipairs(Workspace:GetPartBoundsInBox(check, clearance, params)) do
@@ -1008,7 +1018,7 @@ local function deliveryOrigin(land, plot)
 end
 
 local function savedPose(live, model)
-	return {live.Origin:ToObjectSpace(model:GetPivot()):GetComponents()}
+	return {live.Origin:ToObjectSpace(model:GetAttribute("CarryHome") or model:GetPivot()):GetComponents()}
 end
 
 local function restorePose(origin, pose)
@@ -1024,7 +1034,8 @@ local function captureCartons(state)
 	if not live then return end
 	local cartons = {}
 	for _, carton in ipairs(live.Cartons) do
-		if carton.Parent ~= live.Plot then continue end
+		local inInventory = carton:GetAttribute("InInventory") == true
+		if not carton.Parent or (carton.Parent ~= live.Plot and not inInventory) then continue end
 		local books = {}
 		for _, book in ipairs(carton:GetChildren()) do
 			if book:GetAttribute("IsDeliveryCartonBook") then
@@ -1035,7 +1046,7 @@ local function captureCartons(state)
 			end
 		end
 		if #books > 0 then
-			table.insert(cartons, {Books = books, Pose = savedPose(live, carton)})
+			table.insert(cartons, {Books = books, Pose = savedPose(live, carton), InInventory = inInventory})
 		end
 	end
 	state.Cartons = cartons
@@ -1045,7 +1056,8 @@ local function trackCarton(player, state, carton)
 	local live = state.Live
 	table.insert(live.Cartons, carton)
 	local function changed(book)
-		if not book:GetAttribute("IsDeliveryCartonBook") or state.Live ~= live or live.Pending then return end
+		if book and not book:GetAttribute("IsDeliveryCartonBook") then return end
+		if state.Live ~= live or live.Pending then return end
 		live.Pending = true
 		task.delay(0.75, function()
 			if state.Live ~= live then return end
@@ -1056,6 +1068,7 @@ local function trackCarton(player, state, carton)
 	end
 	carton.ChildAdded:Connect(changed)
 	carton.ChildRemoved:Connect(changed)
+	carton:GetAttributeChangedSignal("InInventory"):Connect(changed)
 end
 
 local function detachDelivery(player, state)
@@ -1103,7 +1116,10 @@ local function restoreCartons(player, state, land, plot)
 		end
 	end
 	state.Live = {Plot = plot, Origin = origin, Cartons = {}}
-	for _, carton in ipairs(cartons) do trackCarton(player, state, carton) end
+	for index, carton in ipairs(cartons) do
+		trackCarton(player, state, carton)
+		if state.Cartons[index].InInventory then CartonCarry.store(player, carton, false) end
+	end
 	local record = outstandingDelivery(player)
 	if record then
 		resumeDeliveryTimer(record, Workspace:GetServerTimeNow())

@@ -2,11 +2,14 @@ local Workspace = game:GetService("Workspace")
 
 local Navigation = {}
 Navigation.__index = Navigation
+Navigation.groundGroup = "BookstoreGround"
+Navigation.routeGroup = "BookstoreRouteChecks"
 
 local streetNames = { MainRoad = true, MainRoadSidewalk = true }
 local unlocks = { Square1 = 0, Square3 = 1, Square2 = 2, Square4 = 3 }
 local directions = { Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis }
-local bodyWidth = 3
+-- Leave steering room on both sides of a two-stud build cell.
+Navigation.bodyWidth = 1.2
 local bodyHeight = 5.2
 local targetBodyHeight = 5
 local doorApproach = 2.55
@@ -24,21 +27,20 @@ local function flat(point, y)
 	return Vector3.new(point.X, y, point.Z)
 end
 
-local function measureBody(character, root)
-	local width, bottom, top = 0, math.huge, -math.huge
+local function measureHeight(character, root)
+	local bottom, top = math.huge, -math.huge
 	for _, part in ipairs(character:GetChildren()) do
 		if part:IsA("BasePart") then
 			local center = root.CFrame:PointToObjectSpace(part.Position)
-			width = math.max(width, math.abs(center.X) * 2 + part.Size.X, math.abs(center.Z) * 2 + part.Size.Z)
 			bottom = math.min(bottom, center.Y - part.Size.Y / 2)
 			top = math.max(top, center.Y + part.Size.Y / 2)
 		end
 	end
-	return width, top - bottom
+	return top - bottom
 end
 
 function Navigation.fitBody(character, root)
-	local _, height = measureBody(character, root)
+	local height = measureHeight(character, root)
 	if height <= 0 then return end
 	local scale = math.clamp(targetBodyHeight / height, 0.5, 2)
 	if math.abs(scale - 1) > 0.01 then
@@ -101,8 +103,7 @@ function Navigation.new(plot, character, humanoid, root, active)
 	self.character = character
 	self.humanoid = humanoid
 	self.root = root
-	local measuredWidth, measuredHeight = measureBody(character, root)
-	self.bodyWidth = math.clamp(measuredWidth + 0.25, 1.5, bodyWidth)
+	local measuredHeight = measureHeight(character, root)
 	self.bodyHeight = math.clamp(measuredHeight + 0.25, 4.5, bodyHeight)
 	self.active = active
 	self.origin = plot.Parent:GetAttribute("LandOrigin")
@@ -110,12 +111,13 @@ function Navigation.new(plot, character, humanoid, root, active)
 	self.streets = {}
 	for _, part in ipairs(plot.Parent:GetChildren()) do
 		if part:IsA("BasePart") and streetNames[part.Name] then
+			part.CollisionGroup = Navigation.groundGroup
 			table.insert(self.streets, part)
 		end
 	end
 	self.params = OverlapParams.new()
-	-- Match physics so every player's and customer's body is ignored across plots.
-	self.params.CollisionGroup = root.CollisionGroup
+	-- Plan around walls and furniture even though they cannot push the rig.
+	self.params.CollisionGroup = Navigation.routeGroup
 	self.params.FilterDescendantsInstances = {character}
 	self.params.FilterType = Enum.RaycastFilterType.Exclude
 	self.params.RespectCanCollide = true
@@ -138,6 +140,7 @@ function Navigation:floors()
 		local square = self.plot:FindFirstChild(name)
 		local floor = square and square:FindFirstChild("SquareFloor")
 		if floor and progress >= required then
+			floor.CollisionGroup = Navigation.groundGroup
 			table.insert(floors, floor)
 		end
 	end
@@ -232,7 +235,7 @@ function Navigation:clear(a, b, crossingDoor, steppingAway, ignoredDoor)
 	local params = self.params
 	if ignoredDoor then
 		params = OverlapParams.new()
-		params.CollisionGroup = self.root.CollisionGroup
+		params.CollisionGroup = Navigation.routeGroup
 		params.FilterDescendantsInstances = {self.character, ignoredDoor}
 		params.RespectCanCollide = true
 		params.MaxParts = 1
@@ -358,7 +361,6 @@ function Navigation:route(area, targets, seatAccess)
 	end
 	offer(start, 0)
 	local expanded = 0
-	local bestAisle, bestDistance = nil, math.huge
 	while next(frontier) do
 		expanded += 1
 		if expanded % 80 == 0 then
@@ -377,17 +379,7 @@ function Navigation:route(area, targets, seatAccess)
 				return buildRoute(node, goal)
 			end
 		end
-		-- A wall or another snapped seat can cover every predefined goal.
-		-- Keep the closest reachable aisle discovered by the normal floor search.
-		if seatAccess then
-			local distance = (point - seatAccess.edge).Magnitude
-			if distance < bestDistance and seatAccess.canSitFrom(point) then
-				bestAisle, bestDistance = node, distance
-			end
-			-- Allow a detour around the table, without exploring the whole shop
-			-- once we already have a usable place to stand.
-			if bestAisle and node.score > costs[bestAisle.point] + bestDistance * 2 then break end
-		end
+		if seatAccess and seatAccess.canSitFrom(point) then return buildRoute(node) end
 
 		for _, link in ipairs(links) do
 			local distance = (point - link.from).Magnitude
@@ -404,21 +396,24 @@ function Navigation:route(area, targets, seatAccess)
 			end
 		end
 	end
-	if bestAisle then return buildRoute(bestAisle) end
 	return nil
 end
 
-function Navigation:move(goal, crossingDoor, stopShort, steppingAway, ignoredDoor)
+function Navigation:move(goal, crossingDoor, stopShort, steppingAway, ignoredDoor, interruptible)
 	local humanoid = self.humanoid
 	local distance = (goal - self:position()).Magnitude
 	local deadline = os.clock() + distance / humanoid.WalkSpeed * 2 + 2
 	local arrived = false
 	local nextCheck = 0
 	local blockedAt
+	local facingSet = false
+	local bestDistance = distance
+	local lastProgress = os.clock()
 	while self.active() and os.clock() < deadline do
+		if interruptible and self.pauseForCustomer then break end
 		local point = self:position()
 		local delta = goal - point
-		if delta.Magnitude <= (stopShort or 0.2) then
+		if delta.Magnitude <= (stopShort or 0.1) then
 			arrived = true
 			break
 		end
@@ -432,6 +427,18 @@ function Navigation:move(goal, crossingDoor, stopShort, steppingAway, ignoredDoo
 			end
 			blockedAt = nil
 			nextCheck = os.clock() + 0.12
+		end
+		-- Keep a fixed heading for this segment, even if the rig overshoots.
+		if not facingSet then
+			self:face(goal)
+			facingSet = true
+			lastProgress = os.clock()
+		end
+		if delta.Magnitude < bestDistance - 0.05 then
+			bestDistance = delta.Magnitude
+			lastProgress = os.clock()
+		elseif os.clock() - lastProgress > 0.8 then
+			break
 		end
 		humanoid:Move(delta.Unit * math.min(1, delta.Magnitude * 1.5))
 		task.wait()
@@ -530,7 +537,7 @@ function Navigation:follow(area, route, stopShort)
 				and self:canWalk(area, from, route[index + 1].point) do
 				index += 1
 			end
-			if not self:move(route[index].point, false, if index == #route then stopShort else nil) then return false end
+			if not self:move(route[index].point, false, if index == #route then stopShort else nil, nil, nil, true) then return false end
 		end
 		index += 1
 	end
@@ -574,21 +581,31 @@ function Navigation:recoverFromBlock(area, goals)
 end
 
 function Navigation:walk(area, goals, stopShort, seatAccess)
-	for attempt = 1, 3 do
+	local attempt = 0
+	while attempt < 3 do
 		if not self.active() then return false end
+		-- After an escort, route from the new position without using a retry.
+		if self.pauseForCustomer then
+			self.pauseForCustomer()
+			if not self.active() then return false end
+		end
 		local route = self:route(area, goals, seatAccess)
-		if route and self:follow(area, route, stopShort) then return true end
+		if route and self:follow(area, route, stopShort) and not seatAccess then return true end
 		if not self.active() then return false end
+		if self.pauseForCustomer then continue end
+		attempt += 1
 		if seatAccess then
 			-- The rig may already be in the aisle even when it cannot
 			-- complete the last turn into the precise standing position.
 			if seatAccess.canSitFrom(self:position()) then return true end
-			-- Replan to an open aisle instead of retrying a blocked corner.
-			goals = {}
 		end
 		if attempt < 3 then
 			if seatAccess then
 				self:stepAway(area)
+				local point = self:position()
+				if not self:clear(point, point) then
+					self:recoverFromBlock(area, {seatAccess.center})
+				end
 				task.wait(0.1)
 			elseif self:recoverFromBlock(area, goals) then
 				task.wait(0.1)
@@ -613,13 +630,13 @@ function Navigation.seatTable(model, furniture)
 	return nil
 end
 
-function Navigation:approachGoals(model, matchedTable)
+function Navigation:approachGoals(model)
 	local frame, size = model:GetBoundingBox()
 	local goals = {}
 	local ray = RaycastParams.new()
 	ray.RespectCanCollide = true
 	ray.FilterType = Enum.RaycastFilterType.Exclude
-	ray.CollisionGroup = self.root.CollisionGroup
+	ray.CollisionGroup = Navigation.routeGroup
 	ray.FilterDescendantsInstances = {self.character, model}
 	local isSeatModel = model.Name == "Wooden Chair" or model.Name == "Sitting Cushion"
 	local floors = if isSeatModel then self:floors() else nil
@@ -633,6 +650,11 @@ function Navigation:approachGoals(model, matchedTable)
 		local extent = (math.abs(direction:Dot(frame.RightVector)) * size.X
 			+ math.abs(direction:Dot(frame.LookVector)) * size.Z) / 2
 		local goal = flat(frame.Position + direction * (extent + approachClearance), self.y)
+		if not isSeatModel then
+			local near = flat(frame.Position + direction * (extent + 1), self.y)
+			local eye = near + Vector3.yAxis * 2.5
+			if not Workspace:Raycast(eye, -direction, ray) then table.insert(goals, near) end
+		end
 		local eye = goal + Vector3.yAxis * 2.5
 		if (isSeatModel and canReachSeat(goal)) or (not isSeatModel and not Workspace:Raycast(eye, -direction * 2.3, ray)) then
 			table.insert(goals, goal)
@@ -660,7 +682,6 @@ function Navigation:approachGoals(model, matchedTable)
 	end
 	if isSeatModel then
 		local pairedTable = Navigation.seatTable(model, self.plot:FindFirstChild("PlacedFurniture"))
-		if matchedTable and pairedTable ~= matchedTable then return {}, frame end
 		if pairedTable then
 			local tableFrame, tableSize = pairedTable:GetBoundingBox()
 			local towardChair = flat(frame.Position - tableFrame.Position, 0)
@@ -702,39 +723,37 @@ function Navigation:approachGoals(model, matchedTable)
 	return goals, frame
 end
 
--- A reserved seat can be entered from the nearest reachable part of its
--- table. Only the final transfer is allowed to bypass a blocked sightline.
-local function seatAccessFor(nav, model, matchedTable, floors, center)
+-- Search beside or behind the reserved seat, on its own edge of the table.
+local function seatAccessFor(nav, model, matchedTable, seat, floors)
 	local furniture = nav.plot:FindFirstChild("PlacedFurniture")
 	if not matchedTable or Navigation.seatTable(model, furniture) ~= matchedTable then return nil end
-	local frame, size = matchedTable:GetBoundingBox()
 	local top = matchedTable:FindFirstChild("TableTop")
-	if top and top:IsA("BasePart") then frame, size = top.CFrame, top.Size end
-	local localSeat = frame:PointToObjectSpace(center)
-	local edge = frame:PointToWorldSpace(Vector3.new(
-		math.clamp(localSeat.X, -size.X / 2, size.X / 2), 0,
-		math.clamp(localSeat.Z, -size.Z / 2, size.Z / 2)))
-	-- Include a full row of chairs, the walker's radius, and the next
-	-- whole floor-search step beyond the furniture.
-	local margin = 2 + nav.bodyWidth / 2 + 1.25
+	if not top or not seat or not seat:IsDescendantOf(model) then return nil end
+	local frame, size = top.CFrame, top.Size
+	local relative = frame:PointToObjectSpace(seat.Position)
+	local alongX = math.abs(relative.X) > math.abs(relative.Z)
+	local outward = if alongX then Vector3.xAxis * math.sign(relative.X) else Vector3.zAxis * math.sign(relative.Z)
+	local edge = (if alongX then size.X else size.Z) / 2
+	local center = flat(seat.Position, nav.y)
 	local function canSitFrom(point)
 		local offset = frame:PointToObjectSpace(point)
-		if math.abs(offset.X) > size.X / 2 + margin or math.abs(offset.Z) > size.Z / 2 + margin then
-			return false
-		end
+		local depth = offset:Dot(outward)
+		local lateral = math.abs(if alongX then offset.Z else offset.X)
+		-- Allow the movement stopping tolerance at aisle corners.
+		if depth < edge or lateral > depth + 0.15 or (point - center).Magnitude > 3.1 then return false end
 		return contains(floors, point) and nav:clear(point, point)
 	end
-	return {center = center, edge = flat(edge, nav.y), canSitFrom = canSitFrom}
+	return {center = center, canSitFrom = canSitFrom}
 end
 
-function Navigation:approach(model, matchedTable)
+function Navigation:approach(model, matchedTable, seat)
 	if not model or not model:IsDescendantOf(self.plot) then return false end
-	local goals, frame = self:approachGoals(model, matchedTable)
 	local floors = self:floors()
-	local access = seatAccessFor(self, model, matchedTable, floors, flat(frame.Position, self.y))
-	if matchedTable and not access then return false end
-	return self:walk(floors, goals, nil, access) and model:IsDescendantOf(self.plot)
-		and (model:GetBoundingBox().Position - frame.Position).Magnitude < 0.5
+	local access = seatAccessFor(self, model, matchedTable, seat, floors)
+	if not access then return false end
+	if not self:walk(floors, {}, nil, access) or not self.active() then return false end
+	local current = seatAccessFor(self, model, matchedTable, seat, self:floors())
+	return current ~= nil and current.canSitFrom(self:position())
 end
 
 function Navigation:enterSeat(seat)
@@ -753,12 +772,21 @@ function Navigation:enterSeat(seat)
 	return true
 end
 
-function Navigation:approachShelfFront(shelf)
-	if not shelf or not shelf:IsDescendantOf(self.plot) then return false end
+function Navigation:shelfFront(shelf, clearance)
+	if not shelf or not shelf:IsDescendantOf(self.plot) then return nil end
 	local frame, size = shelf:GetBoundingBox()
 	local front = flat(frame.RightVector, 0).Unit
-	local target = flat(frame.Position + front * (size.X / 2 + 2.25), self.y)
-	if not self:walk(self:floors(), {target}) or not shelf:IsDescendantOf(self.plot) then
+	local target = flat(frame.Position + front * (size.X / 2 + (clearance or 2.25)), self.y)
+	local floors = self:floors()
+	local near = flat(frame.Position + front * (size.X / 2 + 1), self.y)
+	-- A second shelf across a narrow aisle can put the usual target beyond it.
+	if not self:canWalk(floors, near, target) then target = near end
+	return target, frame
+end
+
+function Navigation:approachShelfFront(shelf, clearance)
+	local target, frame = self:shelfFront(shelf, clearance)
+	if not target or not self:walk(self:floors(), {target}) or not shelf:IsDescendantOf(self.plot) then
 		return false
 	end
 	self:face(frame.Position)
@@ -841,13 +869,45 @@ function Navigation:dismount(seat, chair, approach, facing)
 	if seat.Parent then seat.Disabled = wasDisabled end
 end
 
-function Navigation:spawn(isTutorial)
+-- Both customers and staff use the same R15 movement track and fade times.
+function Navigation.bindWalk(humanoid)
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = humanoid
+	end
+	local walkAnimation = Instance.new("Animation")
+	walkAnimation.AnimationId = "rbxassetid://507777826"
+	local walkTrack = animator:LoadAnimation(walkAnimation)
+	walkAnimation:Destroy()
+	walkTrack.Priority = Enum.AnimationPriority.Movement
+	walkTrack.Looped = true
+	humanoid.Running:Connect(function(speed)
+		if speed > 0.1 and not humanoid.SeatPart then
+			if not walkTrack.IsPlaying then walkTrack:Play(0.15) end
+		elseif walkTrack.IsPlaying then
+			walkTrack:Stop(0.15)
+		end
+	end)
+	return animator, walkTrack
+end
+
+function Navigation:spawn(isTutorial, staffFolder)
+	local start = self.outside
+	local surfaces = self.streets
+	if staffFolder then
+		local road = self.plot.Parent:FindFirstChild("MainRoad")
+		if not road then return false end
+		local sign = self.plot:GetAttribute("PlotXSign")
+		start = Vector3.new(road.Position.X + sign * road.Size.X / 4, self.y, self.outside.Z)
+		surfaces = {road}
+	end
 	local candidates = {}
 	-- Stay on this shop's side of the road, with room around deliveries.
 	for _, offset in ipairs({0, 4, -4, 8, -8, 12, -12, 16, -16, 20, -20}) do
-		local point = self.outside + Vector3.zAxis * offset
+		local point = start + Vector3.zAxis * offset
 		if math.abs(point.Z - self.frontCenterZ) <= self.frontHalfDepth - self.bodyWidth / 2
-			and contains(self.streets, point) and self:clear(point, point) then
+			and contains(surfaces, point) and self:clear(point, point) then
 			table.insert(candidates, point)
 		end
 	end
@@ -867,7 +927,7 @@ function Navigation:spawn(isTutorial)
 	self.humanoid.HipHeight = height - halfRoot
 	self.standingHeight = height
 	if not self:placeOnGround(spawnPoint, self.inside - self.outside) then return false end
-	self.character.Parent = Workspace
+	self.character.Parent = staffFolder or Workspace
 	self.root:SetNetworkOwner(nil)
 	task.spawn(function()
 		while self.active() do

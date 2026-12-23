@@ -21,6 +21,52 @@ function BookCarry.detach(tool, character)
 	end
 end
 
+local function handIK(humanoid, name, upperArm, hand, handTarget)
+	local ik = Instance.new("IKControl")
+	ik.Name = name
+	ik.Type = Enum.IKControlType.Position
+	ik.ChainRoot = upperArm
+	ik.EndEffector = hand
+	ik.Target = handTarget
+	ik.Weight = 1
+	ik.SmoothTime = 0.12
+	ik.Priority = 10
+	ik.Parent = humanoid
+	return ik
+end
+
+-- The same arm solver used for individual books follows two side grips during the lift.
+function BookCarry.cartonPose(character, base)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local controls, shoulders = {}, {}
+	for _, side in ipairs({"Left", "Right"}) do
+		local sign = if side == "Left" then -1 else 1
+		local arm = character:FindFirstChild(side .. "UpperArm")
+		local hand = character:FindFirstChild(side .. "Hand")
+		if arm and hand then
+			local target = Instance.new("Attachment")
+			target.Name = side .. "CartonGrip"
+			target.Position = Vector3.new(sign * (base.Size.X / 2 + 0.19), 0.24, base.Size.Z * 0.22)
+			target.Parent = base
+			table.insert(controls, target)
+			table.insert(controls, handIK(humanoid, side .. "CartonIK", arm, hand, target))
+		else
+			local torso = character:FindFirstChild("Torso")
+			local shoulder = torso and torso:FindFirstChild(side .. " Shoulder")
+			if shoulder then
+				shoulders[shoulder] = shoulder.C0
+				shoulder.C0 *= CFrame.Angles(0, 0, sign * math.rad(58))
+			end
+		end
+	end
+	return function()
+		for _, control in ipairs(controls) do control:Destroy() end
+		for joint, original in pairs(shoulders) do
+			if joint.Parent then joint.C0 = original end
+		end
+	end
+end
+
 function BookCarry.attach(tool, character)
 	local bookVisual = tool:FindFirstChild("BookVisual")
 	local chest = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
@@ -63,16 +109,7 @@ function BookCarry.attach(tool, character)
 			handTargetBookCFrame:PointToWorldSpace(holdPoint.Position)
 		)
 		handTarget.Parent = chest
-		local rightHandIK = Instance.new("IKControl")
-		rightHandIK.Name = "BookRightHandIK"
-		rightHandIK.Type = Enum.IKControlType.Position
-		rightHandIK.ChainRoot = rightUpperArm
-		rightHandIK.EndEffector = rightHand
-		rightHandIK.Target = handTarget
-		rightHandIK.Weight = 1
-		rightHandIK.SmoothTime = 0.12
-		rightHandIK.Priority = 10
-		rightHandIK.Parent = humanoid
+		handIK(humanoid, "BookRightHandIK", rightUpperArm, rightHand, handTarget)
 	end
 end
 
@@ -91,6 +128,10 @@ function BookCarry.makeTool(displayPart, toolName)
 		bookSourcePart = "TokyoTimesNewspaper"
 	elseif string.find(lowerToolName, "mainichi news", 1, true) then
 		bookSourcePart = "MainichiNewspaper"
+	elseif lowerToolName == "journey japan" then
+		bookSourcePart = "JourneyJapan"
+	elseif lowerToolName == "gourmet nippon" then
+		bookSourcePart = "GourmetNippon"
 	end
 	tool:SetAttribute("BookSourcePart", bookSourcePart)
 

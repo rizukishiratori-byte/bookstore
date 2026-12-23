@@ -62,30 +62,15 @@ local function getBookSourceName(tool, assets)
 		return "TokyoTimesNewspaper"
 	elseif string.find(lowerName, "mainichi news", 1, true) then
 		return "MainichiNewspaper"
+	elseif lowerName == "journey japan" then
+		return "JourneyJapan"
+	elseif lowerName == "gourmet nippon" then
+		return "GourmetNippon"
 	end
 	return nil
 end
 
-local function getShelfBookCellCount(board)
-	local usableWidth = board.Size.Z - (board.Name == "Bottom" and 0.36 or 0)
-	return math.max(1, math.floor((usableWidth + 1e-4) / 0.15))
-end
-
-local function isShelfBookCellOccupied(shelf, boardName, cellIndex)
-	local staticLayerIndex = if boardName == "Bottom" then 1 else 2
-	local staticBookName = string.format("PeriodicalsLayer%dBook%02d", staticLayerIndex, cellIndex)
-	for _, child in ipairs(shelf:GetChildren()) do
-		if child.Name == staticBookName then
-			return true
-		end
-		if child:GetAttribute("IsPlacedShelfBook") == true
-			and child:GetAttribute("ShelfBookBoard") == boardName
-			and child:GetAttribute("ShelfBookCell") == cellIndex then
-			return true
-		end
-	end
-	return false
-end
+local ShelfGrid = require(script.Parent:WaitForChild("ShelfGrid"))
 
 local function placeBookOnShelf(player, shelf, hitPosition)
 	local function reject(reason)
@@ -155,13 +140,13 @@ local function placeBookOnShelf(player, shelf, hitPosition)
 	for _, boardName in ipairs({"Bottom", "Shelf1"}) do
 		local board = shelf:FindFirstChild(boardName, true)
 		if board and board:IsA("BasePart") then
-			local cellCount = getShelfBookCellCount(board)
+			local cellCount = ShelfGrid.count(board)
 			local gridWidth = cellCount * 0.15
 			local localHit = board.CFrame:PointToObjectSpace(hitPosition)
 			local requestedZ = math.clamp(localHit.Z, -gridWidth / 2, gridWidth / 2)
 			local cellX = board.Size.X / 2 - 0.5
 			for cellIndex = 1, cellCount do
-				if not isShelfBookCellOccupied(shelf, boardName, cellIndex) then
+				if not ShelfGrid.occupied(shelf, boardName, cellIndex) then
 					local cellZ = -gridWidth / 2 + (cellIndex - 0.5) * 0.15
 					local deltaX = localHit.X - cellX
 					local deltaY = localHit.Y - board.Size.Y / 2

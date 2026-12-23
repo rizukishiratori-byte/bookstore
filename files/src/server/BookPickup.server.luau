@@ -32,6 +32,16 @@ local bookDefinitions = {
 		PartName = "MainichiNewspaper",
 		ToolName = "Mainichi News",
 	},
+	{
+		ModelName = "Journey Japan Magazine",
+		PartName = "JourneyJapan",
+		ToolName = "Journey Japan",
+	},
+	{
+		ModelName = "Gourmet Nippon Magazine",
+		PartName = "GourmetNippon",
+		ToolName = "Gourmet Nippon",
+	},
 }
 
 local lastPickupAt = {}
@@ -61,6 +71,7 @@ local function canPlayerTakeBook(player, displayPart, maximumDistance)
 		return nil
 	end
 	local character = player.Character
+	if character and character:GetAttribute("HoldingCarton") then return nil end
 	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local backpack = player:FindFirstChildOfClass("Backpack")
@@ -108,12 +119,16 @@ local shelfToolNamesBySource = {
 	Newspaper = bookDefinitions[2].ToolName,
 	TokyoTimesNewspaper = bookDefinitions[3].ToolName,
 	MainichiNewspaper = bookDefinitions[4].ToolName,
+	JourneyJapan = bookDefinitions[5].ToolName,
+	GourmetNippon = bookDefinitions[6].ToolName,
 }
 local shelfSourcesByDesignIndex = {
 	"MagazineCover",
 	"Newspaper",
 	"TokyoTimesNewspaper",
 	"MainichiNewspaper",
+	"JourneyJapan",
+	"GourmetNippon",
 }
 
 local function playerCanEditShelfPlot(player, shelf)

@@ -28,12 +28,7 @@ local PLUM = Color3.fromRGB(129, 45, 78)
 local PINK = Color3.fromRGB(238, 160, 185)
 local GREEN = Color3.fromRGB(82, 126, 91)
 local YEN_SYMBOL = utf8.char(165)
-local bookPrices = {
-	["Japan Life — Weekly Magazine"] = 2400,
-	["Morning Sun Newspaper"] = 2400,
-	["Tokyo Times"] = 3000,
-	["Mainichi News"] = 4200,
-}
+local bookPrices
 local BOOK_PACK_QUANTITY = 12
 local MAX_BOOK_ORDER_QUANTITY = 1200
 local function getBookPackQuantity(item)
@@ -42,7 +37,7 @@ end
 
 local function getBookOrderTotal(item, quantity)
 	local packQuantity = getBookPackQuantity(item)
-	local packPrice = bookPrices[item.Name] or tonumber(item.Price) or 0
+	local packPrice = bookPrices[item.Name].BoxCost
 	return packPrice * (quantity / packQuantity)
 end
 
@@ -54,22 +49,30 @@ local categories = {
 		Products = {
 			{
 				Name = "Japan Life — Weekly Magazine",
-				Price = 2400,
-				PackQuantity = 12,
-				SellingPrice = 250,
 				DisplayName = "Japan Life\n日本ライフ (Nihon Life)",
 				CategoryTitle = "<b>Magazines</b> (雑誌 / <i>Zasshi</i>)",
 				PreviewKind = "Magazine",
 				ImageAssetId = "rbxassetid://97948252714949",
+				AdditionalProducts = {
+					{
+						Name = "Journey Japan",
+						ImageAssetId = "rbxassetid://131216687794112",
+						PreviewName = "JourneyJapanPreview",
+						DisplayName = "Journey Japan\n旅の日本 (Tabi no Nippon)",
+					},
+					{
+						Name = "Gourmet Nippon",
+						ImageAssetId = "rbxassetid://131755711848455",
+						DisplayName = "Gourmet Nippon\nグルメ日本",
+						PreviewName = "GourmetNipponPreview",
+					},
+				},
 				CatalogTitle = "<b>Japan Life · Weekly Magazine</b><br/>日本ライフ (Nihon Life) · 週刊マガジン (Shūkan Magajin)",
 				Title = "<b>Magazines</b> (雑誌 / <i>Zasshi</i>)",
 				Description = "Glossy, colorful weekly or monthly booklets covering fashion, video games, anime news, cars, or local food spots.",
 			},
 			{
 				Name = "Morning Sun Newspaper",
-				Price = 2400,
-				PackQuantity = 12,
-				SellingPrice = 250,
 				DisplayName = "Morning Sun Newspaper\n朝日新聞 (Asahi Shimbun)",
 				CategoryTitle = "<b>Newspapers</b> (新聞 / <i>Shinbun</i>)",
 				PreviewKind = "Newspaper",
@@ -77,17 +80,11 @@ local categories = {
 				AdditionalProducts = {
 					{
 						Name = "Tokyo Times",
-						Price = 3000,
-						PackQuantity = 12,
-						SellingPrice = 300,
 						DisplayName = "Tokyo Times\n東京タイムズ (Tokyo Taimuzu)",
 						ImageAssetId = "rbxassetid://77867205231204",
 					},
 					{
 						Name = "Mainichi News",
-						Price = 4200,
-						PackQuantity = 12,
-						SellingPrice = 350,
 						DisplayName = "Mainichi News\n毎日新聞 (Mainichi Shimbun)",
 						ImageAssetId = "rbxassetid://111973439578008",
 					},
@@ -678,6 +675,17 @@ local renderOrdersPage
 local orderAccepted
 local currentPageName = "Categories"
 local loadBookCartRemote = ReplicatedStorage:WaitForChild("LoadBookProductCart")
+-- Price replication must never delay binding the computer's Use prompt.
+local function pricesReady()
+	if bookPrices then return true end
+	local encoded = loadBookCartRemote:GetAttribute("CatalogPrices")
+	if not encoded then
+		showCartFeedback("Book prices are still loading. Please try again.", true)
+		return false
+	end
+	bookPrices = game:GetService("HttpService"):JSONDecode(encoded)
+	return true
+end
 local updateBookCartEvent = ReplicatedStorage:WaitForChild("UpdateBookProductCart")
 local bookCartLoaded = false
 local bookCartLoading = false
@@ -967,6 +975,9 @@ local unlockedCategories = {}
 local purchaseRemote = ReplicatedStorage:WaitForChild("BookCategoryPurchase")
 
 local function refreshUnlockStatuses()
+	if player:GetAttribute("BookCategoryUnlock_Periodicals") then
+		unlockedCategories.Periodicals = true
+	end
 	local ok, statuses = pcall(function()
 		return purchaseRemote:InvokeServer("Status")
 	end)
@@ -974,7 +985,10 @@ local function refreshUnlockStatuses()
 		return false
 	end
 	for categoryName, isUnlocked in pairs(statuses) do
-		unlockedCategories[categoryName] = isUnlocked == true
+		-- A status request started before Free Unlock can finish after it.
+		if categoryName ~= "Periodicals" or isUnlocked then
+			unlockedCategories[categoryName] = isUnlocked == true
+		end
 	end
 	return true
 end
@@ -989,6 +1003,31 @@ formatYen = function(amount)
 		formatted = updated
 	end
 	return YEN_SYMBOL .. formatted
+end
+
+local function addPriceColumns(parent, prices, top, color)
+	local function column(x, title, amount)
+		local label = Instance.new("TextLabel")
+		label.Name = title:gsub(" ", "")
+		label.Position = UDim2.new(x, 5, top.Scale, top.Offset)
+		label.Size = UDim2.new(0.5, -10, 0, 38)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamMedium
+		label.Text = title .. "\n" .. formatYen(amount)
+		label.TextColor3 = color
+		label.TextScaled = true
+		local limit = Instance.new("UITextSizeConstraint")
+		limit.MaxTextSize = 13
+		limit.Parent = label
+		label.Parent = parent
+	end
+	column(0, "Sell Price", prices.Selling)
+	column(0.5, "Rent Price", prices.Rental)
+end
+
+local function showMagazinePreview(parent, item)
+	local preview = ReplicatedStorage:FindFirstChild(item.PreviewName)
+	if preview then preview:Clone().Parent = parent end
 end
 
 showFullBookDetailsPage = function(item, category, parentProduct)
@@ -1025,9 +1064,8 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 		showProductDetails(returnProduct, category)
 	end)
 
-	local unitPrice = bookPrices[item.Name] or tonumber(item.Price) or 0
+	local prices = bookPrices[item.Name]
 	local packQuantity = getBookPackQuantity(item)
-	local sellingPrice = tonumber(item.SellingPrice) or 0
 	local quantity = packQuantity
 	local detailPage = Instance.new("Frame")
 	detailPage.Name = "BookDetailsPage"
@@ -1090,7 +1128,9 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 	local thumbnailCorner = Instance.new("UICorner")
 	thumbnailCorner.CornerRadius = UDim.new(0, 10)
 	thumbnailCorner.Parent = thumbnail
-	if not item.ImageAssetId then
+	if not item.ImageAssetId and item.PreviewName then
+		showMagazinePreview(thumbnail, item)
+	elseif not item.ImageAssetId then
 		local placeholder = Instance.new("TextLabel")
 		placeholder.Name = "BookDetailsThumbnailPlaceholder"
 		placeholder.Size = UDim2.fromScale(1, 1)
@@ -1115,26 +1155,16 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 	controlsCorner.Parent = controls
 	local priceLabel = Instance.new("TextLabel")
 	priceLabel.Name = "BookUnitPrice"
-	priceLabel.Position = UDim2.new(0, 8, 0.12, 0)
-	priceLabel.Size = UDim2.new(1, -16, 0, 30)
+	priceLabel.Position = UDim2.new(0, 8, 0, 4)
+	priceLabel.Size = UDim2.new(1, -16, 0, 46)
 	priceLabel.BackgroundTransparency = 1
 	priceLabel.Font = Enum.Font.GothamBold
-	priceLabel.Text = tostring(packQuantity) .. " pcs / pack: " .. formatYen(unitPrice)
+	priceLabel.Text = "Box (" .. tostring(packQuantity) .. " pcs): " .. formatYen(prices.BoxCost)
 	priceLabel.TextColor3 = INK
 	priceLabel.TextSize = 13
 	priceLabel.TextWrapped = true
 	priceLabel.Parent = controls
-	local sellingPriceLabel = Instance.new("TextLabel")
-	sellingPriceLabel.Name = "BookSellingPrice"
-	sellingPriceLabel.Position = UDim2.new(0, 8, 0.29, 0)
-	sellingPriceLabel.Size = UDim2.new(1, -16, 0, 34)
-	sellingPriceLabel.BackgroundTransparency = 1
-	sellingPriceLabel.Font = Enum.Font.GothamMedium
-	sellingPriceLabel.Text = "Selling price: " .. formatYen(sellingPrice) .. "/pc"
-	sellingPriceLabel.TextColor3 = GREEN
-	sellingPriceLabel.TextSize = 12
-	sellingPriceLabel.TextWrapped = true
-	sellingPriceLabel.Parent = controls
+	addPriceColumns(controls, prices, UDim.new(0, 48), GREEN)
 
 	local quantityLabel = Instance.new("TextLabel")
 	quantityLabel.Name = "BookQuantityLabel"
@@ -1340,9 +1370,7 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 			label.Parent = columnHeader
 		end
 		for index, entry in ipairs(cartEntries) do
-			local unitPrice = bookPrices[entry.Item.Name] or tonumber(entry.Item.Price) or 0
-			local packQuantity = getBookPackQuantity(entry.Item)
-			local lineTotal = unitPrice * (entry.Quantity / packQuantity)
+			local lineTotal = getBookOrderTotal(entry.Item, entry.Quantity)
 			cartTotal += lineTotal
 			local row = Instance.new("Frame")
 			row.Name = "CartDetailsItem" .. tostring(index)
@@ -1420,7 +1448,7 @@ local latestCatalogReturnAction
 local latestCatalogReturnPageName = "Categories"
 
 local function rememberLatestCatalogPage()
-	if currentPageName == "Categories" or currentPageName == "Book Types"
+	if currentPageName == "Home" or currentPageName == "Categories" or currentPageName == "Book Types"
 		or currentPageName == "Products" or currentPageName == "Product Details" then
 		latestCatalogReturnAction = currentPageRenderAction
 		latestCatalogReturnPageName = currentPageName
@@ -1517,6 +1545,13 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 		},
 	}
 
+	local statusColors = {
+		Preparing = Color3.fromRGB(190, 35, 45),
+		["In Transit"] = Color3.fromRGB(30, 85, 185),
+		["Needs to Sign"] = Color3.fromRGB(215, 170, 0),
+		Delivered = Color3.fromRGB(20, 120, 60),
+	}
+
 	-- The server appends new orders and removes the oldest from the front.
 	for index = 1, #deliveries do
 		local delivery = deliveries[#deliveries - index + 1]
@@ -1552,7 +1587,7 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 			cell.BackgroundTransparency = 1
 			cell.Font = if column.Name == "Status" then Enum.Font.GothamBold else Enum.Font.Gotham
 			cell.Text = tostring(values[i] or "")
-			cell.TextColor3 = if column.Name == "Status" then PLUM else INK
+			cell.TextColor3 = if column.Name == "Status" then (statusColors[delivery.Status] or PLUM) else INK
 			cell.TextWrapped = true
 			cell.TextTruncate = Enum.TextTruncate.AtEnd
 			cell.Parent = row
@@ -1832,6 +1867,7 @@ local function renderCartPage()
 end
 
 showCartPage = function()
+	if not pricesReady() then return end
 	if not ensureBookCartLoaded() then
 		subtitle.Text = "Your saved cart could not be loaded. Try again."
 		return
@@ -2126,7 +2162,11 @@ local function makeCategoryButton(category, index)
 		if unlockedCategories[category.Title] then
 			showProducts(category)
 		else
-			subtitle.Text = "Use an unlock button to access this category."
+			if category.Unlock.Free then
+				tryUnlockCategory(category, "UnlockFree")
+			else
+				subtitle.Text = "Use an unlock button to access this category."
+			end
 		end
 	end)
 end
@@ -2314,47 +2354,621 @@ local function makeHomeAppButton(name, iconText, titleText, descriptionText, ord
 	return button
 end
 
-local function showHomePlaceholder(pageTitle, message)
-	orderPanel.Visible = false
-	title.Text = pageTitle
-	currentPageName = pageTitle
-	currentPageRenderAction = function()
-		showHomePlaceholder(pageTitle, message)
+local function showStaffPortrait(parent, person, color)
+	local view = Instance.new("ViewportFrame")
+	view.Name = "ProfilePicture"
+	view.Size = UDim2.fromOffset(68, 68)
+	view.Position = UDim2.fromOffset(10, 9)
+	view.BackgroundColor3 = color:Lerp(PAPER, 0.8)
+	view.BorderSizePixel = 0
+	view.Ambient = Color3.fromRGB(185, 180, 183)
+	view.LightColor = Color3.fromRGB(255, 242, 224)
+	view.LightDirection = Vector3.new(1, -1, 1)
+	Instance.new("UICorner", view).CornerRadius = UDim.new(0, 12)
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 27
+	camera.CFrame = CFrame.lookAt(Vector3.new(-1.25, 4.15, -7.2), Vector3.new(0, 3.87, 0))
+	camera.Parent = view
+	view.CurrentCamera = camera
+	local world = Instance.new("WorldModel")
+	world.Parent = view
+	local initials = Instance.new("TextLabel")
+	initials.Size = UDim2.fromScale(1, 1)
+	initials.BackgroundTransparency = 1
+	initials.Font = Enum.Font.GothamBold
+	initials.TextSize = 24
+	initials.TextColor3 = color
+	initials.Text = person.name:sub(1, 1) .. (person.name:match(" (%w)") or "")
+	initials.Parent = view
+	view.Parent = parent
+	if not person.template then return end
+	task.spawn(function()
+		local folder = ReplicatedStorage:WaitForChild("BookstoreStaffTemplates", 10)
+		local source = folder and folder:FindFirstChild(person.template)
+		while folder and view.Parent and not source do
+			source = folder:WaitForChild(person.template, 5)
+		end
+		if not source or not view.Parent then return end
+		for _, name in ipairs({"HumanoidRootPart", "Head", "LeftHand", "RightHand", "LeftLowerArm", "RightLowerArm",
+			"UpperTorso", "LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg"}) do
+			if not source:WaitForChild(name, 5) or not view.Parent then return end
+		end
+		local rig = source:Clone()
+		rig.Head.Color, rig.LeftHand.Color, rig.RightHand.Color = person.skin, person.skin, person.skin
+		if rig:GetAttribute("MarketplaceTop") then
+			rig.LeftLowerArm.Color, rig.RightLowerArm.Color = person.skin, person.skin
+		end
+		if rig:GetAttribute("Shorts") then
+			rig.LeftUpperLeg.Color, rig.RightUpperLeg.Color = person.skin, person.skin
+			if not rig:GetAttribute("KneeSocks") then
+				rig.LeftLowerLeg.Color, rig.RightLowerLeg.Color = person.skin, person.skin
+			end
+		end
+		local head = rig.Head
+		local focus = head.Position - Vector3.yAxis * head.Size.Y * 0.32
+		local distance = math.max(head.Size.X * 2, head.Size.Y * 2.9) / (2 * math.tan(math.rad(camera.FieldOfView / 2)))
+		local facing = rig.HumanoidRootPart.CFrame
+		local direction = (facing.LookVector + facing.RightVector * 0.18 + Vector3.yAxis * 0.05).Unit
+		camera.CFrame = CFrame.lookAt(focus + direction * distance, focus)
+		initials:Destroy()
+		rig.Parent = world
+	end)
+end
+
+local function addShiftIcon(button, shift)
+	local function shape(x, y, w, h, color, rotation)
+		local part = Instance.new("Frame")
+		part.AnchorPoint = Vector2.new(0.5, 0.5)
+		part.Position = UDim2.new(0, -18 + x, 0.5, y)
+		part.Size = UDim2.fromOffset(w, h)
+		part.BackgroundColor3 = color
+		part.BorderSizePixel = 0
+		part.Rotation = rotation or 0
+		part.ZIndex = button.ZIndex + 1
+		Instance.new("UICorner", part).CornerRadius = UDim.new(1, 0)
+		part.Parent = button
+		return part
 	end
+	local mask
+	if shift == "Night Shift" then
+		shape(0, 0, 19, 19, Color3.fromRGB(157, 126, 226))
+		mask = shape(5, -4, 17, 17, button.BackgroundColor3)
+	else
+		local morning = shift == "Morning"
+		local gold = Color3.fromRGB(236, 148, 24)
+		local center = if morning then 4 else 0
+		shape(0, center, 12, 12, gold)
+		for step = 0, (if morning then 4 else 7) do
+			local angle = step * math.pi / 4
+			shape(10 * math.cos(angle), center - 10 * math.sin(angle), 4, 2, gold, -45 * step)
+		end
+		if morning then
+			mask = shape(0, 8, 24, 10, button.BackgroundColor3)
+			shape(0, 4, 24, 2, gold).ZIndex = button.ZIndex + 3
+			shape(0, 8, 14, 2, gold).ZIndex = button.ZIndex + 3
+		end
+	end
+	if mask then
+		mask.Name = "IconMask"
+		mask.ZIndex = button.ZIndex + 2
+	end
+end
+
+local function showStaffProfiles(hiring)
+	local shiftOrder = {"Morning", "Mid-Shift", "Night Shift"}
+	local shiftTimes = {
+		Morning = "5 AM - 1 PM",
+		["Mid-Shift"] = "1 PM - 9 PM",
+		["Night Shift"] = "9 PM - 5 AM",
+	}
+	local function shiftLabel(shift)
+		if not shiftTimes[shift] then return "Shift: Unassigned" end
+		return "Shift: " .. shift .. " (" .. shiftTimes[shift] .. ")"
+	end
+	local remote = ReplicatedStorage:FindFirstChild("BookstoreStaffHiring")
+	local status = Instance.new("TextLabel")
+	status.Name = "StaffStatus"
+	status.Size = UDim2.new(1, -12, 0, 36)
+	status.BackgroundTransparency = 1
+	status.Font = Enum.Font.GothamMedium
+	status.TextColor3 = MUTED_INK
+	status.TextSize = 13
+	status.TextWrapped = true
+	status.Text = "Loading profiles…"
+	status.Parent = list
+	if not remote then
+		status.Text = "Staff service unavailable. Reopen this page to retry."
+		return
+	end
+	local function request(action, name, shift)
+		local ok, data, message = pcall(function()
+			return remote:InvokeServer(action, name, shift)
+		end)
+		if not status.Parent then return nil end
+		if not ok or not data then
+			local reason = if ok then message else "Staff service unavailable. Please try again."
+			if action == "List" then status.Text = reason else showCartFeedback(reason, true) end
+			return nil
+		end
+		local count = 0
+		for _, person in ipairs(data.candidates) do
+			if not person.hired then count += 1 end
+		end
+		status.Text = if hiring then tostring(count) .. " available  •  " .. #data.staff .. " hired"
+			elseif #data.staff == 0 then "No staff yet. Open Hire to find applicants."
+			else "Employees: " .. #data.staff
+		if data.temporary then status.Text ..= "  •  Studio session only" end
+		if data.placementFailed then
+			status.Text ..= "\nStaff placement failed. Reopen Staff to retry."
+		elseif (data.waiting or 0) > 0 then
+			status.Text ..= "\nWaiting for Roblox staff avatars."
+		elseif (data.unplaced or 0) > 0 then
+			status.Text ..= "\nClear floor space for " .. data.unplaced .. " staff and reopen Staff."
+		end
+		return data
+	end
+	local data = request("List", if hiring then "Hire" else "Staff")
+	if not data then return end
+	local pending = false
+	local punchLabels = {}
+	local function updatePunch(employee)
+		local line = punchLabels[employee.name]
+		if not line or not line.Parent then return end
+		local punchedIn = employee.attendance == "Clocked in"
+		line.Text = if punchedIn then "Status: Punched In" else "Status: Punched Out"
+		line.TextColor3 = if punchedIn then GREEN else Color3.fromRGB(177, 43, 55)
+	end
+	local profiles = if hiring then data.candidates else data.staff
+	local roleColors = {
+		Cashier = Color3.fromRGB(20, 117, 65),
+		Stocker = Color3.fromRGB(33, 90, 171),
+		Assistant = Color3.fromRGB(121, 58, 167),
+		Receiver = Color3.fromRGB(173, 73, 9),
+	}
+	for index, person in ipairs(profiles) do
+		local card = Instance.new("Frame")
+		card.Name = "StaffProfile" .. index
+		card.LayoutOrder = index
+		card.Size = UDim2.new(1, -12, 0, if hiring then 150 else 216)
+		card.BackgroundColor3 = PAPER
+		card.BorderSizePixel = 0
+		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+		Instance.new("UIStroke", card).Color = Color3.fromRGB(226, 211, 194)
+		if person.template then
+			showStaffPortrait(card, person, roleColors[person.role] or PLUM)
+		else
+			status.Text = "Update the StaffHiring server script to enable portraits."
+		end
+		local function label(key, text, top, height, width, size, color, bold)
+			local line = Instance.new("TextLabel")
+			line.Name = key
+			local offset = if person.template and top < 80 then 76 else 0
+			line.Position = UDim2.fromOffset(12 + offset, top)
+			line.Size = UDim2.new(1, -width - offset, 0, height)
+			line.BackgroundTransparency = 1
+			line.Text = text
+			line.TextColor3 = color
+			line.TextXAlignment = Enum.TextXAlignment.Left
+			line.Font = if bold then Enum.Font.GothamBold else Enum.Font.Gotham
+			line.TextScaled = true
+			line.TextWrapped = true
+			Instance.new("UITextSizeConstraint", line).MaxTextSize = size
+			line.Parent = card
+		end
+		local inset = if hiring then 108 else 144
+		label("FullName", person.name, 8, 25, inset, 17, INK, true)
+		label("Role", person.role, 34, 21, inset, 14, roleColors[person.role] or PLUM, true)
+		if person.age and person.gender then
+			label("AgeGender", "Age " .. person.age .. "  •  " .. person.gender, 56, 20, inset, 13, MUTED_INK, false)
+		end
+		label("Background", person.background, if hiring then 80 else 92, 33, if hiring then 24 else inset, 13, MUTED_INK, false)
+		label("Rates", "Hourly: " .. formatYen(person.rate), if hiring then 114 else 126, 28, if hiring then 24 else inset, 14, GREEN, true)
+		if hiring then
+			local button = Instance.new("TextButton")
+			button.Name = "HireButton"
+			button.Position = UDim2.new(1, -92, 0, 25)
+			button.Size = UDim2.fromOffset(80, 36)
+			button.Font = Enum.Font.GothamBold
+			button.TextSize = 14
+			button.TextColor3 = Color3.new(1, 1, 1)
+			Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+			local function updateButton()
+				button.Text = if person.hired then "Hired" else "Hire"
+				button.Interactable = not person.hired
+				button.BackgroundColor3 = if person.hired then MUTED_INK else GREEN
+			end
+			updateButton()
+			button.Activated:Connect(function()
+				if pending or person.hired then return end
+				pending = true
+				button.Text = "Hiring…"
+				local result = request("Hire", person.name)
+				pending = false
+				if not status.Parent then return end
+				if result then
+					person.hired = true
+					showCartFeedback("Hired " .. person.name .. " as " .. person.role .. ".")
+				end
+				updateButton()
+			end)
+			button.Parent = card
+		else
+			local function actionButton(key, text, color, x, y)
+				local button = Instance.new("TextButton")
+				button.Name = key
+				button.Text = text
+				button.Font = Enum.Font.GothamBold
+				button.TextSize = 14
+				button.TextColor3 = Color3.new(1, 1, 1)
+				button.BackgroundColor3 = color
+				button.Position = UDim2.new(1, x, 0, y)
+				button.Size = UDim2.fromOffset(80, 36)
+				Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+				button.Parent = card
+				return button
+			end
+			local red = Color3.fromRGB(177, 43, 55)
+			local blue = Color3.fromRGB(35, 100, 184)
+			local assignShift = actionButton("AssignShift", "Assign Shift", blue, -124, 68)
+			assignShift.Size = UDim2.fromOffset(112, 36)
+			label("Shift", shiftLabel(person.shift), 155, 22, 24, 13, INK, false)
+			label("PunchStatus", "", 180, 22, 24, 13, GREEN, true)
+			punchLabels[person.name] = card.PunchStatus
+			updatePunch(person)
+			local fire = actionButton("FireButton", "Fire", red, -124, 112)
+			fire.Size = assignShift.Size
+			for _, button in ipairs({assignShift, fire}) do
+				button.TextScaled = true
+				Instance.new("UITextSizeConstraint", button).MaxTextSize = 14
+			end
+			local cancel = actionButton("Cancel", "Cancel", MUTED_INK, -180, 205)
+			local confirm = actionButton("Confirm", "Confirm", red, -92, 205)
+			label("ActionPrompt", "Fire " .. person.name .. "?", 180, 24, 24, 14, red, true)
+			local function confirming(active)
+				card.Size = UDim2.new(1, -12, 0, if active then 252 else 216)
+				fire.Visible = not active
+				assignShift.Visible = not active
+				card.PunchStatus.Visible = not active
+				card.ActionPrompt.Visible = active
+				cancel.Visible = active
+				confirm.Visible = active
+				confirm.Text = "Confirm"
+			end
+			confirming(false)
+			assignShift.Activated:Connect(function()
+				if pending or confirm.Visible or card:FindFirstChild("ShiftPicker") then return end
+				local panel = Instance.new("Frame")
+				panel.Name = "ShiftPicker"
+				panel.Size = UDim2.fromScale(1, 1)
+				panel.BackgroundColor3 = PAPER
+				panel.BorderSizePixel = 0
+				panel.Active = true
+				panel.ZIndex = 5
+				Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+				local border = Instance.new("UIStroke")
+				border.Color = PINK
+				border.Thickness = 2
+				border.Parent = panel
+				panel.Parent = card
+				local title = card.FullName:Clone()
+				title.Position = UDim2.fromOffset(12, 6)
+				title.Size = UDim2.new(1, -24, 0, 24)
+				title.Text = "Assign Shift  /  " .. person.name
+				title.ZIndex = 6
+				title.Parent = panel
+				local function pickerButton(key, text, color, x, y)
+					local button = actionButton(key, text, color, x, y)
+					button.ZIndex = 6
+					button.Parent = panel
+					return button
+				end
+				local selected = person.shift
+				local options = {}
+				local save = pickerButton("Assign", "Assign", blue, -92, 170)
+				local close = pickerButton("Cancel", "Cancel", MUTED_INK, -180, 170)
+				local function selectShift(value)
+					selected = value
+					save.Interactable = selected ~= nil
+					save.BackgroundTransparency = if selected then 0 else 0.45
+					for key, button in pairs(options) do
+						button.BackgroundColor3 = if key == selected then blue else Color3.fromRGB(229, 237, 249)
+						local mask = button:FindFirstChild("IconMask")
+						if mask then mask.BackgroundColor3 = button.BackgroundColor3 end
+						button.TextColor3 = if key == selected then Color3.new(1, 1, 1) else INK
+					end
+				end
+				for index, key in ipairs(shiftOrder) do
+					local option = pickerButton(key, key .. "     " .. shiftTimes[key], blue, 0, 0)
+					option.Position = UDim2.fromOffset(12, 36 + (index - 1) * 44)
+					option.Size = UDim2.new(1, -24, 0, 36)
+					local padding = Instance.new("UIPadding")
+					padding.PaddingLeft = UDim.new(0, 40)
+					padding.PaddingRight = UDim.new(0, 8)
+					padding.Parent = option
+					option.TextScaled = true
+					Instance.new("UITextSizeConstraint", option).MaxTextSize = 14
+					addShiftIcon(option, key)
+					options[key] = option
+					option.Activated:Connect(function()
+						if not pending then selectShift(key) end
+					end)
+				end
+				selectShift(selected)
+				close.Activated:Connect(function()
+					if not pending then panel:Destroy() end
+				end)
+				save.Activated:Connect(function()
+					if pending or not selected then return end
+					pending = true
+					save.Text = "Saving..."
+					local result = request("AssignShift", person.name, selected)
+					pending = false
+					if not panel.Parent then return end
+					save.Text = "Assign"
+					if not result then return end
+					for _, employee in ipairs(result.staff) do
+						if employee.name == person.name then
+							updatePunch(employee)
+							person.shift = employee.shift
+							card.Shift.Text = shiftLabel(person.shift)
+							break
+						end
+					end
+					panel:Destroy()
+					showCartFeedback(person.name .. " assigned to " .. selected .. ".")
+				end)
+			end)
+			fire.Activated:Connect(function()
+				if not pending then confirming(true) end
+			end)
+			cancel.Activated:Connect(function()
+				if not pending then confirming(false) end
+			end)
+			confirm.Activated:Connect(function()
+				if pending or not confirm.Visible then return end
+				pending = true
+				confirm.Text = "Saving..."
+				local result = request("Fire", person.name)
+				pending = false
+				if not status.Parent then return end
+				if result then
+					card:Destroy()
+					showCartFeedback(person.name .. " has been fired.")
+					return
+				end
+				confirming(false)
+			end)
+		end
+		card.Parent = list
+	end
+	if not hiring and next(punchLabels) then
+		task.spawn(function()
+			while status.Parent do
+				task.wait(1)
+				if not status.Parent then break end
+				if pending then continue end
+				local ok, staff = pcall(function() return remote:InvokeServer("Payroll") end)
+				if ok and staff and not pending and status.Parent then
+					for _, employee in ipairs(staff) do updatePunch(employee) end
+				end
+			end
+		end)
+	end
+end
+
+local function showPayroll()
+	local red = Color3.fromRGB(177, 43, 55)
+	local columns = {"Name", "Role", "Hours Worked", "Overall Salary", "Status", "Payment"}
+	local widths = {0.19, 0.15, 0.14, 0.17, 0.16, 0.19}
+	local rows = {}
+	local pending = false
+	local paymentVersion = 0
+	local function makeRow(index)
+		local frame = Instance.new("Frame")
+		frame.Name = if index == 0 then "PayrollHeader" else "PayrollRow" .. index
+		frame.LayoutOrder = index
+		frame.Size = UDim2.new(1, -12, 0, if index == 0 then 46 else 62)
+		frame.BackgroundColor3 = if index == 0 then PLUM else PAPER
+		frame.BorderSizePixel = 0
+		Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 9)
+		local row = {frame = frame}
+		local left = 0
+		for column, heading in ipairs(columns) do
+			local cell = Instance.new(if index > 0 and column == 6 then "TextButton" else "TextLabel")
+			cell.Name = heading
+			cell.Position = UDim2.new(left, 4, 0, 5)
+			cell.Size = UDim2.new(widths[column], -8, 1, -10)
+			cell.BackgroundTransparency = 1
+			cell.Font = if index == 0 or column >= 5 then Enum.Font.GothamBold else Enum.Font.GothamMedium
+			cell.Text = heading
+			cell.TextColor3 = if index == 0 then Color3.new(1, 1, 1) else INK
+			cell.TextScaled = true
+			cell.TextWrapped = true
+			Instance.new("UITextSizeConstraint", cell).MaxTextSize = 14
+			cell.Parent = frame
+			row[column] = cell
+			left += widths[column]
+		end
+		frame.Parent = list
+		return row
+	end
+	local header = makeRow(0).frame
+	local function request(action, name)
+		local ok, result, reason = pcall(function()
+			local remote = ReplicatedStorage:WaitForChild("BookstoreStaffHiring", 5)
+			if not remote or not header.Parent then return nil, "Payroll unavailable." end
+			return remote:InvokeServer(action, name)
+		end)
+		if not header.Parent then return nil end
+		if not ok or not result then
+			local message = if ok then reason else "Payroll unavailable. Please try again."
+			if action == "Payroll" then subtitle.Text = message else showCartFeedback(message, true) end
+			return nil
+		end
+		return result
+	end
+	local function setPayment(row, due)
+		local button = row[6]
+		button.Interactable = due > 0
+		button.BackgroundTransparency = if due > 0 then 0 else 1
+		button.TextColor3 = if due > 0 then Color3.new(1, 1, 1) else GREEN
+		button.Text = if due > 0 then "PAY\n" .. formatYen(due) else "PAID"
+	end
+	local function updateWages(row, entry)
+		row.due = entry.due
+		row[3].Text = string.format("%dh %02dm", math.floor(entry.minutes / 60), entry.minutes % 60)
+		row[4].Text = formatYen(entry.due)
+		if not row.confirming then setPayment(row, entry.due) end
+	end
+	local function addEmployee(index)
+		local row = makeRow(index)
+		local button = row[6]
+		button.BackgroundColor3 = red
+		Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+		local cancel = button:Clone()
+		cancel.Name = "CancelPayment"
+		cancel.Position = row[4].Position
+		cancel.Size = row[4].Size
+		cancel.BackgroundColor3 = MUTED_INK
+		cancel.BackgroundTransparency = 0
+		cancel.TextColor3 = Color3.new(1, 1, 1)
+		cancel.Text = "Cancel"
+		cancel.Visible = false
+		cancel.Parent = row.frame
+		local function reset()
+			row.confirming = false
+			row[4].Visible = true
+			cancel.Visible = false
+			pending = false
+		end
+		cancel.Activated:Connect(function()
+			if pending or not cancel.Visible then return end
+			setPayment(row, row.due)
+			reset()
+		end)
+		button.Activated:Connect(function()
+			if pending then return end
+			paymentVersion += 1
+			if cancel.Visible then
+				pending = true
+				cancel.Visible = false
+				button.Text = "Paying..."
+				local result = request("Pay", row.employee)
+				if not header.Parent then return end
+				if result then
+					updateWages(row, result.payroll)
+					showCartFeedback("Paid " .. row.employee .. " " .. formatYen(result.amount) .. ".")
+				end
+				setPayment(row, row.due)
+				reset()
+				return
+			end
+			if row.due <= 0 then return end
+			pending = true
+			local quote = request("Quote", row.employee)
+			if not quote then pending = false return end
+			updateWages(row, quote)
+			row[4].Visible = false
+			cancel.Visible = true
+			row.confirming = true
+			pending = false
+			button.Text = "Confirm\n" .. formatYen(quote.due)
+		end)
+		rows[index] = row
+		return row
+	end
+	subtitle.Text = "Loading payroll..."
+	task.spawn(function()
+		while header.Parent do
+			if not pending then
+				local version = paymentVersion
+				local staff = request("Payroll")
+				if staff and version == paymentVersion and not pending then
+					subtitle.Text = if #staff == 0 then "No staff yet. Open Hire to find applicants." else "Review wages"
+					for index, employee in ipairs(staff) do
+						if rows[index] and rows[index].employee ~= employee.name then
+							rows[index].frame:Destroy()
+							rows[index] = nil
+						end
+						local row = rows[index] or addEmployee(index)
+						row.employee = employee.name
+						row[1].Text = employee.name
+						row[2].Text = employee.role
+						local punchedIn = employee.attendance == "Clocked in"
+						row[5].Text = if punchedIn then "Punched In" else "Punched Out"
+						row[5].TextColor3 = if punchedIn then GREEN else red
+						updateWages(row, employee)
+					end
+					for index = #rows, #staff + 1, -1 do
+						rows[index].frame:Destroy()
+						rows[index] = nil
+					end
+				end
+			end
+			task.wait(1)
+		end
+	end)
+end
+
+local showPlotPage
+local function showHRPage()
+	orderPanel.Visible = false
+	title.Text = "HR"
+	currentPageName = "HR"
+	currentPageRenderAction = showHRPage
 	cartButton.Visible = false
 	ordersButton.Visible = false
 	clearCategoryList()
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	setNavigation("Home", showHomeScreen)
-	subtitle.Text = pageTitle
+	setNavigation("Plot", showPlotPage)
+	subtitle.Text = "Staff management"
 
-	local placeholder = Instance.new("TextLabel")
-	placeholder.Name = pageTitle:gsub("%s+", "") .. "Placeholder"
-	placeholder.LayoutOrder = 1
-	placeholder.Size = UDim2.new(1, -12, 0, 100)
-	placeholder.BackgroundTransparency = 1
-	placeholder.Font = Enum.Font.GothamMedium
-	placeholder.Text = message
-	placeholder.TextColor3 = MUTED_INK
-	placeholder.TextSize = 18
-	placeholder.TextWrapped = true
-	placeholder.TextXAlignment = Enum.TextXAlignment.Center
-	placeholder.TextYAlignment = Enum.TextYAlignment.Center
-	placeholder.Parent = list
+	local function addSection(name, icon, description, order)
+		local function openSection()
+			clearCategoryList()
+			title.Text = name
+			currentPageName = name
+			currentPageRenderAction = openSection
+			setNavigation("HR", showHRPage)
+			subtitle.Text = description
+			if name == "Payroll" then
+				showPayroll()
+			else
+				showStaffProfiles(name == "Hire")
+			end
+			applyTutorialInputLock()
+		end
+		local button = makeHomeAppButton(name, icon, name, description, order, openSection)
+		button.Size = UDim2.new(1, -12, 0, 68)
+		button.AppIcon.AnchorPoint = Vector2.new(0, 0.5)
+		button.AppIcon.Position = UDim2.new(0, 12, 0.5, 0)
+		button.AppIcon.Size = UDim2.fromOffset(46, 46)
+		button.AppIcon.TextSize = 28
+		button.AppTitle.Position = UDim2.fromOffset(72, 11)
+		button.AppTitle.Size = UDim2.new(1, -84, 0, 24)
+		button.AppTitle.TextXAlignment = Enum.TextXAlignment.Left
+		button.AppDescription.Position = UDim2.fromOffset(72, 35)
+		button.AppDescription.Size = UDim2.new(1, -84, 0, 20)
+		button.AppDescription.TextSize = 12
+		button.AppDescription.TextXAlignment = Enum.TextXAlignment.Left
+	end
+	addSection("Hire", "📋", "Find new staff", 1)
+	addSection("Staff", "👥", "Manage employees", 2)
+	addSection("Payroll", "💴", "Review wages", 3)
 	applyTutorialInputLock()
 end
 
 local refreshPlotSpaceButtons
-local function showPlotPage()
+local function showExpandPlotPage()
 	orderPanel.Visible = false
-	title.Text = "Plot"
-	currentPageName = "Plot"
-	currentPageRenderAction = showPlotPage
+	title.Text = "Expand Plot"
+	currentPageName = "Expand Plot"
+	currentPageRenderAction = showExpandPlotPage
 	cartButton.Visible = false
 	ordersButton.Visible = false
 	clearCategoryList()
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	setNavigation("Home", showHomeScreen)
+	setNavigation("Plot", showPlotPage)
 	subtitle.Text = "Manage your bookstore spaces"
 
 	local existingConfirmation = inner:FindFirstChild("PlotSpacePurchaseConfirmation")
@@ -2628,7 +3242,7 @@ local function showPlotPage()
 	comingSoonIcon.Parent = comingSoon
 
 	refreshPlotSpaceButtons = function()
-		if currentPageName ~= "Plot" then
+		if currentPageName ~= "Expand Plot" then
 			return
 		end
 		local progress = tonumber(player:GetAttribute("Land1SpaceProgress")) or 0
@@ -2648,6 +3262,35 @@ local function showPlotPage()
 		end
 	end
 	refreshPlotSpaceButtons()
+	applyTutorialInputLock()
+end
+
+showPlotPage = function()
+	orderPanel.Visible = false
+	title.Text = "Plot"
+	currentPageName = "Plot"
+	currentPageRenderAction = showPlotPage
+	cartButton.Visible = false
+	ordersButton.Visible = false
+	clearCategoryList()
+	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	setNavigation("Home", showHomeScreen)
+	subtitle.Text = "Manage your bookstore"
+
+	local grid = Instance.new("Frame")
+	grid.Name = "PlotAppGrid"
+	grid.LayoutOrder = 1
+	grid.Size = UDim2.new(1, -8, 0, 124)
+	grid.BackgroundTransparency = 1
+	grid.Parent = list
+	local layout = Instance.new("UIGridLayout")
+	layout.CellPadding = UDim2.fromOffset(10, 0)
+	layout.CellSize = UDim2.new(0.5, -5, 0, 120)
+	layout.FillDirectionMaxCells = 2
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = grid
+	makeHomeAppButton("HR", "👔", "HR", "Manage staff", 1, showHRPage).Parent = grid
+	makeHomeAppButton("ExpandPlot", "🗺️", "Expand Plot", "Claim more space", 2, showExpandPlotPage).Parent = grid
 	applyTutorialInputLock()
 end
 
@@ -2866,8 +3509,8 @@ showHomeScreen = function()
 	title.Text = "Home"
 	currentPageName = "Home"
 	currentPageRenderAction = showHomeScreen
-	cartButton.Visible = false
-	ordersButton.Visible = false
+	cartButton.Visible = true
+	ordersButton.Visible = true
 	clearCategoryList()
 	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	setNavigation(nil, nil)
@@ -3164,6 +3807,7 @@ showProducts = function(category, returningFromProduct)
 end
 
 showProductDetails = function(product, category)
+	if not pricesReady() then return end
 	orderPanel.Visible = false
 	title.Text = "Products"
 	currentPageName = "Products"
@@ -3215,9 +3859,7 @@ showProductDetails = function(product, category)
 			table.insert(thumbnailItems, item)
 		end
 	end
-	if product.PreviewKind == "Magazine" then
-		addThumbnail(product)
-	elseif product.PreviewKind == "Newspaper" then
+	if product.PreviewKind == "Magazine" or product.PreviewKind == "Newspaper" then
 		addThumbnail(product)
 		for _, relatedProduct in ipairs(product.AdditionalProducts or {}) do
 			addThumbnail(relatedProduct)
@@ -3273,7 +3915,9 @@ showProductDetails = function(product, category)
 		imageBox.ClipsDescendants = true
 		imageBox.Parent = card
 
-		if item.ImageAssetId then
+		if item.PreviewName and not item.ImageAssetId then
+			showMagazinePreview(imageBox, item)
+		elseif item.ImageAssetId then
 			local thumbnail = Instance.new("ImageLabel")
 			thumbnail.Name = "ProductThumbnail"
 			thumbnail.Size = UDim2.fromScale(1, 1)
@@ -3326,31 +3970,21 @@ showProductDetails = function(product, category)
 		local priceLabel = Instance.new("TextLabel")
 		priceLabel.Name = "ProductPrice"
 		priceLabel.AnchorPoint = Vector2.new(0.5, 1)
-		priceLabel.Position = UDim2.new(0.5, 0, 1, -52)
-		priceLabel.Size = UDim2.new(1, -12, 0, 24)
+		priceLabel.Position = UDim2.new(0.5, 0, 1, -54)
+		priceLabel.Size = UDim2.new(1, -12, 0, 38)
 		priceLabel.BackgroundColor3 = GREEN
 		priceLabel.BorderSizePixel = 0
 		priceLabel.Font = Enum.Font.GothamBold
-		priceLabel.Text = formatYen(bookPrices[item.Name] or tonumber(item.Price) or 0)
-			.. " / " .. tostring(getBookPackQuantity(item)) .. " pcs"
+		local prices = bookPrices[item.Name]
+		priceLabel.Text = "Box (" .. tostring(getBookPackQuantity(item)) .. " pcs): " .. formatYen(prices.BoxCost)
 		priceLabel.TextColor3 = Color3.new(1, 1, 1)
 		priceLabel.TextSize = 14
+		priceLabel.TextWrapped = true
 		priceLabel.Parent = card
 		local priceCorner = Instance.new("UICorner")
 		priceCorner.CornerRadius = UDim.new(0, 6)
 		priceCorner.Parent = priceLabel
-		local sellingPriceLabel = Instance.new("TextLabel")
-		sellingPriceLabel.Name = "ProductSellingPrice"
-		sellingPriceLabel.AnchorPoint = Vector2.new(0.5, 1)
-		sellingPriceLabel.Position = UDim2.new(0.5, 0, 1, -25)
-		sellingPriceLabel.Size = UDim2.new(1, -12, 0, 22)
-		sellingPriceLabel.BackgroundTransparency = 1
-		sellingPriceLabel.Font = Enum.Font.GothamMedium
-		sellingPriceLabel.Text = "Selling price: " .. formatYen(tonumber(item.SellingPrice) or 0) .. "/pc"
-		sellingPriceLabel.TextColor3 = INK
-		sellingPriceLabel.TextSize = 12
-		sellingPriceLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		sellingPriceLabel.Parent = card
+		addPriceColumns(card, prices, UDim.new(1, -48), INK)
 
 		local name = Instance.new("TextLabel")
 		name.Name = "ProductDisplayName"
@@ -3370,7 +4004,6 @@ showProductDetails = function(product, category)
 			ImageBox = imageBox,
 			Name = name,
 			Price = priceLabel,
-			SellingPrice = sellingPriceLabel,
 		})
 		local openButton = Instance.new("TextButton")
 		openButton.Name = if isTutorialNewspaper then "MorningSunBookButton" else "OpenProductDetailsButton" .. index
@@ -3408,7 +4041,7 @@ showProductDetails = function(product, category)
 		local cardWidth = (gridWidth - gap * (columnCount - 1)) / columnCount
 		local imageHeight = math.max(20, (cardWidth - 12) / 2)
 		local nameHeight = if gridWidth < 380 then 76 elseif gridWidth < 520 then 64 else 48
-		local cardHeight = imageHeight + nameHeight + 86
+		local cardHeight = imageHeight + nameHeight + 102
 		for index, elements in ipairs(thumbnailCards) do
 			local column = (index - 1) % columnCount
 			local row = math.floor((index - 1) / columnCount)
@@ -3417,9 +4050,8 @@ showProductDetails = function(product, category)
 			elements.ImageBox.Size = UDim2.new(1, -12, 0, imageHeight)
 			elements.Name.Position = UDim2.fromOffset(6, imageHeight + 10)
 			elements.Name.Size = UDim2.new(1, -12, 0, nameHeight)
+			elements.Price.TextSize = math.clamp(cardWidth / 12, 9, 14)
 			elements.Name.TextSize = if gridWidth < 380 then 10 elseif gridWidth < 520 then 12 else 16
-			elements.Price.TextSize = math.clamp(cardWidth / 11, 10, 14)
-			elements.SellingPrice.TextSize = math.clamp(cardWidth / 12, 9, 12)
 		end
 		local rowCount = math.ceil(#thumbnailCards / columnCount)
 		thumbnailGrid.Size = UDim2.new(1, 0, 0, rowCount * cardHeight + math.max(0, rowCount - 1) * gap)
