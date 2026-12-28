@@ -1145,7 +1145,7 @@ if developerSettingsUsernames[string.lower(player.Name)] then
 	confirmationText.Size = UDim2.new(1, -20, 0, 38)
 	confirmationText.BackgroundTransparency = 1
 	confirmationText.Font = Enum.Font.GothamMedium
-	confirmationText.Text = "Reset all progress?\nThis cannot be undone."
+	confirmationText.Text = "Permanently reset all progress, including purchased book types?"
 	confirmationText.TextColor3 = Color3.fromRGB(58, 43, 48)
 	confirmationText.TextScaled = true
 	confirmationText.TextWrapped = true

@@ -28,7 +28,7 @@ claimSpaceRemote.OnServerInvoke = function(player, displayNumber)
 		or displayNumber < 2 or displayNumber > 4 then
 		return false, "Invalid plot space."
 	end
-	if player:GetAttribute("Land1ProgressReady") ~= true then
+	if player:GetAttribute("Land1PlotReady") ~= true then
 		return false, "Plot progress is not ready."
 	end
 	local plotNumber = tonumber(player:GetAttribute("ClaimedPlot"))
@@ -380,18 +380,27 @@ local function addSpaceClaimSign(spaceModel, spaceNumber, signAnchor, plotModel)
 	spaceModel:SetAttribute("WallNumber", spaceNumber)
 	spaceModel:SetAttribute("ClaimedByUserId", 0)
 	spaceModel:SetAttribute("ClaimedByName", "")
-	addJapaneseSpaceSign(spaceModel, displayNumber, signAnchor)
+	local sign = addJapaneseSpaceSign(spaceModel, displayNumber, signAnchor)
 	local claimPrice = spaceClaimPrices[displayNumber] or 0
 	local function claimSpace(player)
-		if player:GetAttribute("Land1ProgressReady") ~= true then
+		if player:GetAttribute("Land1PlotReady") ~= true then
 			return false, "Plot progress is not ready."
 		end
 		local plotOwnerUserId = plotModel:GetAttribute("OwnerUserId")
 		if not plotOwnerUserId or plotOwnerUserId == 0 or not canPlayerUsePlot(plotModel, player) then
 			return false, "You cannot claim space on this plot."
 		end
-		if spaceModel:GetAttribute("ClaimedByUserId") ~= 0 then
+		-- Progress counts purchased spaces after the starting space.
+		local progress = tonumber(plotModel:GetAttribute("Land1SpaceProgress")) or 0
+		local nextNumber = progress + 2
+		if displayNumber < nextNumber or spaceModel:GetAttribute("ClaimedByUserId") ~= 0 then
 			return false, "This space has already been claimed."
+		end
+		if displayNumber ~= nextNumber then
+			return false, "Claim Space " .. nextNumber .. " first."
+		end
+		if spaceModel.Parent ~= plotModel then
+			return false, "That plot space is unavailable."
 		end
 		local currentYen = tonumber(player:GetAttribute("Yen"))
 		if claimPrice > 0 then
@@ -414,10 +423,8 @@ local function addSpaceClaimSign(spaceModel, spaceNumber, signAnchor, plotModel)
 		end
 		spaceModel:SetAttribute("ClaimedByUserId", player.UserId)
 		spaceModel:SetAttribute("ClaimedByName", player.Name)
-		if displayNumber <= 4 then
-			local currentProgress = tonumber(plotModel:GetAttribute("Land1SpaceProgress")) or 0
-			plotModel:SetAttribute("Land1SpaceProgress", math.max(currentProgress, displayNumber - 1))
-		end
+		if sign then sign:Destroy() end
+		plotModel:SetAttribute("Land1SpaceProgress", progress + 1)
 		local nextSpace = plotModel:FindFirstChild("Space" .. (displayNumber + 1))
 		local spacesToRemove = {spaceModel}
 		if displayNumber == 4 and nextSpace then

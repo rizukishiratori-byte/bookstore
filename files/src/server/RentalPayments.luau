@@ -70,13 +70,24 @@ function RentalPayments.refund(visit, report)
 	player:SetAttribute("Yen", math.max(0, player:GetAttribute("Yen") - amount))
 end
 
+local function needsRefund(visit, amount)
+	-- The final reading timer may have elapsed between polling ticks.
+	return amount > 0 and not (visit.readingBookIndex == #visit.items and visit.readingEndsAt
+		and os.clock() >= visit.readingEndsAt)
+end
+
+function RentalPayments.hasUnfinishedRefund(player)
+	for visit, amount in pairs(pending) do
+		if visit.player == player and needsRefund(visit, amount) then return true end
+	end
+	return false
+end
+
 function RentalPayments.refundUnfinished(player)
 	local changed = false
-	for visit in pairs(pending) do
+	for visit, amount in pairs(pending) do
 		if visit.player == player then
-			-- The final reading timer may have elapsed between polling ticks.
-			if visit.readingBookIndex == #visit.items and visit.readingEndsAt
-				and os.clock() >= visit.readingEndsAt then
+			if not needsRefund(visit, amount) then
 				RentalPayments.finish(visit)
 			else
 				RentalPayments.refund(visit, true)

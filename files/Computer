@@ -119,3 +119,10 @@ Receiver
 - Hours Work/Day: 8
 
 - include staff age and gender in the Hire Page
+
+- lets just make all the categories open no more unlocking feature
+- in computer UI, Cart Page. make the order button only one that is placed below the page. ("Order")
+- add checkboxes to the left side of each products that added into cart before the "Product" column.
+- in every book thumbnails. add a number of stock also. "Stock: Qty"
+- "Not enough Yen" - use a warning sound effects here
+- the payment for books should be pair right after clicking the order

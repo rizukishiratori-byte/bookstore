@@ -36,7 +36,8 @@ local PINK = Color3.fromRGB(238, 160, 185)
 local GREEN = Color3.fromRGB(82, 126, 91)
 local BAR_BLACK = Color3.fromRGB(10, 9, 12)
 local SLOT_BLACK = Color3.fromRGB(18, 16, 20)
-local SELECTED_BLACK = Color3.fromRGB(58, 35, 47)
+local EQUIPPED_FILL = Color3.fromRGB(154, 43, 93)
+local EQUIPPED_BORDER = Color3.fromRGB(255, 148, 204)
 local LIGHT_TEXT = Color3.fromRGB(255, 247, 231)
 
 local gui = Instance.new("ScreenGui")
@@ -114,6 +115,7 @@ end
 
 local function showPickupNotice(noticeType)
 	local message = if noticeType == "InventoryFull" then "Inventory is full!"
+		elseif noticeType == "DamagedBook" then "Damaged book! Throw it away at your trash can."
 		elseif noticeType == "InventoryLoading" then "Inventory is loading. Try again shortly."
 		elseif noticeType == "DeliveryNotReceived" then "Sign with the delivery rider to receive your books."
 		else nil
@@ -122,6 +124,11 @@ end
 
 bookPickupNoticeRemote.OnClientEvent:Connect(showPickupNotice)
 shelfBookPlacementResultRemote.OnClientEvent:Connect(showNoticeMessage)
+
+local localWarning = Instance.new("BindableEvent")
+localWarning.Name = "ShowWarning"
+localWarning.Event:Connect(showNoticeMessage)
+localWarning.Parent = noticeGui
 
 local function warnTableBookPickup(book, heldTool)
 	if not book or book:GetAttribute("IsTableBook") ~= true
@@ -133,7 +140,7 @@ local function warnTableBookPickup(book, heldTool)
 	if not detector or not root or (root.Position - book.Position).Magnitude > detector.MaxActivationDistance then
 		return false
 	end
-	showNoticeMessage("You ar holding an item!")
+	showNoticeMessage("Put away your held item first.")
 	return true
 end
 
@@ -155,7 +162,8 @@ local function bindBookPickupClickDetector(instance)
 		local book = instance.Parent
 		if warnTableBookPickup(book, heldTool) then return end
 		if book and book:IsA("BasePart") and book:GetAttribute("IsCartonBook") == true then
-			if not heldTool then
+			if not heldTool and book.Parent and not book.Parent:GetAttribute("InInventory")
+				and not book.Parent:GetAttribute("CarryHome") then
 				takeBookFromCartonRemote:FireServer(book)
 			end
 		end
@@ -358,6 +366,27 @@ local function addCoverPrint(parent, name, text, position, size, textSize, color
 	return label
 end
 
+local function makeCartonIcon(button)
+	local offset = UDim2.fromOffset
+	local paper = Color3.fromRGB(244, 231, 204)
+	local red = Color3.fromRGB(179, 28, 33)
+	local ink = Color3.fromRGB(58, 43, 48)
+	local box = addCoverBlock(button, "CartonIcon", UDim2.fromScale(0.5, 0.5), offset(44, 32), paper)
+	box.AnchorPoint = Vector2.new(0.5, 0.5)
+	addCoverBlock(box, "Lid", offset(0, 0), offset(44, 6), Color3.fromRGB(210, 177, 135))
+	addCoverBlock(box, "Tape", offset(18, 0), offset(8, 6), paper)
+	addCoverBlock(box, "RedHeaderBand", offset(0, 6), offset(44, 5), red)
+	addCoverPrint(box, "BookPackageTitle", "日本書籍", offset(2, 14), offset(27, 11), 8, ink)
+	local seal = addCoverBlock(box, "BookstoreSeal", offset(30, 14), offset(12, 12), red, true)
+	addCoverPrint(seal, "SealCharacter", "書", offset(1, 1), offset(10, 10), 9, Color3.new(1, 1, 1))
+	local count = addCoverPrint(box, "Count", "", offset(24, 25), offset(24, 14), 11, Color3.new(1, 1, 1))
+	count.BackgroundColor3 = ink
+	count.BackgroundTransparency = 0
+	count.BorderSizePixel = 0
+	Instance.new("UICorner", count).CornerRadius = UDim.new(0, 5)
+	box.Visible = false
+end
+
 local function isBookTool(tool)
 	if tool:GetAttribute("IsBook") == true then
 		return true
@@ -367,6 +396,113 @@ local function isBookTool(tool)
 		or string.find(lowerName, "morning sun newspaper", 1, true) ~= nil
 		or string.find(lowerName, "tokyo times", 1, true) ~= nil
 		or string.find(lowerName, "mainichi news", 1, true) ~= nil
+end
+
+-- Miniature front covers use the same colors and subjects as the physical books.
+local miniBooks = {}
+local function miniBook(source, title, heading, sky, band, ground, motif)
+	local style = {
+		Heading = heading, Sky = Color3.fromHex(sky), Band = Color3.fromHex(band),
+		Ground = Color3.fromHex(ground), Motif = motif,
+	}
+	miniBooks[source], miniBooks[title] = style, style
+end
+
+miniBook("DreamAdventure", "Dream Adventure", "ゆめを", "CBB6FF", "68207D", "9571CE", "castle")
+miniBook("MyAdventureJourney", "My Adventure Journey", "ぼくの旅", "8AD5FF", "653A96", "87BD55", "cape")
+miniBook("StrawberryForest", "Strawberry Forest", "いちごの森", "ACE1FF", "C52668", "79B84F", "berry")
+miniBook("AnimalEncyclopedia", "Animal Encyclopedia", "どうぶつ", "94DBFF", "288643", "83BE45", "panda")
+miniBook("SeaCreaturesEncyclopedia", "Sea Creatures Encyclopedia", "うみの", "60C5FF", "274696", "1466AC", "octopus")
+miniBook("PlantEncyclopedia", "Plant Encyclopedia", "しょくぶつ", "B1E4FF", "428537", "88B443", "flower")
+miniBook("StudyGuide", "Study Guide", "おべんきょう", "FFF0DE", "82439E", "C48A65", "pencil")
+miniBook("ICanDoItWorkBook", "I Can Do It! Work Book", "できる！", "B1DEFF", "E7A11E", "FFD858", "check")
+miniBook("ReadyToLearn", "Ready To Learn", "まなびの", "BBDEFF", "964EA4", "F18CB5", "books")
+miniBook("CatStory", "A Story Begins with a Cat", "ねこと、物語", "FAD7EC", "A74991", "99B45A", "blossom")
+miniBook("LittleLibrary", "The Little Library", "小さな図書館", "FFE7B9", "52633E", "B88758", "library")
+miniBook("LibraryOfStars", "The Library of Stars", "星空の図書館", "343577", "20214E", "685599", "moon")
+
+local function drawMiniBook(cover, tool)
+	local style = miniBooks[tool:GetAttribute("BookSourcePart")] or miniBooks[tool.Name]
+	if not style then return false end
+	local motif = style.Motif
+	local offset, rgb = UDim2.fromOffset, Color3.fromHex
+	local cream, ink, gold = rgb("FFF5DC"), rgb("392337"), rgb("FFCA39")
+	local hair, face, red = rgb("623731"), rgb("FFD0AF"), rgb("E44660")
+	local function block(name,x,y,w,h,color,round)
+		return addCoverBlock(cover,name,offset(x,y),offset(w,h),color,round)
+	end
+	local function mark(value,x,y,size,color)
+		addCoverPrint(cover,"Detail",value,offset(x,y),offset(size,size),size,color)
+	end
+	cover.BackgroundColor3 = style.Sky
+	block("Series",0,0,34,5,style.Band)
+	block("TitlePaper",2,6,30,10,cream,true)
+	addCoverPrint(cover,"Title",style.Heading,offset(3,6),offset(28,10),8,
+		if motif=="check" then rgb("1950AA") elseif motif=="panda" then rgb("DE6512") else style.Band)
+	block("Ground",0,34,34,12,style.Ground)
+	if motif=="moon" then
+		block("Moon",22,17,10,10,cream,true)
+		block("Shadow",25,16,8,8,style.Sky,true)
+		mark("★",1,17,7,gold)
+	elseif motif=="library" or motif=="books" then
+		for i,color in ipairs({red,style.Band,gold}) do block("Book",20,18+i*4,13,3,color) end
+	elseif motif=="castle" then
+		block("Castle",20,26,12,10,cream)
+		for _,x in ipairs({20,27}) do
+			block("Tower",x,23,5,9,cream)
+			mark("▲",x-1,17,7,style.Band)
+		end
+	elseif motif=="flower" then
+		block("Stem",26,26,2,12,style.Band)
+		mark("✿",20,17,14,gold)
+		mark("●",24,21,6,hair)
+	elseif motif=="berry" then
+		block("Berry",21,24,11,13,red,true)
+		mark("✿",22,18,9,rgb("317639"))
+		for _,x in ipairs({23,28}) do block("Seed",x,29,2,2,gold,true) end
+	elseif motif=="panda" or motif=="octopus" then
+		local panda = motif=="panda"
+		local coral = rgb("FF7767")
+		for _,x in ipairs({20,28}) do
+			block("Detail",x,if panda then 23 else 19,5,5,if panda then ink else cream,true)
+		end
+		if not panda then
+			for x=20,32,4 do block("Tentacle",x,33,3,7,coral,true) end
+		end
+		block("Animal",19,25,15,12,if panda then cream else coral,true)
+		for _,x in ipairs({22,29}) do block("Eye",x,29,3,4,ink,true) end
+	elseif motif=="pencil" or motif=="check" then
+		block("Sheet",21,19,11,16,cream)
+		if motif=="check" then mark("✓",20,20,13,red)
+		else block("Pencil",25,18,4,17,gold).Rotation = 30 end
+	elseif motif=="blossom" then
+		mark("✿",18,16,11,rgb("F979A0"))
+		mark("✿",26,21,8,cream)
+	else
+		mark("▲",18,20,15,rgb("466DA6"))
+		mark("★",23,15,8,gold)
+	end
+
+	local reader = motif=="library" or motif=="blossom" or motif=="moon"
+	block("Hair",2,19,18,21,if motif=="moon" then ink else hair,true)
+	block("Blouse",5,33,14,11,if motif=="cape" then red else cream,true)
+	block("Face",6,24,13,11,face,true)
+	block("Fringe",4,20,13,7,hair,true).Rotation = -12
+	for _,x in ipairs({9,15}) do block("Eye",x,28,2,if motif=="library" then 1 else 3,ink,true) end
+	mark(if motif=="blossom" or motif=="panda" then "✿" else "★",1,21,7,gold)
+	if reader or motif=="pencil" or motif=="check" or motif=="books" then
+		block("OpenBook",10,35,7,8,style.Band).Rotation = 12
+		block("OpenBook",17,35,7,8,style.Band).Rotation = -12
+		block("Kitten",24,36,9,7,cream,true)
+		for _,x in ipairs({24,30}) do
+			mark("▲",x-1,33,5,if motif=="moon" then hair else gold)
+			block("CatEye",x+1,39,2,1,ink)
+		end
+	else
+		block("Outfit",7,36,10,8,if motif=="flower" or motif=="berry" then red else style.Band)
+	end
+	block("Trim",0,44,34,2,style.Band)
+	return true
 end
 
 local function makeBookCoverDesign(button, tool)
@@ -388,6 +524,8 @@ local function makeBookCoverDesign(button, tool)
 	coverStroke.Color = Color3.fromRGB(232, 208, 199)
 	coverStroke.Thickness = 1
 	coverStroke.Parent = cover
+
+	if drawMiniBook(cover, tool) then return cover end
 
 	local lowerName = string.lower(tool.Name)
 	local ink = Color3.fromRGB(24, 24, 23)
@@ -506,6 +644,7 @@ local function refreshSlots()
 	for index, button in ipairs(slotButtons) do
 		local tool = tools[index]
 		slotTools[index] = tool
+		button.DamageBadge.Visible = tool ~= nil and tool:GetAttribute("Damaged") == true
 		local icon = button:FindFirstChild("ToolIcon")
 		local nameLabel = button:FindFirstChild("ToolName")
 		local oldBookDesign = button:FindFirstChild("BookCoverDesign")
@@ -514,24 +653,38 @@ local function refreshSlots()
 		end
 		local equipped = tool ~= nil and tool.Parent == currentCharacter
 
-		button.BackgroundColor3 = if equipped then SELECTED_BLACK else SLOT_BLACK
-		button.BackgroundTransparency = 0.12
+		local carton = button.CartonIcon
+		carton.Visible = tool ~= nil and tool:GetAttribute("IsDeliveryCarton") == true
+		button.BackgroundColor3 = if equipped then EQUIPPED_FILL else SLOT_BLACK
+		button.BackgroundTransparency = if equipped then 0 else 0.12
 		button.Active = tool ~= nil
-		button.AutoButtonColor = tool ~= nil
+		button.AutoButtonColor = tool ~= nil and not equipped
 		local stroke = button:FindFirstChildOfClass("UIStroke")
 		if stroke then
-			stroke.Color = PINK
+			stroke.Color = if equipped then EQUIPPED_BORDER else PINK
 			stroke.Transparency = if equipped then 0 else 0.48
-			stroke.Thickness = if equipped then 2 else 1
+			stroke.Thickness = if equipped then 3 else 1
 		end
 
 		if tool then
-			if isBookTool(tool) then
-				if equipped then equippedTitle = tool.Name end
+			if carton.Visible then
+				icon.Visible = false
+				nameLabel.Visible = false
+				carton.Count.Text = "×" .. tostring(tool:GetAttribute("DeliveryBookCount") or 0)
+				table.insert(watchedToolConnections, tool:GetAttributeChangedSignal("DeliveryBookCount"):Connect(refreshSlots))
+			elseif isBookTool(tool) then
+				if equipped then equippedTitle = tool.Name .. (if tool:GetAttribute("Damaged") then " (Damaged)" else "") end
 				icon.Visible = false
 				icon.Image = ""
 				nameLabel.Visible = false
-				makeBookCoverDesign(button, tool)
+				local drawn, err = pcall(makeBookCoverDesign, button, tool)
+				if not drawn then
+					local partial = button:FindFirstChild("BookCoverDesign")
+					if partial then partial:Destroy() end
+					nameLabel.Text = tool.Name
+					nameLabel.Visible = true
+					warn("Could not draw inventory cover for " .. tool.Name, err)
+				end
 			else
 				local textureId = tool.TextureId
 				icon.Visible = textureId ~= ""
@@ -568,10 +721,26 @@ local function makeSlot(index)
 	corner.Parent = button
 
 	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Color = PINK
 	stroke.Transparency = 0.48
 	stroke.Thickness = 1
 	stroke.Parent = button
+	makeCartonIcon(button)
+	local badge = Instance.new("TextLabel")
+	badge.Name = "DamageBadge"
+	badge.AnchorPoint = Vector2.new(1, 0)
+	badge.Position = UDim2.new(1, -2, 0, 2)
+	badge.Size = UDim2.fromOffset(20, 20)
+	badge.BackgroundColor3 = Color3.fromRGB(214, 35, 49)
+	badge.TextColor3 = Color3.new(1, 1, 1)
+	badge.Font = Enum.Font.GothamBold
+	badge.TextSize = 16
+	badge.Text = "!"
+	badge.Visible = false
+	badge.ZIndex = 20
+	Instance.new("UICorner", badge).CornerRadius = UDim.new(0.5, 0)
+	badge.Parent = button
 
 	local icon = Instance.new("ImageLabel")
 	icon.Name = "ToolIcon"
@@ -700,62 +869,210 @@ end
 player:GetAttributeChangedSignal("Land1ProgressReady"):Connect(refreshAfterPlayerDataLoad)
 task.defer(refreshAfterPlayerDataLoad)
 
-local function stockFromCarton(shelf)
-	local remote = ReplicatedStorage:FindFirstChild("StockShelfFromCarton")
-	if remote and currentCharacter and currentCharacter:GetAttribute("HoldingCarton")
-		and not currentCharacter:GetAttribute("StockingShelf") and not player:GetAttribute("BuildModeOpen") then
-		remote:FireServer(shelf)
-	end
-end
-
--- Only the carrier sees these prompts. Roblox picks the nearest eligible
--- shelf for the key binding, and the server checks the exact shelf again.
+-- Keep prompts local to the owner, including deliveries and furniture streamed in later.
 do
-	local prompts = {}
-	local function clearPrompts()
-		for shelf, prompt in pairs(prompts) do
-			prompt:Destroy()
-			prompts[shelf] = nil
-		end
+	local stock = ReplicatedStorage:WaitForChild("StockShelfFromCarton")
+	local discard = ReplicatedStorage:WaitForChild("DiscardEmptyCarton")
+	local heldPrompt, heldShelf, pointer
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "StockingTarget"
+	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	highlight.FillColor = Color3.fromRGB(255, 175, 199)
+	highlight.FillTransparency = 0.9
+	highlight.OutlineColor = Color3.fromRGB(255, 213, 225)
+	local function begin(prompt, shelf, input)
+		if heldPrompt or player:GetAttribute("BuildModeOpen") then return end
+		if not prompt.Parent or prompt.Parent.Parent ~= shelf then return end
+		heldPrompt, heldShelf, pointer = prompt, shelf, input
+		highlight.Adornee = shelf
+		highlight.Parent = Workspace
+		prompt:SetAttribute("StockHeld", true)
+		stock:FireServer(shelf, true)
 	end
-	local function showShelf(shelf)
-		if not shelf:IsA("Model") or not isShelfModelName(shelf.Name) then return end
-		local board = shelf:FindFirstChild("Shelf1")
-		if not board or not board:IsA("BasePart") then return end
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.Name = "StockShelfFromCarton"
-		prompt.ActionText = "Stock Books"
-		prompt.ObjectText = shelf.Name
-		prompt.KeyboardKeyCode = Enum.KeyCode.E
-		prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
-		prompt.HoldDuration = 0.25
-		prompt.MaxActivationDistance = 7
-		prompt.RequiresLineOfSight = false
-		prompt.Triggered:Connect(function()
-			stockFromCarton(shelf)
-		end)
-		prompts[shelf] = prompt
-		prompt.Parent = board
+	local function stop(prompt, shelf)
+		if heldPrompt ~= prompt then return end
+		heldPrompt, heldShelf, pointer = nil, nil, nil
+		highlight.Parent = nil
+		highlight.Adornee = nil
+		prompt:SetAttribute("StockHeld", false)
+		stock:FireServer(shelf, false)
+	end
+	local prompts = {}
+	local trashBook
+	local function canSeeStockPrompt(root, board)
+		if not root or not board or not board:IsA("BasePart") then return false end
+		local offset = board.Position - root.Position
+		if offset.Magnitude > 7 then return false end
+
+		-- Shelf boards face local +X, with their width along local Z.
+		local position = board.CFrame:PointToObjectSpace(root.Position)
+		if position.X > 0 and math.abs(position.Z) <= board.Size.Z / 2 then return true end
+
+		-- From an angle, use the avatar's horizontal facing direction.
+		local toward = Vector3.new(offset.X, 0, offset.Z)
+		local look = root.CFrame.LookVector
+		local facing = Vector3.new(look.X, 0, look.Z)
+		return toward:Dot(facing) > toward.Magnitude * facing.Magnitude * math.cos(math.rad(35))
 	end
 	local function refresh()
-		clearPrompts()
 		local character = player.Character
-		if not character or not character:GetAttribute("HoldingCarton") or character:GetAttribute("StockingShelf") then return end
 		local land = Workspace:FindFirstChild("LandLayout")
 		local plot = land and land:FindFirstChild("Land1Plot" .. tostring(player:GetAttribute("ClaimedPlot")))
-		local furniture = plot and plot:FindFirstChild("PlacedFurniture")
-		if not furniture or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then return end
-		for _, shelf in ipairs(furniture:GetChildren()) do showShelf(shelf) end
+		local wanted = {}
+		local damagedTool
+		if character and plot and tonumber(plot:GetAttribute("OwnerUserId")) == player.UserId
+			and not player:GetAttribute("BuildModeOpen") then
+			local tool = character:FindFirstChildOfClass("Tool")
+			if tool and tool:GetAttribute("Damaged") then damagedTool = tool end
+			if damagedTool or (character:GetAttribute("HoldingCarton") and tool and tool:GetAttribute("DeliveryBookCount") == 0) then
+				local bin = plot:FindFirstChild("TrashCan")
+				if bin and bin.Value then wanted[bin.Value] = bin.Value:FindFirstChild("Opening") end
+			elseif character:GetAttribute("HoldingCarton") then
+				local furniture = plot:FindFirstChild("PlacedFurniture")
+				local root = character:FindFirstChild("HumanoidRootPart")
+				if furniture then
+					for _, shelf in ipairs(furniture:GetChildren()) do
+						if shelf:IsA("Model") and isShelfModelName(shelf.Name) then
+							local board = shelf:FindFirstChild("Shelf1")
+							local held = heldPrompt and prompts[shelf] == heldPrompt
+							if canSeeStockPrompt(root, board) or (held and root and board
+								and (root.Position - board.Position).Magnitude <= 7) then
+								wanted[shelf] = board
+							end
+						end
+					end
+				end
+			elseif not character:FindFirstChildOfClass("Tool") then
+				for _, box in ipairs(plot:GetChildren()) do
+					if box:GetAttribute("IsDeliveryCarton") and box:GetAttribute("DeliveryReceived")
+						and box:GetAttribute("DeliveryOwnerUserId") == player.UserId
+						and not box:GetAttribute("InInventory") and not box:GetAttribute("CarryHome") then
+						wanted[box] = box:FindFirstChild("CartonBase")
+					end
+				end
+			end
+		end
+		for model, prompt in pairs(prompts) do
+			if not wanted[model] or prompt.Parent ~= wanted[model]
+				or (prompt.Name == "DiscardDamagedBook" and trashBook ~= damagedTool)
+				or (prompt.Name == "DiscardEmptyCarton" and damagedTool) then
+				stop(prompt, model)
+				prompt:Destroy()
+				prompts[model] = nil
+			end
+		end
+		trashBook = damagedTool
+		for model, anchor in pairs(wanted) do
+			if prompts[model] or not anchor:IsA("BasePart") then continue end
+			local pickup = model:GetAttribute("IsDeliveryCarton")
+			local trash = anchor.Name == "Opening"
+			local shelf = not pickup and not trash
+			local prompt = Instance.new("ProximityPrompt")
+			prompt.Name = if trash then "DiscardEmptyCarton" elseif pickup then "PickUpBox" else "StockShelfFromCarton"
+			prompt.ActionText = if trash then "Throw Away Box" elseif pickup then "Pick Up Box" else "Stock Books"
+			if trash and damagedTool then
+				prompt.Name = "DiscardDamagedBook"
+				prompt.ActionText = "Throw Away Book"
+			end
+			prompt.ObjectText = if shelf then model.Name else ""
+			prompt.KeyboardKeyCode = if shelf then Enum.KeyCode.Unknown else Enum.KeyCode.E
+			prompt.GamepadKeyCode = if shelf then Enum.KeyCode.Unknown else Enum.KeyCode.ButtonX
+			-- Shelf progress follows individual server animations during one continuous press.
+			prompt.HoldDuration = if shelf then 120 elseif trash then 0.5 else 0
+			prompt.MaxActivationDistance = if pickup then 8 else 7
+			prompt.RequiresLineOfSight = false
+			if shelf then
+				prompt.Exclusivity = Enum.ProximityPromptExclusivity.AlwaysShow
+				prompt.ClickablePrompt = true
+				prompt.PromptHidden:Connect(function() stop(prompt, model) end)
+			end
+			prompt.Triggered:Connect(function()
+				if pickup then
+					carryCartonRemote:FireServer(model)
+				elseif trash then
+					discard:FireServer(damagedTool)
+				else
+					stop(prompt, model)
+				end
+			end)
+			prompts[model] = prompt
+			prompt.Parent = anchor
+		end
 	end
-	local function bindCarrier(character)
-		character:GetAttributeChangedSignal("HoldingCarton"):Connect(refresh)
-		character:GetAttributeChangedSignal("StockingShelf"):Connect(refresh)
-		refresh()
+	task.spawn(function()
+		while script.Parent do
+			refresh()
+			local carrying = player.Character and player.Character:GetAttribute("HoldingCarton")
+			task.wait(if heldPrompt then 0.05 elseif carrying then 0.1 else 0.25)
+		end
+	end)
+
+	-- Resolve the visible button first. A camera ray through a billboard can
+	-- intersect a different shelf, especially when shelves are stacked.
+	local function buttonAt(camera, position)
+		local best, bestDistance = nil, math.huge
+		for _, gui in ipairs(playerGui:GetChildren()) do
+			if gui.Name ~= "StockShelfButton" or not gui:IsA("BillboardGui") or not gui.Enabled then continue end
+			local board = gui.Adornee
+			local prompt = board and prompts[board.Parent]
+			if not prompt or prompt.Parent ~= board then continue end
+			local center, visible = camera:WorldToViewportPoint(board.Position)
+			if not visible then continue end
+			local dx, dy = position.X - center.X, position.Y - center.Y
+			local distance = dx * dx + dy * dy
+			if math.abs(dx) <= gui.Size.X.Offset / 2 and math.abs(dy) <= gui.Size.Y.Offset / 2
+				and distance < bestDistance then
+				best, bestDistance = prompt, distance
+			end
+		end
+		return best
 	end
-	player.CharacterAdded:Connect(bindCarrier)
-	player.CharacterRemoving:Connect(clearPrompts)
-	player:GetAttributeChangedSignal("ClaimedPlot"):Connect(refresh)
-	if player.Character then bindCarrier(player.Character) end
+
+	local function shelfAt(camera, position)
+		local ray = camera:ViewportPointToRay(position.X, position.Y)
+		local params = RaycastParams.new()
+		local excluded = {currentCharacter}
+		local land = Workspace:FindFirstChild("LandLayout")
+		local plot = land and land:FindFirstChild("Land1Plot" .. tostring(player:GetAttribute("ClaimedPlot")))
+		if plot then
+			for _, box in ipairs(plot:GetChildren()) do
+				local base = box:FindFirstChild("CartonBase")
+				local grip = base and base:FindFirstChild("CartonGrip")
+				if grip and grip.Part0 and grip.Part0.Parent == currentCharacter then
+					table.insert(excluded, box)
+					break
+				end
+			end
+		end
+		params.FilterDescendantsInstances = excluded
+		local hit = Workspace:Raycast(ray.Origin, ray.Direction * 500, params)
+		local target = hit and hit.Instance
+		while target and target ~= Workspace do
+			local prompt = prompts[target]
+			if prompt and prompt.Name == "StockShelfFromCarton" then return prompt end
+			target = target.Parent
+		end
+		return nil
+	end
+	local function release()
+		if heldPrompt then stop(heldPrompt, heldShelf) end
+	end
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if heldPrompt or not currentCharacter or not currentCharacter:GetAttribute("HoldingCarton") then return end
+		local touch = input.UserInputType == Enum.UserInputType.Touch
+		if not touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		local camera = Workspace.CurrentCamera
+		if not camera then return end
+		local position = if touch then input.Position else UserInputService:GetMouseLocation()
+		local prompt = buttonAt(camera, position)
+		if not prompt and not processed then prompt = shelfAt(camera, position) end
+		if prompt and prompt.Parent then begin(prompt, prompt.Parent.Parent, input) end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input == pointer or (pointer and input.UserInputType == Enum.UserInputType.MouseButton1
+			and pointer.UserInputType == input.UserInputType) then release() end
+	end)
+	UserInputService.WindowFocusReleased:Connect(release)
 end
 
 local lastShelfPlacementRequestAt = 0
@@ -816,9 +1133,10 @@ local function tryPlaceBookAtScreenPosition(screenPosition)
 end
 
 local function tryTakeCartonBookAtScreenPosition(screenPosition)
+	if currentCharacter and currentCharacter:GetAttribute("HoldingCarton") then return end
 	local heldTool = currentCharacter and currentCharacter:FindFirstChildOfClass("Tool")
 	local camera = Workspace.CurrentCamera
-	if (heldTool and not heldTool:GetAttribute("IsDeliveryCarton")) or not camera then
+	if heldTool or not camera then
 		return
 	end
 	for _, guiObject in ipairs(playerGui:GetGuiObjectsAtPosition(screenPosition.X, screenPosition.Y)) do
@@ -834,12 +1152,8 @@ local function tryTakeCartonBookAtScreenPosition(screenPosition)
 	if not result then return end
 	local part = result.Instance
 	local carton = part:FindFirstAncestorOfClass("Model")
-	if carton and isShelfModelName(carton.Name) and currentCharacter and currentCharacter:GetAttribute("HoldingCarton") then
-		stockFromCarton(carton)
-		return
-	end
-	if carton and carton:GetAttribute("IsDeliveryCarton")
-		and (carton:GetAttribute("CarryHome") or not part:GetAttribute("IsCartonBook")) then
+	if carton and (carton:GetAttribute("InInventory") or carton:GetAttribute("CarryHome")) then return end
+	if carton and carton:GetAttribute("IsDeliveryCarton") and not part:GetAttribute("IsCartonBook") then
 		carryCartonRemote:FireServer(carton)
 	elseif part:GetAttribute("IsCartonBook") then
 		takeBookFromCartonRemote:FireServer(part)

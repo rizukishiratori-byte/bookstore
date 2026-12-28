@@ -1,7 +1,9 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local BookPrint = require(ReplicatedStorage:WaitForChild("BookPrint"))
 local Workspace = game:GetService("Workspace")
 local CartonCarry = require(script.Parent:WaitForChild("CartonCarry"))
+local Receiver = require(script.Parent:WaitForChild("Receiver"))
 local Lighting = game:GetService("Lighting")
 local DataStoreService = game:GetService("DataStoreService")
 local land1SoundEffect = ReplicatedStorage:WaitForChild("Land1SoundEffect")
@@ -37,22 +39,27 @@ if not bookCartUpdateEvent then
 end
 
 local bookPrices = require(script.Parent:WaitForChild("CustomerCheckout")).BookPrices
+bookCartLoadFunction:SetAttribute("AgeSpecificTitles", game:GetService("HttpService"):JSONEncode(
+	require(script.Parent.BookCarry).AgeSpecificBooks or {}
+))
 bookCartLoadFunction:SetAttribute("CatalogPrices", game:GetService("HttpService"):JSONEncode(bookPrices.ByName))
 local products = bookPrices.Products
+local bookTypes = require(ReplicatedStorage:WaitForChild("BookTypeCatalog")).Types
 local packQuantity = bookPrices.PackQuantity
 local maxOrderQuantity = 1200
 local maxBookTypesPerOrder = 4
+local maxReceiverTitles = 8
 local orderLocks = {}
 local friendLists = {}
 local friendDescriptions = {}
 
-local function normalizeSavedCart(rawCart)
+local function normalizeSavedCart(rawCart, titleLimit)
 	if type(rawCart) ~= "table" then
 		return {}
 	end
 	local normalized = {}
 	local seen = {}
-	for index = 1, math.min(#rawCart, maxBookTypesPerOrder) do
+	for index = 1, math.min(#rawCart, titleLimit or maxBookTypesPerOrder) do
 		local entry = rawCart[index]
 		if type(entry) == "table" and type(entry.Name) == "string" then
 			local quantity = tonumber(entry.Quantity)
@@ -79,6 +86,7 @@ local function loadBookCart(player)
 		warn("Could not load book cart for " .. player.Name .. ":", savedCart)
 		return false, "Your saved cart could not be loaded."
 	end
+	if bookCartLoaded[player] then return true, bookCartByPlayer[player] end
 	local cart = normalizeSavedCart(savedCart)
 	bookCartByPlayer[player] = cart
 	bookCartLoaded[player] = true
@@ -136,7 +144,21 @@ local cartonDepth = 2
 local cartonGridColumns = 12
 local cartonGridRows = 2
 local cartonCellCount = cartonGridColumns * cartonGridRows
-local stageSecondsPerCarton = 30
+local services = require(ReplicatedStorage:WaitForChild("DeliveryServices"))
+local maxCartons = services[#services].cartons
+local function serviceFor(cartons)
+	for _, service in ipairs(services) do
+		if cartons <= service.cartons then return service end
+	end
+	-- Older paid orders could exceed the new single-trip maximum.
+	return services[#services]
+end
+
+local function deliveryStageSeconds(cartons)
+	local rate = Lighting:GetAttribute("GameHoursPerSecond")
+	if not rate or rate <= 0 then rate = 1 / 60 end
+	return serviceFor(cartons).hours / (2 * rate)
+end
 
 local function gameTime(secondsAhead)
 	local clock = Lighting:GetAttribute("DayNightClockTime") or Lighting.ClockTime
@@ -158,18 +180,6 @@ local function pauseDeliveryTimer(record, now)
 	record.ArrivalAt = nil
 	record.DepartureAt = nil
 	record.EstimatedTime = nil
-end
-
-local function resumeDeliveryTimer(record, now)
-	if record.RemainingSeconds then
-		record.DepartureAt = now + record.DepartureOffset
-		record.ArrivalAt = now + record.RemainingSeconds
-		record.EstimatedTime = gameTime(record.RemainingSeconds)
-		record.DepartureOffset = nil
-		record.RemainingSeconds = nil
-	elseif record.Status == "Needs to Sign" then
-		record.EstimatedTime = gameTime(0)
-	end
 end
 
 local function legacyItems(record)
@@ -320,7 +330,7 @@ if not orderFunction then
 	orderFunction.Parent = ReplicatedStorage
 end
 
-local function normalizeOrderRequest(itemNameOrItems, quantity)
+local function normalizeOrderRequest(itemNameOrItems, quantity, titleLimit)
 	local requestedItems = {}
 	if type(itemNameOrItems) == "string" then
 		table.insert(requestedItems, {Name = itemNameOrItems, Quantity = quantity})
@@ -334,7 +344,7 @@ local function normalizeOrderRequest(itemNameOrItems, quantity)
 	else
 		return nil, "Invalid order request."
 	end
-	if #requestedItems == 0 or #requestedItems > maxBookTypesPerOrder then
+	if #requestedItems == 0 or #requestedItems > (titleLimit or maxBookTypesPerOrder) then
 		return nil, "Your order is empty or contains too many book types."
 	end
 
@@ -373,6 +383,60 @@ local function getPlayerPlot(player)
 		return nil
 	end
 	return land, plot
+end
+
+local getBookStock
+do
+	local stockRemote = Instance.new("RemoteFunction")
+	stockRemote.Name = "GetBookStock"
+	local cache = setmetatable({}, {__mode = "k"})
+	getBookStock = function(player, fresh)
+		local _, plot = getPlayerPlot(player)
+		local last = cache[player]
+		if not fresh and last and last.plot == plot and os.clock() - last.time < 1 then
+			return last.counts
+		end
+		local counts = {}
+		local function add(source)
+			local title = bookPrices.TitleBySource[source]
+			if title then counts[title] = (counts[title] or 0) + 1 end
+		end
+		local function countBooks(container)
+			for _, book in ipairs(container:GetChildren()) do
+				if book:IsA("BasePart") and not book:GetAttribute("CustomerHoldingBook") and not book:GetAttribute("Damaged")
+					and (book:GetAttribute("IsPlacedShelfBook") or book:GetAttribute("IsTableBook")
+						or book:GetAttribute("IsCartonBook")) then
+					add(book:GetAttribute("ShelfBookSource"))
+				end
+			end
+		end
+		local furniture = plot and plot:FindFirstChild("PlacedFurniture")
+		if furniture then
+			for _, model in ipairs(furniture:GetChildren()) do countBooks(model) end
+		end
+		local state = deliveryStates[player]
+		local live = state and state.Live
+		if plot and live and live.Plot == plot then
+			for _, carton in ipairs(live.Cartons) do
+				if carton.Parent and (carton.Parent == plot or carton:GetAttribute("InInventory")) then
+					countBooks(carton)
+				end
+			end
+		end
+		for _, container in pairs({player.Character, player:FindFirstChildOfClass("Backpack")}) do
+			for _, tool in ipairs(container:GetChildren()) do
+				if tool:IsA("Tool") and tool:GetAttribute("IsBook") and not tool:GetAttribute("Damaged") then
+					add(tool:GetAttribute("BookSourcePart"))
+				end
+			end
+		end
+		cache[player] = {plot = plot, time = os.clock(), counts = counts}
+		return counts
+	end
+	stockRemote.OnServerInvoke = function(player)
+		return getBookStock(player, false)
+	end
+	stockRemote.Parent = ReplicatedStorage
 end
 
 local function getCellCoordinates(cell)
@@ -444,7 +508,16 @@ local function getRandomFriendDescription(player)
 	return nil
 end
 
-local function getDeliverySlots(plot, land, needed, preferredFrame, ignoredInstances, preferredDirection)
+local function deliveryStop(land, plot, isTruck, y)
+	local origin = land:GetAttribute("LandOrigin")
+	local sign = plot:GetAttribute("PlotXSign")
+	local front = plot:GetAttribute("PlotGateFrontX")
+	local gate = plot:GetAttribute("PlotGateCenterZ")
+	if not origin or not sign or not front or not gate then return nil end
+	return Vector3.new(origin.X + front - sign * (if isTruck then 9 else 6), y, origin.Z + gate)
+end
+
+local function getDeliverySlots(plot, land, needed, stop, ignoredInstances)
 	local road = land:FindFirstChild("MainRoad")
 	local sign = tonumber(plot:GetAttribute("PlotXSign"))
 	local centerZ = tonumber(plot:GetAttribute("PlotCenterZ"))
@@ -466,8 +539,6 @@ local function getDeliverySlots(plot, land, needed, preferredFrame, ignoredInsta
 	local replaced = {}
 	local clearance = Vector3.new(spacing, 2, spacing)
 	local halfRow = math.floor((depth - spacing) / (2 * spacing))
-	local preferredAdded = false
-	local preferredPosition = preferredFrame and preferredFrame.Position
 	-- A lifted carton returns here after the pose test.
 	local reserved = {}
 	for _, box in ipairs(plot:GetChildren()) do
@@ -485,7 +556,7 @@ local function getDeliverySlots(plot, land, needed, preferredFrame, ignoredInsta
 		for _, part in ipairs(Workspace:GetPartBoundsInBox(check, clearance, params)) do
 			local carton = part.Parent
 			if carton.Parent == plot and carton:GetAttribute("IsDeliveryCarton")
-				and carton:GetAttribute("DeliveryBookCount") == 0 then
+				and not carton:GetAttribute("InInventory") and carton:GetAttribute("DeliveryBookCount") == 0 then
 				empty = carton
 			else
 				blocked = true
@@ -499,57 +570,25 @@ local function getDeliverySlots(plot, land, needed, preferredFrame, ignoredInsta
 		end
 		return false
 	end
-	if preferredFrame then
-		local offsets = {0}
-		for step = 1, 4 do
-			table.insert(offsets, step * spacing / 2)
-			table.insert(offsets, -step * spacing / 2)
-		end
-		for _, zOffset in ipairs(offsets) do
-			local candidatePosition = preferredFrame.Position + Vector3.new(0, 0, zOffset)
-			if checkSlot(CFrame.new(candidatePosition)) then
-				preferredAdded = true
-				preferredPosition = candidatePosition
-				break
-			end
-		end
-		if not preferredAdded then
-			return nil, "There is no clear space in front of the delivery rider. Clear the area and try again."
-		end
-		if #slots == needed then return slots, replaced end
-		-- Keep multi-carton orders grouped by the rider's release point.
-		local forward = preferredDirection or Vector3.xAxis
-		forward = Vector3.new(forward.X, 0, forward.Z)
-		if forward.Magnitude < 0.001 then
-			forward = Vector3.xAxis
-		else
-			forward = forward.Unit
-		end
-		local side = Vector3.new(-forward.Z, 0, forward.X)
-		local maxSteps = math.ceil(math.sqrt(needed))
-		local sideSteps = {0}
-		for step = 1, maxSteps do
-			table.insert(sideSteps, step)
-			table.insert(sideSteps, -step)
-		end
-		for forwardStep = 0, maxSteps do
-			for _, sideStep in ipairs(sideSteps) do
-				if forwardStep == 0 and sideStep == 0 then
-					continue
-				end
-				local candidatePosition = preferredPosition
-					+ forward * (forwardStep * spacing)
-					+ side * (sideStep * spacing)
-				if math.abs(candidatePosition.X - road.Position.X) > road.Size.X / 2 - spacing / 2
-					or math.abs(candidatePosition.Z - centerZ) > halfRow * spacing then
-					continue
-				end
-				if checkSlot(CFrame.new(candidatePosition)) and #slots == needed then
+	if stop and needed <= maxCartons then
+		-- The vehicle faces the gate. Unload beside it, toward the plot center,
+		-- leaving the entrance clear and keeping every row on this owner's road.
+		local side = if centerZ >= stop.Z then 1 else -1
+		local columns = if needed <= 4 then 2 elseif needed <= 6 then 3 else 5
+		local halfWidth = (columns - 1) * spacing / 2
+		local offset = math.clamp((stop.X - road.Position.X) * sign,
+			spacing/2 + halfWidth, road.Size.X/2 - spacing/2 - halfWidth)
+		for row = 0, 4 do
+			local z = stop.Z + side * (4.5 + row * spacing)
+			if math.abs(z - centerZ) > halfRow * spacing then break end
+			for column = 1, columns do
+				local x = road.Position.X + sign * (offset + halfWidth - (column - 1)*spacing)
+				if checkSlot(CFrame.new(x, surfaceY, z)) and #slots == needed then
 					return slots, replaced
 				end
 			end
 		end
-		return nil, "Not enough clear space near the delivery rider. Clear the release area and try again."
+		return nil, "Clear space beside the delivery vehicle."
 	end
 	for offset = road.Size.X / 2 - 1.75, spacing / 2, -spacing do
 		local x = road.Position.X + sign * offset
@@ -559,11 +598,6 @@ local function getDeliverySlots(plot, land, needed, preferredFrame, ignoredInsta
 			local z = centerZ + sign * column * spacing
 			if math.abs(z - approachZ) < 3 then continue end
 			local frame = CFrame.new(x, surfaceY, z)
-			if preferredAdded
-				and math.abs(frame.Position.X - preferredPosition.X) < spacing
-				and math.abs(frame.Position.Z - preferredPosition.Z) < spacing then
-				continue
-			end
 			checkSlot(frame)
 			if #slots == needed then return slots, replaced end
 		end
@@ -579,7 +613,7 @@ local function appendWaypoints(points, startPoint, endPoint)
 	end
 end
 
-local function getDeliveryRoute(land, plot, humanoid, root, vehicleBoundsSize)
+local function getDeliveryRoute(land, plot, vehicleHeight, isTruck)
 	local road = land:FindFirstChild("MainRoad")
 	local origin = land:GetAttribute("LandOrigin")
 	local plotSign = tonumber(plot:GetAttribute("PlotXSign"))
@@ -603,9 +637,7 @@ local function getDeliveryRoute(land, plot, humanoid, root, vehicleBoundsSize)
 	end
 
 	local floorY = oppositeTunnel.Position.Y + oppositeTunnel.Size.Y / 2
-	local rootY = if vehicleBoundsSize
-		then floorY + vehicleBoundsSize.Y / 2
-		else floorY + humanoid.HipHeight + root.Size.Y / 2
+	local rootY = floorY + vehicleHeight / 2
 	local start = Vector3.new(
 		road.Position.X,
 		rootY,
@@ -616,11 +648,7 @@ local function getDeliveryRoute(land, plot, humanoid, root, vehicleBoundsSize)
 		rootY,
 		road.Position.Z - road.Size.Z / 2 + 4
 	)
-	local target = Vector3.new(
-		origin.X + gateFrontX - plotSign * 6,
-		rootY,
-		origin.Z + gateCenterZ
-	)
+	local target = deliveryStop(land, plot, isTruck, rootY)
 
 	local points = {start}
 	appendWaypoints(points, start, roadEntry)
@@ -628,6 +656,47 @@ local function getDeliveryRoute(land, plot, humanoid, root, vehicleBoundsSize)
 	appendWaypoints(points, roadEntry, alongRoad)
 	appendWaypoints(points, alongRoad, target)
 	return points
+end
+
+local function routeLength(points)
+	local length = 0
+	for index = 2, #points do length += (points[index] - points[index - 1]).Magnitude end
+	return length
+end
+
+local function driveSeconds(land, plot, cartons)
+	local speed = serviceFor(cartons).driveSpeed
+	local stage = deliveryStageSeconds(cartons)
+	if not speed then return stage end
+	-- All waypoints share the same height. Measure the route before spawning.
+	local route = getDeliveryRoute(land, plot, 0, true)
+	if not route then return stage end
+	return math.min(stage, routeLength(route) / speed)
+end
+
+local function resumeDeliveryTimer(record, now, land, plot)
+	if record.RemainingSeconds then
+		-- Preserve progress when resuming a saved order with a different stage duration.
+		if type(record.Quantity) == "number" then
+			local stage = record.RemainingSeconds - record.DepartureOffset
+			local cartons = math.ceil(record.Quantity / cartonCellCount)
+			local target = driveSeconds(land, plot, cartons)
+			if record.Status == "Preparing" and serviceFor(cartons).driveSpeed then
+				-- Rejoining on another plot can change the drive length. Keep the ETA.
+				record.DepartureOffset = record.RemainingSeconds - target
+			elseif stage > 0 and math.abs(stage - target) > 0.001 then
+				record.RemainingSeconds *= target / stage
+				record.DepartureOffset *= target / stage
+			end
+		end
+		record.DepartureAt = now + record.DepartureOffset
+		record.ArrivalAt = now + record.RemainingSeconds
+		record.EstimatedTime = gameTime(record.RemainingSeconds)
+		record.DepartureOffset = nil
+		record.RemainingSeconds = nil
+	elseif record.Status == "Needs to Sign" then
+		record.EstimatedTime = gameTime(0)
+	end
 end
 
 local function createCarryCarton(character, hand, template, assets, items)
@@ -658,13 +727,8 @@ local function createCarryCarton(character, hand, template, assets, items)
 		for _ = 1, booksToAdd do
 			cellCount += 1
 			local x, z = getCellCoordinates(cellCount)
-			local book = source:Clone()
+			local book = BookPrint.newStored(source)
 			book.Name = "CarriedDeliveryBook_" .. tostring(cellCount)
-			for _, descendant in ipairs(book:GetDescendants()) do
-				if descendant:IsA("BillboardGui") then
-					descendant:Destroy()
-				end
-			end
 			book.Anchored = false
 			book.CanCollide = false
 			book.CanTouch = false
@@ -874,65 +938,36 @@ local function applyDeliveryRiderPose(character, humanoid, riderSeat)
 	attachIK("RightFoot", "RightUpperLeg", "RightFoot", "BikeRightFootTarget")
 end
 
-local function getBikeBoundsData(bike)
-	local pivot = bike:GetPivot()
-	local boundsCFrame, boundsSize = bike:GetBoundingBox()
-	local bikeForward = if boundsSize.X >= boundsSize.Z
+local function getVehicleBoundsData(vehicle, isTruck)
+	local pivot = vehicle:GetPivot()
+	local boundsCFrame, boundsSize = vehicle:GetBoundingBox()
+	local forward = if isTruck then boundsCFrame.LookVector elseif boundsSize.X >= boundsSize.Z
 		then boundsCFrame.RightVector
 		else -boundsCFrame.LookVector
 	return {
 		BoundsCFrame = boundsCFrame,
 		BoundsSize = boundsSize,
 		BoundsRelativeToPivot = pivot:ToObjectSpace(boundsCFrame),
-		Forward = bikeForward,
+		Forward = forward,
 	}
 end
 
-local function getFrontDeliverySlot(land, plot, route, riderRoot, cartonTemplate)
-	local road = land:FindFirstChild("MainRoad")
-	local plotSign = tonumber(plot:GetAttribute("PlotXSign"))
-	if not road or not road:IsA("BasePart") or not plotSign then
-		return nil
-	end
-	local _, cartonBoundsSize = cartonTemplate:GetBoundingBox()
-	local routeHeading = route[#route] - route[#route - 1]
-	local deliveryForward = Vector3.new(routeHeading.X, 0, routeHeading.Z)
-	if deliveryForward.Magnitude < 0.001 then
-		deliveryForward = Vector3.xAxis * plotSign
-	else
-		deliveryForward = deliveryForward.Unit
-	end
-	local riderFrontExtent = math.abs(deliveryForward.X) * riderRoot.Size.X / 2
-		+ math.abs(deliveryForward.Z) * riderRoot.Size.Z / 2
-	local cartonFrontExtent = math.abs(deliveryForward.X) * cartonBoundsSize.X / 2
-		+ math.abs(deliveryForward.Z) * cartonBoundsSize.Z / 2
-	local distanceInFront = riderFrontExtent + cartonFrontExtent + 0.3
-	local cartonPosition = riderRoot.Position + deliveryForward * distanceInFront
-	return CFrame.new(
-		cartonPosition.X,
-		road.Position.Y + road.Size.Y / 2,
-		cartonPosition.Z
-	)
-end
-
-local function pivotBikeAtBoundsCenter(bike, boundsData, center, heading)
+local function pivotVehicleAtBoundsCenter(vehicle, boundsData, center, heading)
 	local sourceHeading = Vector3.new(boundsData.Forward.X, 0, boundsData.Forward.Z).Unit
 	local targetHeading = Vector3.new(heading.X, 0, heading.Z).Unit
 	local angle = math.atan2(sourceHeading:Cross(targetHeading).Y, sourceHeading:Dot(targetHeading))
 	local yaw = CFrame.fromAxisAngle(Vector3.yAxis, angle)
 	local boundsRotation = boundsData.BoundsCFrame.Rotation
 	local targetBounds = CFrame.new(center) * yaw * boundsRotation
-	bike:PivotTo(targetBounds * boundsData.BoundsRelativeToPivot:Inverse())
+	vehicle:PivotTo(targetBounds * boundsData.BoundsRelativeToPivot:Inverse())
 end
 
-local function rideDeliveryRoute(bike, humanoid, boundsData, points, departure, arrival)
-	-- A saved outbound ride resumes at its scheduled progress. Return at 18 studs/s.
-	local length = 0
-	for index = 2, #points do length += (points[index] - points[index - 1]).Magnitude end
+local function rideDeliveryRoute(vehicle, humanoid, boundsData, points, departure, arrival)
+	local length = routeLength(points)
 	local start = departure or Workspace:GetServerTimeNow()
-	local finish = arrival or (start + length / 18)
+	local finish = arrival or (start + length / (vehicle:GetAttribute("DriveSpeed") or 18))
 	local index, traveled = 2, 0
-	while bike.Parent and humanoid.Parent and humanoid.Health > 0 do
+	while vehicle.Parent and (not humanoid or (humanoid.Parent and humanoid.Health > 0)) do
 		local now = Workspace:GetServerTimeNow()
 		local progress = if now >= finish then 1 else math.clamp((now - start) / (finish - start), 0, 1)
 		local distance = progress * length
@@ -944,7 +979,7 @@ local function rideDeliveryRoute(bike, humanoid, boundsData, points, departure, 
 		end
 		local heading = points[index] - points[index - 1]
 		local center = points[index - 1] + heading.Unit * math.clamp(distance - traveled, 0, heading.Magnitude)
-		pivotBikeAtBoundsCenter(bike, boundsData, center, heading)
+		pivotVehicleAtBoundsCenter(vehicle, boundsData, center, heading)
 		if progress >= 1 then return true end
 		task.wait(1 / 30)
 	end
@@ -981,13 +1016,8 @@ local function createDeliveryCarton(player, plot, spawnFrame, template, assets, 
 			return nil, "A book design is unavailable. Try again."
 		end
 		local x, z = getCellCoordinates(cell)
-		local book = source:Clone()
+		local book = BookPrint.newStored(source)
 		book.Name = "CartonBook_" .. tostring(cell)
-		for _, descendant in ipairs(book:GetDescendants()) do
-			if descendant:IsA("BillboardGui") then
-				descendant:Destroy()
-			end
-		end
 		book.Anchored = true
 		book.CanCollide = true
 		book.CanTouch = false
@@ -1000,6 +1030,7 @@ local function createDeliveryCarton(player, plot, spawnFrame, template, assets, 
 		book:SetAttribute("IsDeliveryCartonBook", true)
 		book:SetAttribute("CartonCell", cell)
 		book:SetAttribute("ShelfBookSource", product.Source)
+		book:SetAttribute("RentalCount", product.RentalCount)
 		book:SetAttribute("DeliveryOwnerUserId", player.UserId)
 		book.Parent = carton
 	end
@@ -1042,10 +1073,11 @@ local function captureCartons(state)
 				table.insert(books, {
 					Source = book:GetAttribute("ShelfBookSource"),
 					Cell = book:GetAttribute("CartonCell"),
+					RentalCount = book:GetAttribute("RentalCount"),
 				})
 			end
 		end
-		if #books > 0 then
+		if #books > 0 or inInventory then
 			table.insert(cartons, {Books = books, Pose = savedPose(live, carton), InInventory = inInventory})
 		end
 	end
@@ -1083,7 +1115,7 @@ local function detachDelivery(player, state)
 	end
 	captureCartons(state)
 	state.Live = nil
-	if live.Bike then live.Bike:Destroy() end
+	if live.Vehicle then live.Vehicle:Destroy() end
 	for _, carton in ipairs(live.Cartons) do carton:Destroy() end
 	saveDeliveryHistory(player)
 end
@@ -1122,7 +1154,7 @@ local function restoreCartons(player, state, land, plot)
 	end
 	local record = outstandingDelivery(player)
 	if record then
-		resumeDeliveryTimer(record, Workspace:GetServerTimeNow())
+		resumeDeliveryTimer(record, Workspace:GetServerTimeNow(), land, plot)
 		deliveryHistoryEvent:FireClient(player, "History", deliveryHistoryByPlayer[player])
 	end
 	return true
@@ -1138,7 +1170,7 @@ local function waitForDeliverySignature(player, land, plot, deliveryModel, inter
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = interactionPart
 	local signed = false
-	prompt.Triggered:Connect(function(receivingPlayer)
+	local function sign(receivingPlayer)
 		if signed or receivingPlayer.UserId ~= player.UserId or not deliveryModel:IsDescendantOf(Workspace) then
 			return
 		end
@@ -1146,21 +1178,39 @@ local function waitForDeliverySignature(player, land, plot, deliveryModel, inter
 		if currentLand ~= land or currentPlot ~= plot then
 			return
 		end
-		if (tonumber(player:GetAttribute("Yen")) or 0) < price then
+		if price > 0 and (tonumber(player:GetAttribute("Yen")) or 0) < price then
 			local notice = ReplicatedStorage:FindFirstChild("PlotClaimNotice")
 			if notice then notice:FireClient(player, "Not enough Yen to receive this delivery.", 3) end
 			return
 		end
 		signed = true
 		prompt.Enabled = false
-	end)
+		return true
+	end
+	prompt.Triggered:Connect(sign)
+	local clearSignature = Receiver.awaitSignature(player, plot, interactionPart, sign, price)
 	while not signed and deliveryModel:IsDescendantOf(Workspace)
-		and humanoid.Health > 0 and player.Parent == Players
+		and (not humanoid or humanoid.Health > 0) and player.Parent == Players
 		and plot.Parent == land and tonumber(plot:GetAttribute("OwnerUserId")) == player.UserId do
 		task.wait(0.1)
 	end
+	clearSignature()
 	prompt:Destroy()
 	return signed
+end
+
+-- Use the same packing list for the vehicle and the cartons released after signing.
+local function packDelivery(items)
+	local manifest = {}
+	for _, item in ipairs(items) do
+		for _ = 1, item.Quantity do
+			if #manifest == 0 or #manifest[#manifest] == cartonCellCount then
+				table.insert(manifest, {})
+			end
+			table.insert(manifest[#manifest], {Source = item.Product.Source})
+		end
+	end
+	return manifest
 end
 
 local function createDelivery(player, items, totalQuantity, deliveryRecord, state, live)
@@ -1173,137 +1223,132 @@ local function createDelivery(player, items, totalQuantity, deliveryRecord, stat
 		return false, "The delivery carton is still loading. Try again."
 	end
 
-	local bike, riderSeat, cartonRelativeToBike, bikeError = createDeliveryBike()
-	if not bike then
-		return false, bikeError
+	local manifest = packDelivery(items)
+	local cartonCount = #manifest
+	local service = serviceFor(cartonCount)
+	local method = service.name
+	local isTruck = service ~= services[1]
+	if deliveryRecord.Method ~= method then
+		deliveryRecord.Method = method
+		deliveryRecord.RiderPose = nil
 	end
-	local character, personOrError, root, carriedCarton = createDeliveryPerson(
-		player,
-		template,
-		assets,
-		items
-	)
-	if not character then
-		bike:Destroy()
-		return false, personOrError
+	local vehicle, riderSeat, cartonRelativeToBike, character, humanoid, root, carriedCarton
+	if isTruck then
+		vehicle = require(ReplicatedStorage:WaitForChild("MiniTruck"))(template, manifest, service)
+		vehicle:SetAttribute("DeliveryOwnerUserId", player.UserId)
+		vehicle:SetAttribute("DriveSpeed", service.driveSpeed)
+		root = vehicle.Cab
+		carriedCarton = vehicle.DisplayCargo
+	else
+		local bikeError
+		vehicle, riderSeat, cartonRelativeToBike, bikeError = createDeliveryBike()
+		if not vehicle then return false, bikeError end
+		character, humanoid, root, carriedCarton = createDeliveryPerson(player, template, assets, items)
+		if not character then
+			vehicle:Destroy()
+			return false, humanoid
+		end
 	end
-	local humanoid = personOrError
 	if state.Live ~= live or player.Parent ~= Players then
-		character:Destroy()
-		bike:Destroy()
+		if character then character:Destroy() end
+		vehicle:Destroy()
 		return false, "Delivery paused."
 	end
-	local boundsData = getBikeBoundsData(bike)
-	local route, routeError = getDeliveryRoute(land, plot, humanoid, root, boundsData.BoundsSize)
+	local boundsData = getVehicleBoundsData(vehicle, isTruck)
+	local route, routeError = getDeliveryRoute(land, plot, boundsData.BoundsSize.Y, isTruck)
 	if not route then
-		character:Destroy()
-		bike:Destroy()
+		if character then character:Destroy() end
+		vehicle:Destroy()
 		return false, routeError
-	end
-	local cartonCount = math.ceil(totalQuantity / cartonCellCount)
-	local availableSlots, slotsError = getDeliverySlots(
-		plot,
-		land,
-		cartonCount,
-		nil,
-		player.Character and {player.Character} or {}
-	)
-	if not availableSlots then
-		character:Destroy()
-		bike:Destroy()
-		return false, slotsError
 	end
 	local waiting = deliveryRecord.Status == "Needs to Sign"
 		or (deliveryRecord.ArrivalAt and Workspace:GetServerTimeNow() >= deliveryRecord.ArrivalAt)
 	local start = if waiting then #route else 1
 	local startDirection = if waiting then route[start] - route[start - 1] else route[2] - route[1]
-	live.Bike = bike
-	bike.Parent = Workspace
+	live.Vehicle = vehicle
+	vehicle.Parent = Workspace
 	local parked = waiting and restorePose(live.Origin, deliveryRecord.RiderPose)
 	if parked then
-		bike:PivotTo(parked)
+		vehicle:PivotTo(parked)
 	else
-		pivotBikeAtBoundsCenter(bike, boundsData, route[start], startDirection)
+		pivotVehicleAtBoundsCenter(vehicle, boundsData, route[start], startDirection)
 	end
-	positionDeliveryCartonOnBike(carriedCarton, bike, cartonRelativeToBike)
-	applyDeliveryRiderPose(character, humanoid, riderSeat)
-	placeCharacterAtRoot(character, root, riderSeat.CFrame * CFrame.new(0, 2, 0))
-	character.Parent = Workspace
-	riderSeat:Sit(humanoid)
-	character.Parent = bike
-	task.wait()
-	if riderSeat.Occupant ~= humanoid then
-		bike:Destroy()
-		return false, "The delivery rider could not mount the bike. Try again."
-	end
-	local animator = humanoid:FindFirstChildOfClass("Animator")
-	if animator then
-		local sitAnimation = Instance.new("Animation")
-		sitAnimation.AnimationId = "rbxassetid://2506281703"
-		local animationOk, sitTrack = pcall(function()
-			return animator:LoadAnimation(sitAnimation)
-		end)
-		sitAnimation:Destroy()
-		if animationOk then
-			sitTrack.Priority = Enum.AnimationPriority.Action
-			sitTrack.Looped = true
-			sitTrack:Play(0.15)
-		else
-			warn("Could not load the book delivery bike riding animation:", sitTrack)
+	if not isTruck then
+		positionDeliveryCartonOnBike(carriedCarton, vehicle, cartonRelativeToBike)
+		applyDeliveryRiderPose(character, humanoid, riderSeat)
+		placeCharacterAtRoot(character, root, riderSeat.CFrame * CFrame.new(0, 2, 0))
+		character.Parent = Workspace
+		riderSeat:Sit(humanoid)
+		character.Parent = vehicle
+		task.wait()
+		if riderSeat.Occupant ~= humanoid then
+			vehicle:Destroy()
+			return false, "The delivery rider could not mount the bike. Try again."
+		end
+		local animator = humanoid:FindFirstChildOfClass("Animator")
+		if animator then
+			local sitAnimation = Instance.new("Animation")
+			sitAnimation.AnimationId = "rbxassetid://2506281703"
+			local animationOk, sitTrack = pcall(function()
+				return animator:LoadAnimation(sitAnimation)
+			end)
+			sitAnimation:Destroy()
+			if animationOk then
+				sitTrack.Priority = Enum.AnimationPriority.Action
+				sitTrack.Looped = true
+				sitTrack:Play(0.15)
+			else
+				warn("Could not load the book delivery bike riding animation:", sitTrack)
+			end
 		end
 	end
-	if not waiting and not rideDeliveryRoute(bike, humanoid, boundsData, route, deliveryRecord.DepartureAt, deliveryRecord.ArrivalAt) then
-		character:Destroy()
-		bike:Destroy()
+	if not waiting and not rideDeliveryRoute(vehicle, humanoid, boundsData, route, deliveryRecord.DepartureAt, deliveryRecord.ArrivalAt) then
+		if character then character:Destroy() end
+		vehicle:Destroy()
 		return false, "The delivery person could not reach your plot. Try again."
 	end
 	if state.Live ~= live or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId or plot.Parent ~= land then
-		bike:Destroy()
+		vehicle:Destroy()
 		return false, "Your plot changed before the delivery arrived. Try again."
 	end
-	local preferredSlot = getFrontDeliverySlot(land, plot, route, root, template)
-	local deliveryDirection = route[#route] - route[#route - 1]
-	local slots, replaced = getDeliverySlots(
-		plot,
-		land,
-		cartonCount,
-		preferredSlot,
-		player.Character and {player.Character} or {},
-		deliveryDirection
-	)
-	if not slots then
-		slots, replaced = getDeliverySlots(plot, land, cartonCount, nil, {player.Character})
-	end
-	if not slots then
-		bike:Destroy()
-		return false, replaced
-	end
+	local stop = (vehicle:GetPivot() * boundsData.BoundsRelativeToPivot).Position
 	land1SoundEffect:FireClient(player, "DeliveryArrived")
-	deliveryRecord.RiderPose = savedPose(live, bike)
+	deliveryRecord.RiderPose = savedPose(live, vehicle)
 	updateDeliveryStatus(player, deliveryRecord.Id, "Needs to Sign")
-	if not waitForDeliverySignature(player, land, plot, bike, root, humanoid, deliveryRecord.Price)
+	-- Only orders created before upfront payment still owe Yen at delivery.
+	local legacyDue = if deliveryRecord.PaidAtOrder then 0 else deliveryRecord.Price
+	if not waitForDeliverySignature(player, land, plot, vehicle, root, humanoid, legacyDue)
 		or state.Live ~= live or player.Parent ~= Players or plot:GetAttribute("OwnerUserId") ~= player.UserId
-		or (tonumber(player:GetAttribute("Yen")) or 0) < deliveryRecord.Price then
-		bike:Destroy()
+		or (legacyDue > 0 and (tonumber(player:GetAttribute("Yen")) or 0) < legacyDue) then
+		vehicle:Destroy()
 		return false, "The delivery was interrupted before it was signed. Try again."
+	end
+	-- Check at handoff, since another carton may have moved while awaiting a signature.
+	local slots, replaced = getDeliverySlots(plot, land, cartonCount, stop, {player.Character, vehicle})
+	while not slots do
+		if state.Live ~= live or not vehicle.Parent or player.Parent ~= Players
+			or plot:GetAttribute("OwnerUserId") ~= player.UserId then
+			vehicle:Destroy()
+			return false, "Delivery paused."
+		end
+		if not live.DeliveryIssue then
+			local notice = ReplicatedStorage:FindFirstChild("PlotClaimNotice")
+			if notice then notice:FireClient(player, replaced, 5) end
+		end
+		live.DeliveryIssue = replaced
+		task.wait(1)
+		slots, replaced = getDeliverySlots(plot, land, cartonCount, stop, {player.Character, vehicle})
+	end
+	live.DeliveryIssue = nil
+	if state.Live ~= live or player.Parent ~= Players or plot:GetAttribute("OwnerUserId") ~= player.UserId
+		or (legacyDue > 0 and (player:GetAttribute("Yen") or 0) < legacyDue) then
+		vehicle:Destroy()
+		return false, "Delivery paused."
 	end
 	carriedCarton:Destroy()
 
 	local spawnedCartons = {}
-	local itemIndex = 1
-	local remainingForItem = items[1].Quantity
-	local cartonNumber = 0
-	while itemIndex <= #items do
-		cartonNumber += 1
-		local books = {}
-		while #books < cartonCellCount and itemIndex <= #items do
-			table.insert(books, {Source = items[itemIndex].Product.Source})
-			remainingForItem -= 1
-			if remainingForItem <= 0 then
-				itemIndex += 1
-				remainingForItem = if items[itemIndex] then items[itemIndex].Quantity else 0
-			end
-		end
+	for cartonNumber, books in ipairs(manifest) do
 		local carton, message = createDeliveryCarton(
 			player,
 			plot,
@@ -1317,7 +1362,7 @@ local function createDelivery(player, items, totalQuantity, deliveryRecord, stat
 			for _, spawnedCarton in ipairs(spawnedCartons) do
 				spawnedCarton:Destroy()
 			end
-			bike:Destroy()
+			vehicle:Destroy()
 			return false, message
 		end
 		table.insert(spawnedCartons, carton)
@@ -1328,12 +1373,14 @@ local function createDelivery(player, items, totalQuantity, deliveryRecord, stat
 	end
 	for _, carton in ipairs(spawnedCartons) do trackCarton(player, state, carton) end
 	captureCartons(state)
-	player:SetAttribute("Yen", player:GetAttribute("Yen") - deliveryRecord.Price)
+	if legacyDue > 0 then
+		player:SetAttribute("Yen", player:GetAttribute("Yen") - legacyDue)
+	end
 	deliveryRecord.Items = nil
 	deliveryRecord.RiderPose = nil
 	deliveryRecord.DeliveredTime = gameTime(0)
 	updateDeliveryStatus(player, deliveryRecord.Id, "Delivered")
-	live.Bike = nil
+	live.Vehicle = nil
 	land1SoundEffect:FireClient(player, "DeliveryComplete")
 
 	local returnRoute = {}
@@ -1342,29 +1389,29 @@ local function createDelivery(player, items, totalQuantity, deliveryRecord, stat
 	end
 	task.spawn(function()
 		task.wait(1.5)
-		if bike.Parent and humanoid.Health > 0 then
-			if not rideDeliveryRoute(bike, humanoid, boundsData, returnRoute) then
-				warn("Book delivery biker could not return to the tunnel for " .. player.Name .. ".")
+		if vehicle.Parent and (not humanoid or humanoid.Health > 0) then
+			if not rideDeliveryRoute(vehicle, humanoid, boundsData, returnRoute) then
+				warn("Delivery vehicle could not return to the tunnel for " .. player.Name .. ".")
 			end
 		end
-		if bike.Parent then
-			bike:Destroy()
+		if vehicle.Parent then
+			vehicle:Destroy()
 		end
 	end)
-	return true, "Delivered " .. tostring(totalQuantity) .. " books in " .. tostring(cartonNumber) .. " cartons."
+	return true, "Delivered " .. tostring(totalQuantity) .. " books in " .. tostring(cartonCount) .. " cartons."
 end
 
 local function runDelivery(player, state, live, record, items)
 	local ok, delivered, message = pcall(createDelivery, player, items, record.Quantity, record, state, live)
 	if not ok then
 		warn("Delivery failed for", player.UserId, delivered)
-		if live.Bike then live.Bike:Destroy() end
+		if live.Vehicle then live.Vehicle:Destroy() end
 		return false, "Delivery could not start. Try again."
 	end
 	return delivered, message
 end
 
-orderFunction.OnServerInvoke = function(player, itemNameOrItems, quantity)
+local function placeOrder(player, itemNameOrItems, quantity, titleLimit)
 	local state = deliveryStates[player]
 	local live = state and state.Live
 	local land, plot = getPlayerPlot(player)
@@ -1383,9 +1430,27 @@ orderFunction.OnServerInvoke = function(player, itemNameOrItems, quantity)
 		return finish(false, ACTIVE_DELIVERY_MESSAGE)
 	end
 
-	local items, totalCost, totalQuantity = normalizeOrderRequest(itemNameOrItems, quantity)
+	local items, totalCost, totalQuantity = normalizeOrderRequest(itemNameOrItems, quantity, titleLimit)
 	if not items then
 		return finish(false, totalCost)
+	end
+	for _, item in ipairs(items) do
+		local entry = bookTypes[products[item.Name].Type]
+		if not entry or player:GetAttribute(entry.Attribute) ~= true then
+			return finish(false, "Unlock the book type before ordering " .. item.Name .. ".")
+		end
+	end
+	local cartons = math.ceil(totalQuantity / cartonCellCount)
+	if cartons > maxCartons then
+		return finish(false, "Maximum 15 cartons (360 books) per delivery. Split this order into smaller trips.")
+	end
+	local stop = deliveryStop(land, plot, serviceFor(cartons) ~= services[1], 0)
+	if not stop then return finish(false, "Your delivery area is still loading.") end
+	local slots, reason = getDeliverySlots(plot, land, cartons, stop, {player.Character})
+	if not slots then return finish(false, reason) end
+	local history = deliveryHistoryByPlayer[player]
+	if not history or state.Live ~= live or player.Parent ~= Players then
+		return finish(false, "Your deliveries are still loading.")
 	end
 	local yen = tonumber(player:GetAttribute("Yen"))
 	if not yen then
@@ -1394,31 +1459,29 @@ orderFunction.OnServerInvoke = function(player, itemNameOrItems, quantity)
 	if yen < totalCost then
 		return finish(false, "Not enough Yen.")
 	end
-	local cartons = math.ceil(totalQuantity / cartonCellCount)
-	local slots, reason = getDeliverySlots(plot, land, cartons, nil, {player.Character})
-	if not slots then return finish(false, reason) end
 	local productNames = {}
 	for _, item in ipairs(items) do
 		table.insert(productNames, item.Name)
 	end
 	deliverySequence += 1
 	local now = Workspace:GetServerTimeNow()
-	local duration = cartons * stageSecondsPerCarton
+	local duration = deliveryStageSeconds(cartons) * 2
 	local deliveryRecord = {
 		Id = tostring(player.UserId) .. "-" .. tostring(os.time()) .. "-" .. tostring(deliverySequence),
-		Method = "Japanese bike",
+		Method = serviceFor(cartons).name,
 		Products = table.concat(productNames, ", "),
-		Items = normalizeSavedCart(items),
+		Items = normalizeSavedCart(items, titleLimit),
 		Quantity = totalQuantity,
 		Price = totalCost,
+		PaidAtOrder = true,
 		Status = "Preparing",
 		CreatedAt = now,
-		DepartureAt = now + duration,
-		ArrivalAt = now + duration * 2,
-		EstimatedTime = gameTime(duration * 2),
+		DepartureAt = now + duration - driveSeconds(land, plot, cartons),
+		ArrivalAt = now + duration,
+		EstimatedTime = gameTime(duration),
 	}
-	local history = getDeliveryHistory(player)
 	table.insert(history, deliveryRecord)
+	player:SetAttribute("Yen", yen - totalCost)
 	while #history > 10 do
 		table.remove(history, 1)
 	end
@@ -1427,6 +1490,49 @@ orderFunction.OnServerInvoke = function(player, itemNameOrItems, quantity)
 
 	return finish(true, "Your order is being prepared.")
 end
+
+orderFunction.OnServerInvoke = function(player, items, quantity)
+	return placeOrder(player, items, quantity, maxBookTypesPerOrder)
+end
+Receiver.configure({
+	notify = function(player, action, data)
+		deliveryHistoryEvent:FireClient(player, action, data)
+	end,
+	quote = function(player, plot, items)
+		local land, current = getPlayerPlot(player)
+		if current ~= plot then return end
+		while #items > 0 do
+			local normalized, cost, count = normalizeOrderRequest(items, nil, maxReceiverTitles)
+			if not normalized then return end
+			local cartons = math.ceil(count / cartonCellCount)
+			local stop = deliveryStop(land, plot, serviceFor(cartons) ~= services[1], 0)
+			if stop and getDeliverySlots(plot, land, cartons, stop, {player.Character}) then
+				return cost, cartons
+			end
+			if cartons <= 1 then return end
+			while #items * packQuantity > (cartons - 1) * cartonCellCount do table.remove(items) end
+		end
+	end,
+	stock = getBookStock,
+	order = function(player, items)
+		return placeOrder(player, items, nil, maxReceiverTitles)
+	end,
+	cartonCapacity = cartonCellCount,
+	maxTitles = maxReceiverTitles,
+	prices = bookPrices,
+	types = bookTypes,
+	available = function(player, plot)
+		local state = deliveryStates[player]
+		if not state or state.Closed or not state.Live or state.Live.Plot ~= plot
+			or not deliveryHistoryByPlayer[player] then
+			return nil, "Loading deliveries"
+		end
+		local delivery = outstandingDelivery(player)
+		if delivery then return nil, state.Live.DeliveryIssue or delivery.Status end
+		if orderLocks[player] then return nil, "Processing delivery" end
+		return deliveryHistoryByPlayer[player]
+	end,
+})
 
 local function watchDeliveries(player)
 	while player.Parent == Players and not getDeliveryHistory(player) do task.wait(5) end
@@ -1452,14 +1558,16 @@ local function watchDeliveries(player)
 				updateDeliveryStatus(player, record.Id, "In Transit")
 			end
 			if record and os.clock() >= (live.RetryAt or 0) then
-				local items, _, count = normalizeOrderRequest(record.Items)
+				local items, _, count = normalizeOrderRequest(record.Items, nil, maxReceiverTitles)
 				if not items or count ~= record.Quantity or type(record.Price) ~= "number" then
 					updateDeliveryStatus(player, record.Id, "Cancelled")
 				else
 					orderLocks[player] = true
 					task.spawn(function()
-						local delivered = runDelivery(player, state, live, record, items)
+						live.DeliveryIssue = nil
+						local delivered, reason = runDelivery(player, state, live, record, items)
 						if not delivered then
+							live.DeliveryIssue = reason or "Retrying delivery"
 							live.RetryAt = os.clock() + 5
 						elseif player.Parent == Players then
 							deliveryHistoryEvent:FireClient(player, "DeliverySigned", items)
@@ -1477,6 +1585,26 @@ Players.PlayerAdded:Connect(watchDeliveries)
 for _, player in ipairs(Players:GetPlayers()) do
 	task.spawn(watchDeliveries, player)
 end
+
+local resetOrders = Instance.new("BindableFunction")
+resetOrders.Name = "ResetSavedBookOrders"
+resetOrders.OnInvoke = function(player)
+	local history = getDeliveryHistory(player)
+	if not history then return false, "Delivery history unavailable" end
+	local state = deliveryStates[player]
+	detachDelivery(player, state)
+	state.Cartons = {}
+	table.clear(history)
+	bookCartByPlayer[player] = {}
+	bookCartLoaded[player] = true
+	deliveryHistoryEvent:FireClient(player, "Reset", {})
+	while bookCartSaveStates[player] or deliveryHistoryLocks[player] do task.wait() end
+	local key = "Player_" .. tostring(player.UserId)
+	local cartOk, cartError = pcall(function() bookCartStore:RemoveAsync(key) end)
+	deliveryHistoryStore:RemoveAsync(key)
+	return cartOk, cartError
+end
+resetOrders.Parent = ReplicatedStorage
 
 local function closeDeliveries(player)
 	local state = deliveryStates[player]

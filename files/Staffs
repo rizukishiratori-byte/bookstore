@@ -210,4 +210,51 @@ by interacting "Wait" (triggers +30minutes waiting time)  but if no player inter
 after 15 sec. add also the "Give Book" interaction at the same time.
 - the assistant should  prioritize the customers concern. customer can also approach assitant
 if available.
-- 
+
+
+Reciever SCRIPT
+- orders books that are going to out of stock (main work)
+- help to restock book from cartons  to the shelf
+- recieve orders from delivery rider by signing. (main work)
+- the reciever should also have a progress bar when ordering in the 
+computer like 10 - 15 min game time
+- i want the reciever to order 1 to 2 cartons for now if needed
+- i want the reciever to use computer when doing nothing
+- the message prompt when the reciever ordered books should be placed at the 
+right top corner with UI. vanishesafter 6 sec with "Okay" button for player 
+to click so it will vanish asap
+- the reciever should have a progress bar above him when using computer and an 
+animation
+- checking of book stocks should also have a progress bar depending on the 
+quantity of books needs to be restocked
+- ordering progress should also depend on the books quantity needs to order
+- make it 6 sec for the order message prompt of reciever before dismissal
+- make the message order prompt of reciever an "allow" or "decline" button for players
+to manage their yen before reciever can order books
+- reciever must do his task longer
+
+Floating labels
+- bubble chat of staffs and customers should only be seen if players is 6 studs from it
+- floating label of customers should only be seen if players are also 6 studs away
+
+- Make it faster for players to put books from the carton to shelf
+
+- when players hired a staff prompt first the assign UI
+- make the staff page also a table
+- everytime staff will go work they shold Punch In first in the computer with a progress bar. If 
+there are many staffs made them fall in line. Same as when they going off to work "Punch Out" and
+exit to the central road
+
+- for the receiver priotize ordering and recieving books. Receiving means only signing.
+- the sign of the spaces must vanish if players claimed the space.
+- players should claim the 2,3 and 4th spaces in sequence
+- can you try to recreate the upper and down side of the book which is the paper line edge 
+but keep it optimize
+
+- some books would be damaged after renting it many times and left a red highlight into 
+it. add "Clean" interaction to the book.
+- if player click clean the book will be added to the inventory with a damaged icon
+- players cannot take it back to any shelves and will be needing to throw it to the trash can
+- stocker and receiver are responsible for cleaning it.
+- use warning prompt and sound effects as long as needed
+

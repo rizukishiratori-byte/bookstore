@@ -5,7 +5,11 @@
     "$className": "DataModel",
 
     "ReplicatedStorage": {
-      "$className": "ReplicatedStorage"
+      "$className": "ReplicatedStorage",
+      "BookTypeCatalog": { "$path": "src/BookTypeCatalog.luau" },
+      "BookPrint": { "$path": "src/BookPrint.luau" },
+      "MiniTruck": { "$path": "src/MiniTruck.luau" },
+      "DeliveryServices": { "$path": "src/DeliveryServices.luau" }
     },
 
     "ServerScriptService": {

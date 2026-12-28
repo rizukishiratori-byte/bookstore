@@ -1,4 +1,6 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local BookPrint = require(ReplicatedStorage:WaitForChild("BookPrint"))
+local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
 local Workspace = game:GetService("Workspace")
 
 local function getOrCreateRemoteEvent(name)
@@ -39,6 +41,10 @@ local toolNamesBySource = {
 	GourmetNippon = "Gourmet Nippon",
 }
 
+for _, title in ipairs(BookCarry.AgeSpecificBooks or {}) do
+	toolNamesBySource[title.Source] = title.Name
+end
+
 local function rejectPlacement(player, message)
 	placementResultEvent:FireClient(player, message)
 	return false
@@ -47,7 +53,7 @@ end
 local lastLift = setmetatable({}, {__mode = "k"})
 carryCartonEvent.OnServerEvent:Connect(function(player, carton)
 	if typeof(carton) ~= "Instance" or not carton:IsDescendantOf(Workspace)
-		or not CartonCarry.loaded(carton, player.UserId) then return end
+		or not CartonCarry.received(carton, player.UserId) then return end
 	local plot = carton.Parent
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -57,10 +63,7 @@ carryCartonEvent.OnServerEvent:Connect(function(player, carton)
 	if now - (lastLift[player] or -1) < 0.65 then return end
 	lastLift[player] = now
 	local holder = CartonCarry.holder(carton)
-	if holder == character then
-		CartonCarry.putDown(carton)
-		return
-	end
+	if holder == character then return end
 	if carton:GetAttribute("InInventory") then return end
 	if character:FindFirstChildOfClass("Tool") or character:GetAttribute("HoldingCarton") then return end
 	if not CartonCarry.hasSpace(player) then
@@ -80,9 +83,52 @@ end)
 
 local Stocker = require(script.Parent:WaitForChild("Stocker"))
 local stocking = {}
-stockShelfEvent.OnServerEvent:Connect(function(player, shelf)
+getOrCreateRemoteEvent("DiscardEmptyCarton").OnServerEvent:Connect(function(player, requestedBook)
 	local character = player.Character
-	if not character or stocking[player] or not character:GetAttribute("HoldingCarton")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local land = Workspace:FindFirstChild("LandLayout")
+	local plot = land and land:FindFirstChild("Land1Plot" .. tostring(player:GetAttribute("ClaimedPlot")))
+	local bin = plot and plot:FindFirstChild("TrashCan")
+	local opening = bin and bin.Value and bin.Value:FindFirstChild("Opening")
+	if not root or stocking[player] or not opening or (root.Position - opening.Position).Magnitude > 8
+		or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then return end
+	local tool = character:FindFirstChildOfClass("Tool")
+	if requestedBook then
+		if requestedBook ~= tool or not tool:GetAttribute("IsBook") or not tool:GetAttribute("Damaged") then return end
+		tool:Destroy()
+		bookInteractionSoundEvent:FireClient(player)
+		return
+	end
+	for _, box in ipairs(plot:GetChildren()) do
+		if CartonCarry.holder(box) == character and CartonCarry.received(box, player.UserId)
+			and box:GetAttribute("InInventory") and box:GetAttribute("DeliveryBookCount") == 0
+			and not CartonCarry.loaded(box, player.UserId) then
+			CartonCarry.putDown(box)
+			-- Let the inventory change reach the delivery save listener before disconnecting it.
+			box.Parent = nil
+			task.defer(function() box:Destroy() end)
+			return
+		end
+	end
+end)
+
+local function handleStockHold(player, shelf, pressed)
+	local previous = stocking[player]
+	if pressed == false then
+		if previous then
+			if previous.shelf == shelf then previous.cancelled = true end
+			if previous.nextShelf == shelf then previous.nextShelf = nil end
+		end
+		return
+	end
+	if pressed ~= true then return end
+	-- Finish restoring the interrupted book before starting a rapid second press.
+	if previous then
+		if previous.cancelled then previous.nextShelf = shelf end
+		return
+	end
+	local character = player.Character
+	if not character or not character:GetAttribute("HoldingCarton")
 		or player:GetAttribute("Land1ProgressReady") ~= true then return end
 	if typeof(shelf) ~= "Instance" or not shelf:IsA("Model")
 		or (shelf.Name ~= "Single Wooden Shelf" and shelf.Name ~= "Double Wooden Shelf") then return end
@@ -92,9 +138,11 @@ stockShelfEvent.OnServerEvent:Connect(function(player, shelf)
 		or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then return end
 	for _, box in ipairs(plot:GetChildren()) do
 		if CartonCarry.holder(box) ~= character or not CartonCarry.loaded(box, player.UserId) then continue end
-		stocking[player] = true
+		local session = {shelf = shelf}
+		stocking[player] = session
 		character:SetAttribute("StockingShelf", true)
-		local ok, message = pcall(Stocker.stockSelectedShelf, player, box, shelf, bookInteractionSoundEvent)
+		local ok, message = pcall(Stocker.stockSelectedShelf, player, box, shelf, bookInteractionSoundEvent, session)
+		character:SetAttribute("StockBookStarted", nil)
 		stocking[player] = nil
 		character:SetAttribute("StockingShelf", nil)
 		if not ok then
@@ -102,9 +150,13 @@ stockShelfEvent.OnServerEvent:Connect(function(player, shelf)
 			message = "Stocking stopped. Please try again."
 		end
 		if message and player.Parent then placementResultEvent:FireClient(player, message) end
+		if session.nextShelf and player.Character == character then
+			return handleStockHold(player, session.nextShelf, true)
+		end
 		return
 	end
-end)
+end
+stockShelfEvent.OnServerEvent:Connect(handleStockHold)
 
 local function getCarton()
 	local area = Workspace:FindFirstChild("Book Products Area")
@@ -188,6 +240,9 @@ local function placeBookInCarton(player, carton, hitPosition)
 	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 	local tool = character and character:FindFirstChildOfClass("Tool")
 	local bookVisual = tool and tool:FindFirstChild("BookVisual")
+	if tool and tool:GetAttribute("Damaged") then
+		return rejectPlacement(player, "Damaged book! Throw it away at your trash can.")
+	end
 	if not rootPart or not tool or tool:GetAttribute("IsBook") ~= true
 		or not bookVisual or not bookVisual:IsA("BasePart") then
 		return rejectPlacement(player, "Equip a book before placing it in the carton.")
@@ -242,15 +297,9 @@ local function placeBookInCarton(player, carton, hitPosition)
 	end
 
 	local x, z = getCellCoordinates(cell)
-	local placedBook = source:Clone()
+	local placedBook = BookPrint.newStored(source)
+	placedBook:SetAttribute("RentalCount", tool:GetAttribute("RentalCount"))
 	placedBook.Name = "CartonBook_" .. tostring(cell)
-	if isDeliveryCarton then
-		for _, descendant in ipairs(placedBook:GetDescendants()) do
-			if descendant:IsA("BillboardGui") then
-				descendant:Destroy()
-			end
-		end
-	end
 	placedBook.Anchored = true
 	placedBook.CanCollide = isDeliveryCarton
 	placedBook.CanTouch = false
@@ -297,7 +346,8 @@ takeBookFromCarton = function(player, book)
 		return
 	end
 	local bookCarton = book.Parent
-	if CartonCarry.holder(bookCarton) then return end
+	if CartonCarry.holder(bookCarton) or bookCarton:GetAttribute("InInventory")
+		or bookCarton:GetAttribute("CarryHome") then return end
 	local isDeliveryBook = book:GetAttribute("IsDeliveryCartonBook") == true
 	if (isDeliveryBook and (bookCarton:GetAttribute("IsDeliveryCarton") ~= true
 		or tonumber(bookCarton:GetAttribute("DeliveryOwnerUserId")) ~= player.UserId
@@ -340,49 +390,7 @@ takeBookFromCarton = function(player, book)
 		return
 	end
 
-	local tool = Instance.new("Tool")
-	tool.Name = toolName
-	tool.ToolTip = toolName
-	tool.RequiresHandle = false
-	tool.CanBeDropped = false
-	tool:SetAttribute("IsBook", true)
-	tool:SetAttribute("BookSourcePart", sourceName)
-	local bookVisual = book:Clone()
-	bookVisual.Name = "BookVisual"
-	bookVisual.Anchored = true
-	bookVisual.CanCollide = false
-	bookVisual.CanTouch = false
-	bookVisual.CanQuery = false
-	bookVisual.Massless = true
-	local positionMarkers = {
-		RightHandHoldPoint = Vector3.new(
-			-bookVisual.Size.X * 0.42,
-			-bookVisual.Size.Y * 0.4,
-			bookVisual.Size.Z / 2 + 0.06
-		),
-		PlayerUp = Vector3.new(0, bookVisual.Size.Y / 2, 0),
-		PlayerDown = Vector3.new(0, -bookVisual.Size.Y / 2, 0),
-		PlayerLeft = Vector3.new(bookVisual.Size.X / 2, 0, 0),
-		PlayerRight = Vector3.new(-bookVisual.Size.X / 2, 0, 0),
-		PlayerFront = Vector3.new(0, 0, -bookVisual.Size.Z / 2 - 0.2),
-		PlayerBack = Vector3.new(0, 0, bookVisual.Size.Z / 2 + 0.2),
-		FrontCoverCenter = Vector3.new(0, 0, -bookVisual.Size.Z / 2),
-		BackCoverCenter = Vector3.new(0, 0, bookVisual.Size.Z / 2),
-		SpineEdgeCenter = Vector3.new(-bookVisual.Size.X / 2, 0, 0),
-		PageEdgeCenter = Vector3.new(bookVisual.Size.X / 2, 0, 0),
-	}
-	for markerName, position in pairs(positionMarkers) do
-		local marker = Instance.new("Attachment")
-		marker.Name = markerName
-		marker.Position = position
-		marker.Parent = bookVisual
-	end
-	for _, descendant in ipairs(bookVisual:GetDescendants()) do
-		if descendant:IsA("ClickDetector") or descendant:IsA("ProximityPrompt") then
-			descendant:Destroy()
-		end
-	end
-	bookVisual.Parent = tool
+	local tool = BookCarry.makeTool(book, toolName)
 	tool.Parent = backpack
 	if isDeliveryBook then
 		bookCarton:SetAttribute(

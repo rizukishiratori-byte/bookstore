@@ -1,5 +1,7 @@
 local Stocker = require(script.Parent:WaitForChild("Stocker"))
+local Receiver = require(script.Parent:WaitForChild("Receiver"))
 local Cashier = require(script.Parent:WaitForChild("Cashier"))
+local CheckoutLine = require(script.Parent:WaitForChild("CheckoutLine"))
 local Assistant = require(script.Parent:WaitForChild("Assistant"))
 local CartonCarry = require(script.Parent:WaitForChild("CartonCarry"))
 local Navigation = require(script.Parent:WaitForChild("CustomerNavigation"))
@@ -16,19 +18,19 @@ local busy = {}
 
 local roles = {"Cashier", "Stocker", "Assistant", "Receiver"}
 local jobs = {
-	Cashier = {rate = 1200, experience = {
+	Cashier = {priorities = {"Customer Payment", "Assisting Customer"}, rate = 1200, experience = {
 		"Handled lunch rushes at a bakery.", "Balanced the till at a cinema.",
 		"Processed returns at a gift shop.", "Ran checkout at a stationery store.",
 	}},
-	Stocker = {rate = 1400, experience = {
+	Stocker = {priorities = {"Stocking Books", "Returning Books"}, rate = 1400, experience = {
 		"Restocked the morning papers at a kiosk.", "Sorted library returns by shelf code.",
 		"Counted inventory at a craft store.", "Organized new arrivals at a comic shop.",
 	}},
-	Assistant = {rate = 1600, experience = {
+	Assistant = {priorities = {"Assisting Customer", "Returning Books"}, rate = 1600, experience = {
 		"Hosted a neighborhood reading club.", "Recommended picture books to families.",
 		"Curated a mystery shelf at a used bookstore.", "Helped students choose study guides.",
 	}},
-	Receiver = {rate = 1800, experience = {
+	Receiver = {priorities = {"Ordering & Receiving Books", "Stocking Books"}, rate = 1800, experience = {
 		"Checked publisher invoices against deliveries.", "Inspected parcels for transit damage.",
 		"Logged shipments at a print shop.", "Sorted incoming cartons at a warehouse.",
 	}},
@@ -341,23 +343,7 @@ local function standingSpots(floor)
 			table.insert(spots, Vector3.new(x, 0, z))
 		end
 	end
-	table.sort(spots, function(a, b) return a.Magnitude < b.Magnitude end)
 	return spots
-end
-
-local function soleY(foot)
-	local frame, size = foot.CFrame, foot.Size
-	local halfHeight = (math.abs(frame.RightVector.Y) * size.X
-		+ math.abs(frame.UpVector.Y) * size.Y + math.abs(frame.LookVector.Y) * size.Z) / 2
-	return frame.Position.Y - halfHeight
-end
-
-local function alignStaffFeet(model, floorY)
-	local bottom = math.min(soleY(model.LeftFoot), soleY(model.RightFoot))
-	local delta = floorY - bottom
-	if math.abs(delta) > 0.001 then
-		model:PivotTo(model:GetPivot() + Vector3.yAxis * delta)
-	end
 end
 
 local function addStaffLabel(model, person)
@@ -365,8 +351,8 @@ local function addStaffLabel(model, person)
 	local tag = Instance.new("BillboardGui")
 	tag.Name = "StaffLabel"
 	tag.Adornee = head
-	tag.StudsOffsetWorldSpace = Vector3.new(0, head.Size.Y / 2 + 1.35, 0)
-	tag.Size = UDim2.fromOffset(190, 46)
+	tag.StudsOffsetWorldSpace = Vector3.new(0, head.Size.Y / 2 + 1.85, 0)
+	tag.Size = UDim2.fromOffset(200, 70)
 	tag.MaxDistance = 55
 	tag.LightInfluence = 0
 
@@ -395,6 +381,21 @@ local function addStaffLabel(model, person)
 	role.TextColor3 = if person.role == "Receiver" then ink else Color3.new(1, 1, 1)
 	Instance.new("UICorner", role).CornerRadius = UDim.new(0.5, 0)
 	role.Parent = tag
+	local status = Instance.new("TextLabel")
+	status.Name = "WorkStatus"
+	status.AnchorPoint = Vector2.new(0.5, 0)
+	status.Position = UDim2.new(0.5, 0, 0, 48)
+	status.Size = UDim2.fromOffset(182, 22)
+	status.BackgroundColor3 = rgb(24, 28, 42)
+	status.BackgroundTransparency = 0.55
+	status.BorderSizePixel = 0
+	status.Font = Enum.Font.GothamMedium
+	status.TextSize = 13
+	status.TextTruncate = Enum.TextTruncate.AtEnd
+	status.TextColor3 = Color3.new(1, 1, 1)
+	status.Text = "Arriving"
+	Instance.new("UICorner", status).CornerRadius = UDim.new(0.5, 0)
+	status.Parent = tag
 	tag.Parent = head
 end
 
@@ -403,7 +404,13 @@ local function clockHour()
 	return Lighting:GetAttribute("DayNightClockTime") or Lighting.ClockTime
 end
 
+-- Absolute expiry survives rejoining and the weekly game clock rollover.
+local function onDayOff(person)
+	return (person.dayOffUntil or 0) > os.time()
+end
+
 local function onShift(person, hour)
+	if onDayOff(person) then return false end
 	local start = shiftStarts[person.shift]
 	return start ~= nil and (hour - start) % 24 < 8
 end
@@ -418,7 +425,7 @@ local function accrue(session)
 	for _, person in ipairs(session.staff) do
 		local start = shiftStarts[person.shift]
 		local model = session.folder and session.folder:FindFirstChild(person.name)
-		if not start or not model or not model:GetAttribute("ClockedIn") then continue end
+		if not start or onDayOff(person) or not model or model:GetAttribute("Leaving") or not model:GetAttribute("ClockedIn") then continue end
 		-- Measure overlap in hours since shift start, including a wrap into the next day.
 		local offset = (previous - start) % 24
 		local hours = math.clamp(8 - offset, 0, elapsed) + math.clamp(offset + elapsed - 24, 0, 8)
@@ -429,62 +436,182 @@ local function accrue(session)
 	end
 end
 
-local function workStockerShift(nav, model, player, waitingSpot)
-	model:SetAttribute("LooseBookCapacity", Stocker.capacity)
-	local plot = nav.plot
-	local waiting = false
-	while nav.active() do
-		local worked = Stocker.returnBooks(nav, player)
+local function stockCarton(nav, player, interruptForDelivery)
+	local model, plot = nav.character, nav.plot
+	local space = Stocker.hasSpace(nav, true)
+	local function available(box)
+		return box.Parent == plot and CartonCarry.received(box, player.UserId) and not interruptForDelivery()
+			and not CartonCarry.holder(box) and (space or box:GetAttribute("DeliveryBookCount") == 0)
+	end
+	local choices = {}
+	for _, box in ipairs(plot:GetChildren()) do
+		if available(box) then table.insert(choices, box) end
+	end
+	table.sort(choices, function(a, b)
+		local aEmpty, bEmpty = a:GetAttribute("DeliveryBookCount") == 0, b:GetAttribute("DeliveryBookCount") == 0
+		if aEmpty ~= bEmpty then return bEmpty end
+		return (a.CartonBase.Position - nav.root.Position).Magnitude < (b.CartonBase.Position - nav.root.Position).Magnitude
+	end)
+	for _, box in ipairs(choices) do
 		if not nav.active() then return end
-		local space = Stocker.hasSpace(nav)
-		local function available(box)
-			return box.Parent == plot and CartonCarry.received(box, player.UserId)
-				and not CartonCarry.holder(box) and (space or box:GetAttribute("DeliveryBookCount") == 0)
-		end
-		local choices = {}
-		for _, box in ipairs(plot:GetChildren()) do
-			if available(box) then table.insert(choices, box) end
-		end
-		if worked or #choices > 0 then
-			waiting = false
-		elseif not waiting and (nav.inShop or nav:useEntrance(true)) then
-			waiting = nav:walk(nav:floors(), {waitingSpot})
-		end
-		table.sort(choices, function(a, b)
-			return (a.CartonBase.Position - nav.root.Position).Magnitude < (b.CartonBase.Position - nav.root.Position).Magnitude
-		end)
-		for _, box in ipairs(choices) do
-			if not nav.active() then return end
-			if not available(box) then continue end
-			-- Received orders are owned by the plot but normally placed on the road.
-			local position = box.CartonBase.Position
-			local outside = false
-			for _, street in ipairs(nav.streets) do
-				local offset = street.CFrame:PointToObjectSpace(position)
-				if math.abs(offset.X) <= street.Size.X / 2 and math.abs(offset.Z) <= street.Size.Z / 2 then
-					outside = true
-					break
-				end
-			end
-			if outside and not nav:atExit() and not nav:leave() then continue end
-			if not outside and not nav.inShop and not nav:useEntrance(true) then continue end
-			if not nav.active() or not available(box) then continue end
-			local goals = nav:approachGoals(box)
-			local area = if outside then nav.streets else nav:floors()
-			if #goals == 0 or not nav:walk(area, goals) or not nav.active() or not available(box) then continue end
-			if (box.CartonBase.Position - nav.root.Position).Magnitude > 6 then continue end
-			nav:face(box.CartonBase.Position)
-			if CartonCarry.lift(model, box) then
-				Stocker.handleCarton(nav, player, box)
-				CartonCarry.release(model)
+		if not available(box) then continue end
+		-- Received orders are owned by the plot but normally placed on the road.
+		local position = box.CartonBase.Position
+		local outside = false
+		for _, street in ipairs(nav.streets) do
+			local offset = street.CFrame:PointToObjectSpace(position)
+			if math.abs(offset.X) <= street.Size.X / 2 and math.abs(offset.Z) <= street.Size.Z / 2 then
+				outside = true
 				break
 			end
+		end
+		if outside and not nav:atExit() and not nav:leave() then continue end
+		if not outside and not nav.inShop and not nav:useEntrance(true) then continue end
+		if not nav.active() or not available(box) then continue end
+		local goals = nav:approachGoals(box)
+		local area = if outside then nav.streets else nav:floors()
+		if #goals == 0 or not nav:walk(area, goals) or not nav.active() or not available(box) then continue end
+		if (box.CartonBase.Position - nav.root.Position).Magnitude > 6 then continue end
+		if box:GetAttribute("DeliveryBookCount") ~= 0 and not Stocker.hasSpace(nav, true) then continue end
+		nav:face(box.CartonBase.Position)
+		if CartonCarry.lift(model, box) then
+			local count = box:GetAttribute("DeliveryBookCount")
+			model:SetAttribute("CartonActivity", if count == 0 then "Clearing cartons" else "Stocking books")
+			Stocker.handleCarton(nav, player, box, interruptForDelivery)
+			CartonCarry.release(model)
+			model:SetAttribute("CartonActivity", nil)
+			-- Try the remaining cartons if this one couldn't be shelved or discarded.
+			if not box.Parent or box:GetAttribute("DeliveryBookCount") ~= count then return true end
+		end
+	end
+	return false
+end
+
+local function workStockShift(nav, model, player, waitingSpot)
+	local receiver = model:GetAttribute("StaffRole") == "Receiver"
+	if not receiver then model:SetAttribute("LooseBookCapacity", Stocker.capacity) end
+	local retrySignatureAt = 0
+	local function signatureReady()
+		return receiver and os.clock() >= retrySignatureAt and Receiver.canSign(player, nav)
+	end
+	local function interruptForDelivery()
+		return model:GetAttribute("WorkPriority") ~= "Stocking Books" and signatureReady()
+	end
+	local function signDelivery()
+		model:SetAttribute("ReceiverAction", "Signing delivery")
+		local signed = Receiver.signDelivery(nav, player)
+		model:SetAttribute("ReceiverAction", nil)
+		model:SetAttribute("ReceiverStatus", if signed then "Delivery signed" else "Cannot reach rider")
+		if signed then return true end
+		-- A blocked route to the rider should still allow stocking.
+		retrySignatureAt = os.clock() + 5
+		return false
+	end
+	local function otherTask()
+		if not nav.active() then return false end
+		if not receiver then return Stocker.returnBooks(nav, player) end
+		if signatureReady() then return signDelivery() end
+		return Receiver.reorder(nav, player)
+	end
+	while nav.active() do
+		local stockFirst = model:GetAttribute("WorkPriority") == "Stocking Books"
+		local worked = not interruptForDelivery() and Stocker.cleanDamaged(nav, player)
+		if worked then
+			task.wait(2)
+			continue
+		end
+		if stockFirst then
+			worked = stockCarton(nav, player, interruptForDelivery) or otherTask()
+		else
+			worked = otherTask()
+			if not worked and nav.active() then
+				worked = stockCarton(nav, player, interruptForDelivery)
+				-- A rider may have arrived during stocking. Sign before walking back to idle.
+				if nav.active() and interruptForDelivery() then worked = signDelivery() end
+			end
+		end
+		if not worked and nav.active() and (nav.inShop or nav:useEntrance(true)) then
+			if (nav:position() - waitingSpot).Magnitude > 2.5 then nav:walkToWorkSpot(waitingSpot) end
 		end
 		task.wait(2)
 	end
 end
 
-local function arrive(player, session, plot, model, feet, floorY)
+-- Both shift changes share one FIFO per shop. A moved desk invalidates the walk and timer.
+local function punch(nav, session, entering)
+	local model = nav.character
+	local caption = if entering then "Punching In" else "Punching Out"
+	session.punchQueue = session.punchQueue or {}
+	local queue = session.punchQueue
+	table.insert(queue, model)
+	local function valid()
+		return nav.active() and (not entering or not model:GetAttribute("Leaving"))
+	end
+	while valid() do
+		local furniture = nav.plot:FindFirstChild("PlacedFurniture")
+		local desk = furniture and furniture:FindFirstChild("Computer Table")
+		local top = desk and desk:FindFirstChild("TableTop")
+		if not top or not top:IsA("BasePart") then
+			model:SetAttribute("PunchStatus", "Waiting for computer")
+			task.wait(1)
+			continue
+		end
+		local rank = table.find(queue, model)
+		local frame = top.CFrame
+		local function unchanged()
+			return valid() and top.Parent == desk and desk.Parent == furniture
+				and furniture.Parent == nav.plot and top.CFrame == frame and queue[rank] == model
+		end
+		model:SetAttribute("PunchStatus", if rank == 1 then "Going to computer" else (if entering then "In line to punch in" else "In line to punch out"))
+		local targets = {}
+		for _, x in ipairs({0, 1.8, -1.8}) do
+			local point = frame:PointToWorldSpace(Vector3.new(x, 0, top.Size.Z/2 + 1.3 + (rank-1)*3))
+			table.insert(targets, Vector3.new(point.X, nav.y, point.Z))
+		end
+		local floors = nav:floors()
+		local reached = nav:walk(floors, {targets[1]})
+		if not reached and unchanged() then
+			reached = nav:walk(floors, {targets[2], targets[3]})
+		end
+		if not reached or not unchanged() then
+			if unchanged() then model:SetAttribute("PunchStatus", "Waiting for space") end
+			task.wait(0.75)
+			continue
+		end
+		nav:face(top.Position)
+		local spot = nav:position()
+		if rank > 1 then
+			while unchanged() and (nav:position() - spot).Magnitude < 1 do task.wait(0.2) end
+			continue
+		end
+		model:SetAttribute("PunchStatus", caption)
+		local gui, update = Receiver.workProgress(model, caption)
+		gui.Name = "StaffPunchProgress"
+		local start = os.clock()
+		local done = false
+		while unchanged() and (nav:position() - spot).Magnitude < 1 do
+			local fraction = math.min(1, (os.clock() - start) / 2)
+			update(fraction)
+			if fraction == 1 then
+				done = true
+				break
+			end
+			task.wait(0.1)
+		end
+		gui:Destroy()
+		if done then
+			table.remove(queue, 1)
+			accrue(session)
+			model:SetAttribute("ClockedIn", entering)
+			model:SetAttribute("PunchStatus", nil)
+			return true
+		end
+	end
+	table.remove(queue, table.find(queue, model))
+	return false
+end
+
+local function arrive(player, session, plot, model, feet)
 	local folder = session.folder
 	local humanoid, root = model.Humanoid, model.HumanoidRootPart
 	local function active()
@@ -507,41 +634,53 @@ local function arrive(player, session, plot, model, feet, floorY)
 	root.Anchored = false
 	local nav = Navigation.new(plot, model, humanoid, root, active)
 	if not nav:spawn(false, folder) then return false end
-	local _, walk = Navigation.bindWalk(humanoid)
-	while active() do
-		if nav:useEntrance(true) then break end
-		task.wait(3)
+	Navigation.bindWalk(humanoid, nav)
+	while active() and not nav.inShop do
+		if not nav:useEntrance(true) then task.wait(2) end
 	end
 	if not active() then return end
-	-- Close the previous accounting interval before admitting this employee.
-	accrue(session)
-	model:SetAttribute("ClockedIn", true)
-	local goal = Vector3.new(feet.X, nav.y, feet.Z)
-	if model:GetAttribute("StaffRole") == "Stocker" then
-		workStockerShift(nav, model, player, goal)
-		return
-	elseif model:GetAttribute("StaffRole") == "Cashier" then
-		Cashier.work(nav, goal)
-		return
-	elseif model:GetAttribute("StaffRole") == "Assistant" then
-		Assistant.work(nav, goal, player)
-		return
-	else
-		while active() and not nav:walk(nav:floors(), {goal}) do
-			task.wait(3)
+	if not model:GetAttribute("Leaving") and punch(nav, session, true) then
+		local goal = Vector3.new(feet.X, nav.y, feet.Z)
+		local role = model:GetAttribute("StaffRole")
+		-- Stop role tasks at shift end without stopping the walk animation.
+		local work = table.clone(nav)
+		work.active = function()
+			return active() and not model:GetAttribute("Leaving")
+		end
+		if role == "Stocker" or role == "Receiver" then
+			workStockShift(work, model, player, goal)
+		elseif role == "Cashier" then
+			Cashier.work(work, goal, CheckoutLine.canAssist)
+		else
+			Assistant.work(work, goal, player)
 		end
 		if not active() then return end
-		nav:face(nav:position() - Vector3.xAxis * plot:GetAttribute("PlotXSign"))
+		while active() and work:atExit() do
+			if nav:useEntrance(true) then break end
+			task.wait(2)
+		end
+		if not punch(nav, session, false) then return end
 	end
-	root.Anchored = true
-	humanoid.EvaluateStateMachine = false
-	walk:Stop(0.15)
-	for _, part in ipairs(model:GetDescendants()) do
-		if part:IsA("BasePart") then part.CanCollide = false end
+	if not active() then return end
+	model:SetAttribute("PunchStatus", "Leaving")
+	while active() and not nav:leave() do task.wait(2) end
+	local road = plot.Parent and plot.Parent:FindFirstChild("MainRoad")
+	if active() and road then
+		local target = Vector3.new(road.Position.X, nav.y, nav:position().Z)
+		while active() and not nav:walk(nav.streets, {target}) do task.wait(2) end
 	end
-	task.wait(0.2)
-	if model.Parent == folder then alignStaffFeet(model, floorY) end
-	return true
+end
+
+local defaultReceiverLimit = 10000
+
+local function effectiveSpendLimit(person)
+	if person.role ~= "Receiver" or person.unlimitedSpend then return nil end
+	return person.spendLimit or defaultReceiverLimit
+end
+
+local function applyPreferences(model, person)
+	model:SetAttribute("WorkPriority", person.priority or jobs[person.role].priorities[1])
+	model:SetAttribute("SpendLimit", effectiveSpendLimit(person))
 end
 
 local function placeStaff(player)
@@ -560,17 +699,17 @@ local function placeStaff(player)
 	params.RespectCanCollide = true
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = {plot}
-	local surface = RaycastParams.new()
-	surface.FilterType = Enum.RaycastFilterType.Include
-	surface.FilterDescendantsInstances = {plot}
-	surface.RespectCanCollide = true
 	local ready, reserved = {}, {}
 	local hour = clockHour()
 	for _, person in ipairs(session.staff) do
 		local model = session.folder:FindFirstChild(person.name)
 		if not onShift(person, hour) then
-			if model then model:Destroy() end
+			if model and not model:GetAttribute("Leaving") then
+				model:SetAttribute("Leaving", true)
+				model:SetAttribute("PunchStatus", "Finishing shift")
+			end
 		elseif model then
+			applyPreferences(model, person)
 			reserved[model:GetAttribute("WorkSpot")] = true
 		elseif templates:FindFirstChild((identity(person))) then
 			table.insert(ready, person)
@@ -578,17 +717,36 @@ local function placeStaff(player)
 	end
 	if #ready == 0 then return end
 	local index = 1
-	local progress = player:GetAttribute("Land1SpaceProgress") or 0
+	local progress = plot:GetAttribute("Land1SpaceProgress") or 0
+	local bounds = Navigation.staffBounds(plot)
+	local candidates = {}
 	for level, squareName in ipairs({"Square1", "Square3", "Square2", "Square4"}) do
 		if level > progress + 1 then break end
 		local square = plot:FindFirstChild(squareName)
 		local floor = square and square:FindFirstChild("SquareFloor")
 		if not floor then continue end
 		for _, offset in ipairs(standingSpots(floor)) do
+			local feet = floor.Position + Vector3.yAxis * (floor.Size.Y / 2) + offset
+			if reserved[feet] or not Navigation.staffPathAllowed(bounds, progress, feet, feet) then continue end
+			table.insert(candidates, {feet = feet, floor = floor, distance = offset.Magnitude})
+		end
+	end
+	-- Try the center of each unlocked area first. Relax spacing in crowded shops.
+	table.sort(candidates, function(a, b) return a.distance < b.distance end)
+	for _, spacing in ipairs({12, 8, 4, 2}) do
+		for _, candidate in ipairs(candidates) do
 			local person = ready[index]
 			if not person then return end
-			local feet = floor.Position + Vector3.yAxis * (floor.Size.Y / 2) + offset
-			if reserved[feet] then continue end
+			local feet, floor = candidate.feet, candidate.floor
+			if candidate.blocked or reserved[feet] then continue end
+			local tooClose = false
+			for other in pairs(reserved) do
+				if (feet - other).Magnitude < spacing then
+					tooClose = true
+					break
+				end
+			end
+			if tooClose then continue end
 			local box = CFrame.new(feet + Vector3.yAxis * 2.95)
 			local blocked = false
 			local clearance = Vector3.new(Navigation.bodyWidth, 5.5, Navigation.bodyWidth)
@@ -598,7 +756,11 @@ local function placeStaff(player)
 					break
 				end
 			end
-			if blocked then continue end
+			if blocked then
+				candidate.blocked = true
+				continue
+			end
+			reserved[feet] = true
 			local key, skin = identity(person)
 			local model = templates[key]:Clone()
 			model.Name = person.name
@@ -613,20 +775,32 @@ local function placeStaff(player)
 				end
 			end
 			model:SetAttribute("StaffRole", person.role)
+			applyPreferences(model, person)
+			if RunService:IsStudio() and person.role == "Receiver" then
+				local function traceReceiver()
+					local status = model:GetAttribute("PunchStatus") or model:GetAttribute("ReceiverAction")
+						or model:GetAttribute("ReceiverStatus") or "Arriving"
+					print("[Receiver]", model.Name, status, "priority", model:GetAttribute("WorkPriority"),
+						"limit", model:GetAttribute("SpendLimit") or "unlimited")
+				end
+				for _, key in ipairs({"PunchStatus", "ReceiverAction", "ReceiverStatus"}) do
+					model:GetAttributeChangedSignal(key):Connect(traceReceiver)
+				end
+				traceReceiver()
+			end
 			model:SetAttribute("AvatarTemplate", key)
 			model:SetAttribute("StaffOwnerId", player.UserId)
 			addStaffLabel(model, person)
-			-- Include thin floor coverings above the base SquareFloor.
-			local hit = workspace:Raycast(feet + Vector3.yAxis * 0.2, -Vector3.yAxis * 0.4, surface)
-			local floorY = math.max(feet.Y, if hit then hit.Position.Y else feet.Y)
 			model:SetAttribute("WorkSpot", feet)
 			model:SetAttribute("ClockedIn", false)
 			local folder = session.folder
 			-- Spawn synchronously so another roster refresh sees this arrival.
 			task.spawn(function()
-				local ok, arrived = pcall(arrive, player, session, plot, model, feet, floorY)
-				if arrived == true then return end
-				if not ok then warn("Staff entrance failed", arrived) end
+				local ok, err = pcall(arrive, player, session, plot, model, feet)
+				local queue = session.punchQueue
+				local indexInLine = queue and table.find(queue, model)
+				if indexInLine then table.remove(queue, indexInLine) end
+				if not ok then warn("Staff shift failed", err) end
 				if model.Parent == folder then accrue(session) end
 				model:Destroy()
 				if session.folder == folder and sessions[player] == session then
@@ -717,7 +891,15 @@ Lighting:GetAttributeChangedSignal("DayNightClockTime"):Connect(function()
 	lastShift = current
 	for player, session in pairs(sessions) do
 		accrue(session)
-		if changed then task.defer(placeStaff, player) end
+		-- A day off may end in the middle of a shift, even with the computer closed.
+		local returning = false
+		for _, person in ipairs(session.staff) do
+			if person.dayOffUntil and not onDayOff(person) then
+				person.dayOffUntil = nil
+				returning = true
+			end
+		end
+		if changed or returning then task.defer(placeStaff, player) end
 	end
 end)
 
@@ -807,16 +989,58 @@ local function profile(person, hired)
 	return {name = person.name, role = person.role, background = person.background,
 		age = rng:NextInteger(18, 35), gender = gender,
 		template = template, skin = skin, workMinutes = math.floor(person.workMinutes or 0),
-		rate = job.rate, shift = person.shift, hired = hired}
+		priorities = job.priorities, priority = person.priority or job.priorities[1],
+		spendLimit = effectiveSpendLimit(person), rate = job.rate, shift = person.shift, hired = hired}
 end
 
 local function attendance(session, person)
+	local model = session.folder and session.folder:FindFirstChild(person.name)
+	local progress = model and model:GetAttribute("PunchStatus")
+	if progress then return progress end
+	if onDayOff(person) then return "Day Off" end
 	if not person.shift then return "Unassigned" end
 	if not onShift(person, clockHour()) then return "Off shift" end
-	local model = session.folder and session.folder:FindFirstChild(person.name)
-	if not model then return "Waiting to spawn" end
+	if not model then
+		return if templates:FindFirstChild((identity(person))) then "Waiting for space" else "Loading avatar"
+	end
 	return if model:GetAttribute("ClockedIn") then "Clocked in" else "Arriving"
 end
+
+local function staffActivity(session, person)
+	local model = session.folder and session.folder:FindFirstChild(person.name)
+	if not model or not model:GetAttribute("ClockedIn") then return end
+	if model:GetAttribute("FetchingReplacement") then return "Fetching replacement book" end
+	if model:GetAttribute("HelpingCustomer") then return "Assisting customer" end
+	if model:FindFirstChild("DamagedReturns") then return "Cleaning damaged books" end
+	if model:FindFirstChild("StockerReturns") then return "Returning books" end
+	if model:GetAttribute("CartonActivity") then return model:GetAttribute("CartonActivity") end
+	if person.role == "Cashier" then return CheckoutLine.cashierActivity(model) end
+	if person.role == "Assistant" then return "Available to help" end
+	if person.role == "Receiver" then
+		return model:GetAttribute("ReceiverAction") or model:GetAttribute("ReceiverStatus") or "Checking orders"
+	end
+	return "Waiting for books"
+end
+
+-- Register activity lives in CheckoutLine, so sample it alongside the other roles.
+-- Only replicate a change when the visible caption actually changes.
+task.spawn(function()
+	while task.wait(0.5) do
+		for _, session in pairs(sessions) do
+			local folder = session.folder
+			if not folder or not folder.Parent then continue end
+			for _, person in ipairs(session.staff) do
+				local model = folder:FindFirstChild(person.name)
+				local head = model and model:FindFirstChild("Head")
+				local tag = head and head:FindFirstChild("StaffLabel")
+				local label = tag and tag:FindFirstChild("WorkStatus")
+				if not label then continue end
+				local caption = model:GetAttribute("PunchStatus") or staffActivity(session, person) or "Arriving"
+				if label.Text ~= caption then label.Text = caption end
+			end
+		end
+	end
+end)
 
 local function snapshot(player, session)
 	accrue(session)
@@ -829,20 +1053,13 @@ local function snapshot(player, session)
 		hired[person.name] = true
 		local employee = profile(person, true)
 		employee.attendance = attendance(session, person)
+		employee.activity = staffActivity(session, person)
 		table.insert(staff, employee)
 	end
 	for _, person in ipairs(session.candidates) do
 		table.insert(candidates, profile(person, hired[person.name] == true))
 	end
-	local waiting, scheduled = 0, 0
-	for _, person in ipairs(staff) do
-		if not onShift(person, clockHour()) then continue end
-		scheduled += 1
-		if not templates:FindFirstChild(person.template) then waiting += 1 end
-	end
-	local placed = session.folder and #session.folder:GetChildren() or 0
-	return {staff = staff, candidates = candidates, temporary = session.temporary,
-		waiting = waiting, unplaced = scheduled - placed - waiting, placementFailed = not ok}
+	return {staff = staff, candidates = candidates, temporary = session.temporary, placementFailed = not ok}
 end
 
 -- Keep lifetime counters monotonic for delayed saves. Only expose the unpaid period.
@@ -856,7 +1073,7 @@ local function payrollEntry(person)
 	return {name = person.name, role = person.role, minutes = math.max(0, total - settled), due = due}, total
 end
 
-local function handle(player, action, name, shift)
+local function handle(player, action, name, value)
 	local key = tostring(player.UserId)
 	local session = sessions[player]
 	if not session then
@@ -884,6 +1101,7 @@ local function handle(player, action, name, shift)
 		for _, person in ipairs(session.staff) do
 			local row = payrollEntry(person)
 			row.attendance = attendance(session, person)
+			row.activity = staffActivity(session, person)
 			table.insert(rows, row)
 		end
 		return rows
@@ -918,7 +1136,7 @@ local function handle(player, action, name, shift)
 		return nil, "This employee is no longer available."
 	end
 	local assigning = action == "AssignShift"
-	if assigning and not shiftStarts[shift] then return nil, "Choose a valid shift." end
+	local shift
 	local firing = action == "Fire"
 	local hiring = action == "Hire"
 	local selected
@@ -930,6 +1148,22 @@ local function handle(player, action, name, shift)
 		end
 	end
 	if not selected then return nil, "This person is no longer available." end
+	if assigning then
+		if type(value) ~= "table" or not table.find(jobs[selected.role].priorities, value.priority) then
+			return nil, "Choose a priority for this role."
+		end
+		shift = value.shift
+		if shift == "Day Off" then
+			if onDayOff(selected) then return nil, "This employee is already on a day off." end
+		elseif shift ~= nil and not shiftStarts[shift] then
+			return nil, "Choose a valid shift."
+		end
+		local limit = value.spendLimit
+		if limit ~= nil and (selected.role ~= "Receiver" or type(limit) ~= "number"
+			or limit < 0 or limit > 9007199254740991 or limit % 1 ~= 0) then
+			return nil, "Enter a whole yen amount of zero or more."
+		end
+	end
 	if hiring then
 		for _, person in ipairs(session.staff) do
 			if person.name == selected.name then return snapshot(player, session) end
@@ -948,7 +1182,22 @@ local function handle(player, action, name, shift)
 		for index, person in ipairs(updated) do
 			if person.name == selected.name then
 				if not hiring and hireKey(person) ~= hireKey(selected) then return nil end
-				if assigning then person.shift = shift end
+				if assigning then
+					if person.role ~= selected.role then return nil end
+					person.priority = value.priority
+					if person.role == "Receiver" then
+						-- Distinguish a deliberately cleared limit from an unset default.
+						person.spendLimit = if value.spendLimit == defaultReceiverLimit then nil else value.spendLimit
+						person.unlimitedSpend = value.spendLimit == nil
+					end
+					if shift == "Day Off" then
+						local rate = Lighting:GetAttribute("GameHoursPerSecond")
+						person.dayOffUntil = os.time() + math.ceil(24 / (if rate and rate > 0 then rate else 1 / 60))
+					elseif shift then
+						person.shift = shift
+						person.dayOffUntil = nil
+					end
+				end
 				if firing then table.remove(updated, index) end
 				return updated
 			end
@@ -976,12 +1225,12 @@ end
 
 local remote = Instance.new("RemoteFunction")
 remote.Name = "BookstoreStaffHiring"
-remote.OnServerInvoke = function(player, action, name, shift)
+remote.OnServerInvoke = function(player, action, name, value)
 	if not ownsPlot(player) then return nil, "Only the plot owner can manage staff." end
 	if action ~= "List" and action ~= "Hire" and action ~= "Fire" and action ~= "Pay" and action ~= "Quote" and action ~= "AssignShift" and action ~= "Payroll" then return nil, "Unknown staff action." end
 	if busy[player] then return nil, "Please wait for the current request." end
 	busy[player] = true
-	local ok, data, message = pcall(handle, player, action, name, shift)
+	local ok, data, message = pcall(handle, player, action, name, value)
 	busy[player] = nil
 	if not ok then
 		warn("Staff request failed", data)
@@ -1044,6 +1293,23 @@ local function finishStaff(player)
 	sessions[player] = nil
 	busy[player] = nil
 end
+
+local resetStaff = Instance.new("BindableFunction")
+resetStaff.Name = "ResetSavedStaff"
+resetStaff.OnInvoke = function(player)
+	while busy[player] do task.wait() end
+	local session = sessions[player]
+	if session then
+		trackPlot(player, session, nil)
+		clearModels(session)
+		sessions[player] = nil
+		while session.saving do task.wait() end
+	end
+	store = store or DataStoreService:GetDataStore("Land1StaffRoster_v1")
+	store:RemoveAsync(tostring(player.UserId))
+	return true
+end
+resetStaff.Parent = ReplicatedStorage
 
 Players.PlayerRemoving:Connect(finishStaff)
 game:BindToClose(function()

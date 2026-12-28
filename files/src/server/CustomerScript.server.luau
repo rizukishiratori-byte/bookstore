@@ -1,8 +1,10 @@
+local Accommodation = require(script.Parent:WaitForChild("Accommodation"))
 local Navigation = require(script.Parent:WaitForChild("CustomerNavigation"))
 local TableBooks = require(script.Parent:WaitForChild("TableBooks"))
 local RentalPayments = require(script.Parent:WaitForChild("RentalPayments"))
 local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
 local Checkout = require(script.Parent:WaitForChild("CustomerCheckout"))
+local Cashier = require(script.Parent:WaitForChild("Cashier"))
 local Assistant = require(script.Parent:WaitForChild("Assistant"))
 local seatReservations = {}
 local Players = game:GetService("Players")
@@ -236,34 +238,16 @@ end
 local dailyMix = setmetatable({}, {__mode = "k"})
 local function selectCustomerType(player, tutorial)
 	if tutorial then return tutorialTypes[math.random(#tutorialTypes)] end
-	local unlocked, groups = {}, {}
-	for _, group in ipairs({"Periodicals", "AgeSpecific", "Fiction", "NonFiction"}) do
-		if player:GetAttribute("BookCategoryUnlock_" .. group) == true then
-			unlocked[group] = true
-			table.insert(groups, group)
-		end
-	end
-	local key = table.concat(groups, "|")
 	local day = Lighting:GetAttribute("DayNightDayIndex")
 	local mix = dailyMix[player]
-	if not mix or mix.day ~= day or mix.key ~= key or #mix.remaining == 0 then
-		mix = {day = day, key = key, remaining = groups}
+	if not mix or mix.day ~= day or #mix.remaining == 0 then
+		mix = {day = day, remaining = {"Periodicals", "AgeSpecific", "Fiction", "NonFiction"}}
 		dailyMix[player] = mix
 	end
-	if #mix.remaining == 0 then return nil end
 	-- Draw without replacement so category counts differ by at most one.
 	local group = table.remove(mix.remaining, math.random(#mix.remaining))
 	local choices = profilesByGroup[group]
-	local profile = choices[math.random(#choices)]
-	-- A starter shop may carry just newspapers or just magazines.
-	if key == "Periodicals" then
-		return {name = profile.name, categories = categoryGroups.Periodicals}
-	end
-	local interests = {}
-	for _, interest in ipairs(profile.categories) do
-		if unlocked[groupByInterest[interest]] then table.insert(interests, interest) end
-	end
-	return {name = profile.name, categories = interests}
+	return choices[math.random(#choices)]
 end
 
 local function getOwnedPlot(player)
@@ -332,11 +316,17 @@ local function loadShopStatus(player)
 	return true, savedStatus
 end
 
+local function tutorialNeedsClosedShop(player)
+	local stage = player:GetAttribute("CleaningTutorialStage")
+	return not stage or stage == "NotStarted" or stage == "Cleaning"
+		or stage == "Cleanup1" or stage == "Cleanup2" or stage == "Cleanup3" or stage == "BuildMode"
+end
+
 local function applyShopStatus(player)
 	if not shopStatusReady[player] then return end
 	local plot = getOwnedPlot(player)
 	if plot then
-		plot:SetAttribute("ShopOpen", shopStatusByPlayer[player])
+		plot:SetAttribute("ShopOpen", not tutorialNeedsClosedShop(player) and shopStatusByPlayer[player])
 	end
 	if updateSession then
 		updateSession(player)
@@ -417,6 +407,12 @@ shopControlRemote.OnServerInvoke = function(player, action, shouldOpen)
 		return false, "Shop status is being reset. Try again."
 	end
 	local plot = getOwnedPlot(player)
+	if tutorialNeedsClosedShop(player) then
+		savedStatus = false
+		if action == "SetOpen" and shouldOpen then
+			return false, "Finish the building tutorial before opening the shop."
+		end
+	end
 	if action == "Status" then
 		if not plot then
 			return false, "Claim a plot before opening your shop."
@@ -517,7 +513,7 @@ resetShopStatusFunction.OnInvoke = function(player)
 	shopStatusLoadErrors[player] = nil
 	local plot = getOwnedPlot(player)
 	if plot then
-		plot:SetAttribute("ShopOpen", true)
+		plot:SetAttribute("ShopOpen", not tutorialNeedsClosedShop(player))
 	end
 	shopStatusResetting[player] = nil
 	return true
@@ -574,7 +570,8 @@ local function addTypeLabel(character, profile)
 	billboard.Adornee = head
 	billboard.StudsOffsetWorldSpace = Vector3.new(0, head.Size.Y / 2 + 1, 0)
 	billboard.Size = UDim2.fromOffset(250, 26)
-	billboard.MaxDistance = 55
+	billboard.Enabled = false
+	billboard:AddTag("NearbyNpcLabel")
 	billboard.LightInfluence = 0
 	billboard.Parent = head
 
@@ -603,7 +600,8 @@ local function addCustomerBubble(character, name, messages)
 	billboard.StudsOffsetWorldSpace = Vector3.new(0, head.Size.Y / 2 + (if staff then 4.4 else 3.2), 0)
 	billboard.Size = if staff or name == "BookRequest" then UDim2.fromOffset(250, 54) else UDim2.fromOffset(210, 40)
 	billboard.AlwaysOnTop = true
-	billboard.MaxDistance = 55
+	billboard.Enabled = false
+	billboard:AddTag("NearbyNpcLabel")
 	billboard.LightInfluence = 0
 	billboard.Parent = head
 
@@ -791,9 +789,9 @@ local function reserveSeat(visit, furniture)
 		visit.readingTable = candidate.Table
 		return reserve(candidate.Model, candidate.Seat)
 	end
-	if needsCleanup then return nil, "Please clear the books from the table." end
-	if hasSeat and not hasPair then return nil, "I need a seat with a table." end
-	return nil
+	if needsCleanup then return nil, "Please clear the books from the table.", true end
+	if hasSeat and not hasPair then return nil, "I need a seat with a table.", false end
+	return nil, nil, hasPair
 end
 
 local function releaseSeat(visit)
@@ -823,6 +821,23 @@ local function holdBook(visit, item)
 	tool.BookVisual:SetAttribute("CustomerHoldingBook", nil)
 	tool.Parent = character
 	BookCarry.attach(tool, character)
+end
+
+local damageStartsAt = 5
+local damageChance = 0.20
+
+-- Count completed rentals even when the reader normally reshelves the stack.
+local function recordRentalWear(visit)
+	for _, item in ipairs(visit.items) do
+		local book = item.book
+		if reservations[book] == visit and item.acquired and not book.Parent then
+			local rentals = (book:GetAttribute("RentalCount") or 0) + 1
+			book:SetAttribute("RentalCount", rentals)
+			if rentals >= damageStartsAt and math.random() < damageChance then
+				TableBooks.markDamaged(book)
+			end
+		end
+	end
 end
 
 local function leaveRentalStack(visit)
@@ -904,6 +919,7 @@ local function readBooks(visit, nav, chair)
 				task.wait(math.min(remaining, 0.1))
 			end
 			if index == #visit.items and os.clock() >= finish then
+				recordRentalWear(visit)
 				RentalPayments.finish(visit)
 			end
 			restorePose()
@@ -980,7 +996,10 @@ end
 
 local function releaseRequest(visit)
 	local book = visit.requestedBook
-	if book and reservations[book] == visit then reservations[book] = nil end
+	if book and reservations[book] == visit then
+		reservations[book] = nil
+		book:SetAttribute("ReplacementReserved", nil)
+	end
 	visit.requestedBook = nil
 end
 
@@ -990,8 +1009,7 @@ local function releaseVisit(visit)
 	end
 	visit.released = true
 	if visit.givePrompt then visit.givePrompt:Destroy() end
-	if visit.waitPrompt then visit.waitPrompt:Destroy() end
-	if visit.noStockPrompt then visit.noStockPrompt:Destroy() end
+	Accommodation.clear(visit)
 	releaseRequest(visit)
 	if visit.player.Parent ~= Players then RentalPayments.refundUnfinished(visit.player) end
 	RentalPayments.finish(visit)
@@ -1019,10 +1037,12 @@ local function releaseVisit(visit)
 	end
 end
 
-local function available(book)
+-- Browsers can miss damage until checkout. Staff only offer clean copies.
+local function available(book, browsing)
 	local source = book:GetAttribute("ShelfBookSource")
 	return book:IsA("BasePart") and book:GetAttribute("IsPlacedShelfBook") and not reservations[book]
-		and bookPrices[source] ~= nil
+		and not book:GetAttribute("CustomerHoldingBook")
+		and (browsing or not book:GetAttribute("Damaged")) and bookPrices[source] ~= nil
 end
 
 local function wantsBook(visit, book)
@@ -1037,7 +1057,7 @@ local function stockedShelves(visit, furniture)
 	for _, shelf in ipairs(furniture:GetChildren()) do
 		if shelf.Name ~= "Single Wooden Shelf" and shelf.Name ~= "Double Wooden Shelf" then continue end
 		for _, book in ipairs(shelf:GetChildren()) do
-			if not available(book) then continue end
+			if not available(book, true) then continue end
 			hasStock = true
 			if wantsBook(visit, book) then
 				table.insert(shelves, shelf)
@@ -1057,63 +1077,34 @@ end
 
 local function browse(visit, nav, furniture)
 	local shelves = {}
-	local origin = nav:position()
 	for _, shelf in ipairs(furniture:GetChildren()) do
 		if shelf.Name == "Single Wooden Shelf" or shelf.Name == "Double Wooden Shelf" then
 			table.insert(shelves, shelf)
 		end
 	end
-	table.sort(shelves, function(a, b)
-		return (a:GetPivot().Position - origin).Magnitude < (b:GetPivot().Position - origin).Magnitude
-	end)
+	-- Draw a different route per visit. Only successful stops count.
+	local goal = if visit.visitType == "Browser" then #shelves else math.random(2, 4)
+	local stops = 0
 	local last
-	for _, shelf in ipairs(shelves) do
+	for i = #shelves, 1, -1 do
 		if not nav.active() then return end
-		if nav:approachShelfFront(shelf) then
+		local index = math.random(i)
+		local shelf = shelves[index]
+		shelves[index] = shelves[i]
+		if shelf.Parent == furniture and nav:approachShelfFront(shelf) then
 			visit.assistant = Assistant.welcome(nav, addCustomerBubble)
 			local pivot = shelf:GetPivot()
 			task.wait(1.5)
 			if shelf.Parent == furniture and shelf:GetPivot() == pivot then
-				if last then return shelf end
+				stops += 1
 				last = shelf
-				if visit.visitType == "Browser" then continue end
-				for _, category in pairs(bookCategories) do
-					if table.find(visit.profile.categories, category) then return shelf end
-				end
+				if stops >= goal then return shelf end
+			else
+				last = nil
 			end
 		end
 	end
 	return last
-end
-
-local function hasRequestedStock(player, plot, furniture, source)
-	local function hasTool(container)
-		if not container then return false end
-		for _, tool in ipairs(container:GetChildren()) do
-			if tool:IsA("Tool") and tool:GetAttribute("IsBook") and tool:GetAttribute("BookSourcePart") == source
-				and tool:FindFirstChild("BookVisual") then return true end
-		end
-		return false
-	end
-	if hasTool(player.Character) or hasTool(player:FindFirstChildOfClass("Backpack")) then return true end
-	local function hasCopy(model)
-		for _, book in ipairs(model:GetChildren()) do
-			if book:GetAttribute("ShelfBookSource") == source and not book:GetAttribute("CustomerHoldingBook")
-				and not reservations[book] and (available(book) or book:GetAttribute("IsTableBook")
-					or book:GetAttribute("IsCartonBook") or book:GetAttribute("IsDeliveryCartonBook")) then
-				return true
-			end
-		end
-		return false
-	end
-	for _, model in ipairs(furniture:GetChildren()) do
-		if model:IsA("Model") and hasCopy(model) then return true end
-	end
-	for _, box in ipairs(plot:GetChildren()) do
-		if box:GetAttribute("IsDeliveryCarton") and box:GetAttribute("DeliveryReceived")
-			and box:GetAttribute("DeliveryOwnerUserId") == player.UserId and hasCopy(box) then return true end
-	end
-	return false
 end
 
 local function askAtCounter(visit, nav, furniture, source, title, failedGuide)
@@ -1123,97 +1114,116 @@ local function askAtCounter(visit, nav, furniture, source, title, failedGuide)
 	visit.rentalStatus = "Waiting for help"
 	local question = Assistant.availabilityQuestion(nav, title)
 	local deadline = os.clock() + 15
-	local function makePrompt(name, action, key, button, offset)
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.Name = name
-		prompt.ActionText = action
-		prompt.ObjectText = title
-		prompt.MaxActivationDistance = 8
-		prompt.HoldDuration = 0.3
-		prompt.KeyboardKeyCode = key
-		prompt.GamepadKeyCode = button
-		prompt.UIOffset = Vector2.new(0, offset)
-		prompt.Exclusivity = Enum.ProximityPromptExclusivity.OnePerButton
-		return prompt
+	local prompt = Accommodation.prompt(visit.player, title)
+	prompt.Name = "GiveRequestedBook"
+	visit.givePrompt = prompt
+
+	local function findCopy()
+		for _, shelf in ipairs(furniture:GetChildren()) do
+			if shelf.Name ~= "Single Wooden Shelf" and shelf.Name ~= "Double Wooden Shelf" then continue end
+			for _, copy in ipairs(shelf:GetChildren()) do
+				if available(copy) and copy:GetAttribute("ShelfBookSource") == source then return copy end
+			end
+		end
 	end
-	local prompt = makePrompt("GiveRequestedBook", "Give Book", Enum.KeyCode.E, Enum.KeyCode.ButtonX, 40)
-	local waitPrompt = makePrompt("WaitForBook", "Wait", Enum.KeyCode.F, Enum.KeyCode.ButtonY, -40)
-	local noStock = makePrompt("NoStockForBook", "No Stock", Enum.KeyCode.R, Enum.KeyCode.ButtonB, 120)
-	noStock.Enabled = false
-	visit.noStockPrompt = noStock
-	visit.givePrompt, visit.waitPrompt = prompt, waitPrompt
-	local function interactingCharacter(player)
+
+	local function refreshAction()
+		local stocked = Accommodation.findTool(visit.player, source) or findCopy()
+		prompt.ActionText = if stocked then "Assist" else "Sorry, No Stock"
+	end
+
+	local function updateTarget()
+		if Accommodation.findTool(visit.player, source) then
+			releaseRequest(visit)
+			Accommodation.point(visit, nav.root, title)
+			prompt.ActionText = "Assist"
+			prompt.Enabled = true
+			return
+		end
+		local book = visit.requestedBook
+		if book and book.Parent and book.Parent.Parent == furniture
+			and book:GetAttribute("ShelfBookSource") == source and book:GetAttribute("IsPlacedShelfBook") then
+			return
+		end
+		releaseRequest(visit)
+		local copy = findCopy()
+		if copy then
+			visit.requestedBook = copy
+			reservations[copy] = visit
+			prompt.Enabled = false
+			Accommodation.point(visit, copy, title)
+		else
+			Accommodation.clear(visit)
+			prompt.ActionText = "Sorry, No Stock"
+			prompt.Enabled = true
+		end
+	end
+
+	prompt.Triggered:Connect(function(player)
 		if player ~= visit.player or not valid() or visit.givePrompt ~= prompt
 			or #visit.items > 0 or os.clock() >= deadline then return end
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if root and (root.Position - nav.root.Position).Magnitude <= 8 then return character end
-	end
-	noStock.Triggered:Connect(function(player)
-		if not noStock.Enabled or not interactingCharacter(player) then return end
-		if hasRequestedStock(player, nav.plot, furniture, source) then
-			noStock.Enabled = false
+		if not root or (root.Position - nav.root.Position).Magnitude > 8 then return end
+		if player:FindFirstChild("AccommodationTarget") ~= visit.direction then return end
+		if not prompt.Enabled then return end
+		local tool = Accommodation.findTool(player, source)
+		if prompt.ActionText == "Sorry, No Stock" then
+			if tool or findCopy() then
+				prompt.ActionText = "Assist"
+				return
+			end
+			prompt.Enabled = false
+			deadline = os.clock()
+			addCustomerBubble(visit.character, "BookRequest", {"Thanks, I'll try again another time."})
 			return
 		end
-		deadline = os.clock()
-		addCustomerBubble(visit.character, "BookRequest", {"Thanks, I'll try again another time."})
-	end)
-	waitPrompt.Triggered:Connect(function(player)
-		if not waitPrompt.Enabled or not interactingCharacter(player) then return end
-		waitPrompt.Enabled = false
-		local rate = Lighting:GetAttribute("GameHoursPerSecond")
-		deadline += 0.5 / (if rate and rate > 0 then rate else 1 / 60)
-		addCustomerBubble(visit.character, "BookRequest", {"Sure, I can wait 30 more minutes."})
-	end)
-	prompt.Triggered:Connect(function(player)
-		local character = interactingCharacter(player)
-		if not character then return end
-		local tool = character:FindFirstChildOfClass("Tool")
-		if not tool or not tool:GetAttribute("IsBook") or tool:GetAttribute("BookSourcePart") ~= source
-			or not tool:FindFirstChild("BookVisual") then
-			addCustomerBubble(visit.character, "BookRequest", {"Please equip " .. title .. "."})
+		if not tool then
+			if not visit.direction then deadline = os.clock() + 90 end
+			updateTarget()
 			return
 		end
 		local assets = ReplicatedStorage:FindFirstChild("ShelfBookAssets")
 		local asset = assets and assets:FindFirstChild(source)
 		if not asset then return end
 		local book = asset:Clone()
+		book:SetAttribute("RentalCount", tool:GetAttribute("RentalCount"))
 		book:SetAttribute("ShelfBookSource", source)
 		local item = {book = book, prices = bookPrices[source], acquired = true,
 			givenTool = tool.Name, transparency = book.Transparency}
 		prompt.Enabled = false
-		waitPrompt.Enabled = false
+		Accommodation.clear(visit)
 		reservations[book] = visit
 		table.insert(visit.items, item)
-		BookCarry.detach(tool, character)
+		if tool.Parent == character then BookCarry.detach(tool, character) end
 		tool:Destroy()
 		holdBook(visit, item)
 		visit.character:SetAttribute("CustomerSatisfaction", "Happy")
 		addCustomerBubble(visit.character, "BookRequest", {"That's the one! Thank you!"})
 	end)
+	refreshAction()
+	local nextRefresh = os.clock() + 0.5
 	prompt.Parent = nav.root
-	waitPrompt.Parent = nav.root
-	noStock.Parent = nav.root
 	addCustomerBubble(visit.character, "BookRequest", {question})
-	local nextCheck = 0
 	local guide
 	while valid() and #visit.items == 0 and os.clock() < deadline do
-		-- Once the player promises to help, keep the customer at the counter.
-		if waitPrompt.Enabled then
+		if visit.direction then
+			updateTarget()
+		else
+			if os.clock() >= nextRefresh then
+				refreshAction()
+				nextRefresh = os.clock() + 0.5
+			end
+			prompt.Enabled = not visit.player:FindFirstChild("AccommodationTarget")
 			guide = Assistant.nearest(nav, failedGuide)
 			if guide then break end
 		end
-		if os.clock() >= nextCheck then
-			noStock.Enabled = not hasRequestedStock(visit.player, nav.plot, furniture, source)
-			nextCheck = os.clock() + 1
-		end
 		task.wait(0.1)
 	end
-	visit.noStockPrompt = nil
-	noStock:Destroy()
-	visit.givePrompt, visit.waitPrompt = nil, nil
+	Accommodation.clear(visit)
+	releaseRequest(visit)
+	visit.givePrompt = nil
 	prompt:Destroy()
-	waitPrompt:Destroy()
 	CheckoutLine.leave(visit)
 	if guide then return guide end
 	return if #visit.items > 0 then "given" else "soldOut"
@@ -1289,12 +1299,8 @@ local function chooseShelfTitle(books, eligible)
 end
 
 local function recommendBook(visit, nav, shelves)
-	-- Pop the nearest matching shelf first, then try the next closest if blocked.
-	local origin = nav:position()
-	table.sort(shelves, function(a, b)
-		return (a:GetPivot().Position - origin).Magnitude > (b:GetPivot().Position - origin).Magnitude
-	end)
-	local book = chooseShelfTitle(shelves[#shelves]:GetChildren(), function(candidate)
+	local shelf = shelves[math.random(#shelves)]
+	local book = chooseShelfTitle(shelf:GetChildren(), function(candidate)
 		return available(candidate) and wantsBook(visit, candidate)
 	end)
 	if not book then return end
@@ -1303,17 +1309,30 @@ local function recommendBook(visit, nav, shelves)
 	end
 end
 
+local function takeShelfCopy(visit, shelf, book)
+	local item = {
+		book = book, shelf = shelf, prices = bookPrices[book:GetAttribute("ShelfBookSource")],
+		transparency = book.Transparency, canQuery = book.CanQuery, acquired = true,
+		shelfLocalCFrame = shelf:GetPivot():ToObjectSpace(book.CFrame),
+	}
+	reservations[book] = visit
+	book:SetAttribute("CustomerHoldingBook", true)
+	book.Parent = nil
+	book.CanQuery = false
+	return item
+end
+
 local function collectBooks(visit, nav, furniture, shelves, count, requested, guided, browsed)
 	local rentedTitles = if visit.isRenter then {} else nil
 	local function selectable(book)
-		if not available(book) or not wantsBook(visit, book) then return false end
+		if not available(book, true) or not wantsBook(visit, book) then return false end
 		local source = book:GetAttribute("ShelfBookSource")
 		return not rentedTitles or not rentedTitles[bookNames[source] or source]
 	end
 	while #shelves > 0 and nav.active() do
 		local preferred = requested and table.find(shelves, requested.Parent)
 		if not preferred and browsed then preferred = table.find(shelves, browsed) end
-		local shelf = table.remove(shelves, preferred or (if visit.assistant then #shelves else math.random(#shelves)))
+		local shelf = table.remove(shelves, preferred or math.random(#shelves))
 		local alreadyHere = shelf == browsed or (guided and requested and requested.Parent == shelf)
 		browsed = nil
 		if rentedTitles and #visit.items > 0 then
@@ -1338,21 +1357,12 @@ local function collectBooks(visit, nav, furniture, shelves, count, requested, gu
 			if not selectable(book) then continue end
 			local source = book:GetAttribute("ShelfBookSource")
 			if rentedTitles then rentedTitles[bookNames[source] or source] = true end
-			local item = {
-				book = book, shelf = shelf, prices = bookPrices[source],
-				transparency = book.Transparency, canQuery = book.CanQuery,
-				shelfLocalCFrame = shelf:GetPivot():ToObjectSpace(book.CFrame),
-			}
+			local item = takeShelfCopy(visit, shelf, book)
 			table.insert(visit.items, item)
-			reservations[book] = visit
-			book:SetAttribute("CustomerHoldingBook", true)
 			if #visit.items == 1 then holdBook(visit, item) end
-			item.acquired = true
 			if visit.tutorial and #visit.items == 1 then
 				visit.player:SetAttribute("TutorialCustomerHasBook", true)
 			end
-			book.Parent = nil
-			book.CanQuery = false
 			if #visit.items == count then return end
 		end
 	end
@@ -1374,6 +1384,213 @@ local function returnBooks(visit, nav)
 	end
 end
 
+-- Prefer a different shelf, then the least-used copy. Only recommend titles
+-- matching this visitor's interests and absent from the rest of their order.
+local function replacementFor(visit, furniture, original)
+	local source = original.book:GetAttribute("ShelfBookSource")
+	local selected = {}
+	for _, item in ipairs(visit.items) do
+		selected[item.book:GetAttribute("ShelfBookSource")] = true
+	end
+	local best, rank, wear = nil, math.huge, math.huge
+	for _, shelf in ipairs(furniture:GetChildren()) do
+		if shelf.Name ~= "Single Wooden Shelf" and shelf.Name ~= "Double Wooden Shelf" then continue end
+		for _, copy in ipairs(shelf:GetChildren()) do
+			if not available(copy) then continue end
+			local title = copy:GetAttribute("ShelfBookSource")
+			local priority
+			if title == source then
+				priority = if shelf == original.shelf then 2 else 1
+			elseif not selected[title] and wantsBook(visit, copy) then
+				priority = if bookCategories[title] == bookCategories[source] then 3 else 4
+			else
+				continue
+			end
+			local count = copy:GetAttribute("RentalCount") or 0
+			if priority < rank or (priority == rank and count < wear) then
+				best, rank, wear = copy, priority, count
+			end
+		end
+	end
+	return best, rank > 2
+end
+
+local function deliverCopy(visit, nav, top, index, copy, validCounter)
+	local shelf = copy.Parent
+	local request = {}
+	local deadline = os.clock() + 40
+	local function current()
+		return not request.cancelled and os.clock() < deadline and not visit.released and validCounter()
+	end
+	-- After pickup, ordinary visit cleanup restores the replacement if the
+	-- worker cannot get back to the counter.
+	request.fetch = function(worker)
+		if not current() or not worker:approachShelfFront(shelf) then return false end
+		if not current() or not worker.active() or copy.Parent ~= shelf or reservations[copy] ~= visit
+			or copy:GetAttribute("Damaged") or shelf.Parent ~= top.Parent.Parent then return false end
+		copy:SetAttribute("ReplacementReserved", nil)
+		visit.items[index] = takeShelfCopy(visit, shelf, copy)
+		visit.requestedBook = nil
+		local tool = BookCarry.makeTool(copy, "ReplacementBook")
+		local ok, delivered = pcall(function()
+			tool.Parent = worker.character
+			BookCarry.attach(tool, worker.character)
+			local goals = {}
+			local cashier = worker.character:GetAttribute("StaffRole") == "Cashier"
+			for _, x in ipairs({0, -1.5, 1.5}) do
+				local point = top.CFrame * Vector3.new(x, 0, -top.Size.Z / 2 - 1)
+				table.insert(goals, Vector3.new(point.X, worker.y, point.Z))
+			end
+			if not cashier then
+				for _, sign in ipairs({-1, 1}) do
+					local side = top.CFrame * Vector3.new(sign * (top.Size.X / 2 + 1), 0, 0)
+					table.insert(goals, Vector3.new(side.X, worker.y, side.Z))
+				end
+			end
+			if not worker:walk(worker:floors(), goals) or not current() or not worker.active() then return false end
+			worker:face(top.Position)
+			addCustomerBubble(worker.character, "BookRequest", {"Here you go. I've checked this copy."})
+			task.wait(0.6)
+			return current() and worker.active()
+		end)
+		BookCarry.detach(tool, worker.character)
+		tool:Destroy()
+		if not ok then warn("Book handoff failed", delivered) end
+		return ok and delivered
+	end
+	if Assistant.requestDelivery(nav, request) then
+		while not request.done and current() do task.wait(0.1) end
+	end
+	-- A failed assistant route leaves the same reservation for the cashier.
+	if current() and visit.requestedBook == copy and copy.Parent == shelf then
+		request.done = false
+		if Cashier.requestDelivery(top, request) then
+			while not request.done and current() do task.wait(0.1) end
+		end
+	end
+	request.cancelled = true
+	releaseRequest(visit)
+	return request.delivered and validCounter()
+end
+
+local counterWearChance = 0.05
+local recommendationAcceptance = 0.65
+
+-- Count arrivals at a staffed counter, not spawns that may never get there.
+-- Claim each role separately so a rejoin between the two orders is safe.
+local checkoutTests = {}
+local function claimDamageTest(visit, top, validCounter)
+	if visit.tutorial or string.lower(visit.player.Name) ~= "rhyzeeel" then return false end
+	local role = visit.visitType
+	if (role ~= "Buyer" and role ~= "Renter") or checkoutTests[role] then return false end
+	if not Cashier.atCounter(top) or not visit.items[1].shelf then return false end
+	checkoutTests[role] = true
+	local key = tostring(visit.player.UserId) .. "_DamageCheckout_v1_" .. role
+	local token = game:GetService("HttpService"):GenerateGUID(false)
+	local ok, result = pcall(function()
+		return DataStoreService:GetDataStore("BookstoreCheckoutTests"):UpdateAsync(key, function(previous)
+			if previous then return nil end
+			return token
+		end)
+	end)
+	if not ok then
+		warn("Could not save one-time damage checkout test", role, result)
+		task.delay(30, function() checkoutTests[role] = nil end)
+		return false
+	end
+	if result ~= token or not validCounter() then return false end
+	print("One-time damaged book checkout for rhyzeeel:", role)
+	return true
+end
+
+local function inspectOrder(visit, nav, furniture, top, validCounter, firstInspection)
+	local testing = firstInspection and claimDamageTest(visit, top, validCounter)
+	if not validCounter() then return false end
+	if testing then
+		-- Show a real damaged copy first if the customer picked up several books.
+		for index, item in ipairs(visit.items) do
+			if not item.book:GetAttribute("Damaged") then continue end
+			if index ~= 1 then
+				visit.items[1], visit.items[index] = item, visit.items[1]
+				holdBook(visit, item)
+			end
+			break
+		end
+		local visual = visit.carried and visit.carried:FindFirstChild("BookVisual")
+		if visual then TableBooks.markDamaged(visual) end
+		addCustomerBubble(visit.character, "BookRequest", {
+			if visit.isRenter then "Can I rent this one? The pages look torn."
+				else "I'd like to buy this, but the pages look torn.",
+		})
+		task.wait(1.5)
+		if not validCounter() then return false end
+	end
+	for index, item in ipairs(visit.items) do
+		local book = item.book
+		local cashier = Cashier.atCounter(top)
+		local simulated = testing and index == 1 and not book:GetAttribute("Damaged")
+		-- Previously rented copies can have wear first noticed at the register.
+		if not simulated and firstInspection and cashier and not visit.tutorial and (book:GetAttribute("RentalCount") or 0) >= damageStartsAt
+			and math.random() < counterWearChance then
+			book:SetAttribute("Damaged", true)
+		end
+		if simulated then
+			-- Only the held display is damaged. Return the healthy stock copy
+			-- before looking for a replacement, even if it is the last one.
+			restoreItem(visit, item)
+			if not validCounter() then return false end
+		elseif book:GetAttribute("Damaged") then
+			local source = book:GetAttribute("ShelfBookSource")
+			book.Transparency = item.transparency
+			TableBooks.place(top.Parent, book, source, TableBooks.stackFrame(top, -Vector3.xAxis), 0.04)
+			reservations[book] = nil
+			visit.shelfNeedsSave = true
+		else
+			continue
+		end
+		local copy, alternative = replacementFor(visit, furniture, item)
+		if index == 1 and visit.carried then
+			BookCarry.detach(visit.carried, visit.character)
+			visit.carried:Destroy()
+			visit.carried = nil
+		end
+		local speaker = cashier or visit.character
+		if not copy then
+			addCustomerBubble(speaker, "BookRequest", {if cashier then "Sorry, that's our last copy and it's damaged."
+				else "This copy is damaged. I'll come back another day."})
+			task.wait(2)
+			return false
+		end
+		-- Hold the proposed title through the conversation and the walk.
+		visit.requestedBook = copy
+		reservations[copy] = visit
+		copy:SetAttribute("ReplacementReserved", true)
+		if alternative then
+			local title = bookNames[copy:GetAttribute("ShelfBookSource")]
+			addCustomerBubble(speaker, "BookRequest", {if cashier then "No other copies left. How about " .. title .. "?"
+				else "This one's damaged. Is " .. title .. " available?"})
+			task.wait(2)
+			if not validCounter() then return false end
+			local accepted = math.random() < recommendationAcceptance
+			addCustomerBubble(visit.character, "BookRequest", {if accepted then "Sure, I'll try it!" else "No thanks. I'll come back later."})
+			if not accepted then task.wait(1.5) return false end
+		else
+			addCustomerBubble(speaker, "BookRequest", {if cashier then "This copy is damaged. Let me get another one."
+				else "Could I get another copy? This one's damaged."})
+		end
+		if not validCounter() or not copy.Parent or reservations[copy] ~= visit
+			or not deliverCopy(visit, nav, top, index, copy, validCounter) then
+			if nav.active() then
+				addCustomerBubble(visit.character, "BookRequest", {"I'll try again another day."})
+				task.wait(1.5)
+			end
+			return false
+		end
+		if index == 1 then holdBook(visit, visit.items[index]) end
+	end
+	return true
+end
+
 local function shop(visit, nav)
 	local staffed = not visit.tutorial and Assistant.nearest(nav)
 	local deadline = os.clock() + (if staffed then assistantPatience else 0)
@@ -1390,7 +1607,20 @@ local function shop(visit, nav)
 		browse(visit, nav, furniture)
 		return
 	end
-	while not CheckoutLine.available(furniture) and os.clock() < deadline and nav.active() do
+	-- Spend any wait for a counter or seat browsing inside the shop.
+	-- Do this at most once, even when both resources are occupied.
+	local browsed, startedBrowsing
+	local function browseOnce()
+		if visit.tutorial or startedBrowsing or not nav.active() then return end
+		startedBrowsing = true
+		visit.rentalStatus = "Browsing"
+		browsed = browse(visit, nav, furniture)
+	end
+	if staffed and furniture:FindFirstChild("Checkout Counter") and not CheckoutLine.available(furniture) then
+		browseOnce()
+	end
+	while furniture:FindFirstChild("Checkout Counter") and not CheckoutLine.available(furniture)
+		and os.clock() < deadline and nav.active() do
 		task.wait(0.5)
 	end
 	if not nav.active() then return end
@@ -1400,12 +1630,17 @@ local function shop(visit, nav)
 	end
 	local chair
 	if visit.isRenter then
-		local reason
-		chair, reason = reserveSeat(visit, furniture)
-		while not chair and os.clock() < deadline and nav.active() do
+		local reason, canWait
+		chair, reason, canWait = reserveSeat(visit, furniture)
+		if not chair and canWait and staffed and not startedBrowsing then
+			browseOnce()
+			if not nav.active() then return end
+			chair, reason, canWait = reserveSeat(visit, furniture)
+		end
+		while not chair and canWait and os.clock() < deadline and nav.active() do
 			task.wait(0.5)
 			if not nav.active() then return end
-			chair, reason = reserveSeat(visit, furniture)
+			chair, reason, canWait = reserveSeat(visit, furniture)
 		end
 		if not nav.active() then return end
 		if not chair then
@@ -1414,12 +1649,8 @@ local function shop(visit, nav)
 		end
 	end
 
-	local browsed
-	if not visit.tutorial then
-		visit.rentalStatus = "Browsing"
-		browsed = browse(visit, nav, furniture)
-		if not nav.active() then return end
-	end
+	browseOnce()
+	if not nav.active() then return end
 	local guided = askAssistant(visit, nav, furniture)
 	if guided ~= nil then browsed = nil end
 	local requested = visit.requestedBook
@@ -1459,20 +1690,38 @@ local function shop(visit, nav)
 	if not nav.active() or not counter or counter.Parent ~= furniture then return end
 
 	local player = visit.player
-	local function validOrder()
+	local function validCounter()
 		if not nav.active() or furniture.Parent ~= nav.plot or counter.Parent ~= furniture
 			or not visit.checkoutLine or counterTop.CFrame ~= visit.checkoutLine.frame
 			or counterTop.Parent ~= counter then return false end
 		if chair and (chair.Parent ~= furniture or not visit.seat.Parent
 			or findSeatTable(chair, furniture) ~= visit.readingTable or TableBooks.hasBooksAtSeat(visit.readingTable, visit.seat)
 			or visit.seat.Disabled or visit.seat.Occupant) then return false end
+		return true
+	end
+	local function validOrder()
+		if not validCounter() then return false end
 		for _, item in ipairs(visit.items) do
-			if reservations[item.book] ~= visit or not item.acquired
+			if item.book:GetAttribute("Damaged") or reservations[item.book] ~= visit or not item.acquired
 				or (not item.givenTool and item.shelf.Parent ~= furniture) then return false end
 		end
 		return true
 	end
-	local total = Checkout.waitForPrint(visit, visit.isRenter, counterTop, validOrder)
+	local total
+	local firstInspection = true
+	while validCounter() do
+		if not inspectOrder(visit, nav, furniture, counterTop, validCounter, firstInspection) or not validOrder() then return end
+		total = Checkout.waitForPrint(visit, visit.isRenter, counterTop, validOrder)
+		if total then break end
+		-- A newly flagged copy invalidates the printed prices. Rebuild only
+		-- that order, without another random wear check or retrying cancellations.
+		local flagged = false
+		for _, item in ipairs(visit.items) do
+			if item.book:GetAttribute("Damaged") then flagged = true break end
+		end
+		if not flagged then return end
+		firstInspection = false
+	end
 	if not total then return end
 	if visit.isRenter then
 		local top = visit.readingTable:FindFirstChild("TableTop")
@@ -1566,6 +1815,14 @@ local function runVisit(visit, session, plot)
 	end
 end
 
+-- Forced emptying and normal departure can finish the same visit.
+local function finishVisit(session, visit)
+	if not session.visits[visit] then return end
+	session.visits[visit] = nil
+	local plot = visit.countedPlot
+	plot:SetAttribute("ActiveCustomerVisits", math.max(0, (plot:GetAttribute("ActiveCustomerVisits") or 0) - 1))
+end
+
 local function startVisit(player, session, tutorial)
 	local plot = getOwnedPlot(player)
 	if not plot or not plot.Parent:GetAttribute("Land1Ready") then return end
@@ -1587,6 +1844,8 @@ local function startVisit(player, session, tutorial)
 		rentalStatus = "Preparing",
 	}
 	session.visits[visit] = true
+	visit.countedPlot = plot
+	plot:SetAttribute("ActiveCustomerVisits", (plot:GetAttribute("ActiveCustomerVisits") or 0) + 1)
 	task.spawn(function()
 		local ok, err = pcall(runVisit, visit, session, plot)
 		local cleanupOk, cleanupError = pcall(releaseVisit, visit)
@@ -1596,7 +1855,7 @@ local function startVisit(player, session, tutorial)
 		if visit.character then
 			visit.character:Destroy()
 		end
-		session.visits[visit] = nil
+		finishVisit(session, visit)
 		if not ok then warn("Customer visit failed for " .. player.Name .. ":", err) end
 	end)
 end
@@ -1632,6 +1891,7 @@ stopSession = function(player, finalPlotSave, emptyShop)
 			visit.character:Destroy()
 		end
 		local cleanupOk, cleanupError = pcall(releaseVisit, visit)
+		finishVisit(session, visit)
 		if not cleanupOk then
 			warn("Customer cleanup failed for " .. player.Name .. ":", cleanupError)
 		end
@@ -1693,7 +1953,7 @@ end
 
 local function trackPlayer(player)
 	player:GetAttributeChangedSignal("CleaningTutorialStage"):Connect(function()
-		updateSession(player)
+		applyShopStatus(player)
 	end)
 	player:GetAttributeChangedSignal("ClaimedPlot"):Connect(function()
 		applyShopStatus(player)

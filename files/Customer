@@ -165,3 +165,13 @@ This applies to every whole 1 day. Customer can also ask assistant/players to an
 
 - Customers with concerns = 40%
 - Normal customer = 60%
+
+Customer Accomodation
+* for the interaction of a player to the customer can you just make it easier by:
+- interaction will only be "Accomodate"
+- the player should follow arrow going to the shelf where the specific book request by the customer is there
+- tap the shelf, handle the books
+- then return to the customer and tap
+
+- damaged books should not be also sold. when cashier encountered that customer wants to rent/buy damaged book, cashier will replace it to a new fresh copy from the other shelf. assistant can also assist or bring a new book to both customers and cashier in the counter. if no more copy of books that the customer wants cashier will talk to the customer about it to try to recommend other book because the same copy isn't available or maybe the customer will leave.
+

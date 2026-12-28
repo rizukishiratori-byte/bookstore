@@ -2,9 +2,37 @@ local Stocker = require(script.Parent:WaitForChild("Stocker"))
 local Assistant = {}
 local idle = {}
 
+-- A delivery runs on the worker's own movement loop, never on the customer's.
+function Assistant.runDelivery(nav, job)
+	if job.cancelled then return end
+	nav.character:SetAttribute("FetchingReplacement", true)
+	local ok, delivered = pcall(job.fetch, nav)
+	nav.character:SetAttribute("FetchingReplacement", nil)
+	if not ok then warn("Replacement delivery failed", delivered) end
+	job.delivered = ok and delivered == true
+	job.done = true
+end
+
+function Assistant.requestDelivery(customer, request)
+	local best, distance = nil, math.huge
+	for nav, job in pairs(idle) do
+		if nav.plot ~= customer.plot or not job.untilTime or not nav.active()
+			or nav.character:GetAttribute("StaffRole") ~= "Assistant"
+			or nav.character:FindFirstChild("StockerReturns") then continue end
+		local gap = (nav:position() - customer:position()).Magnitude
+		if gap < distance then best, distance = nav, gap end
+	end
+	if not best then return false end
+	local job = idle[best]
+	idle[best] = nil
+	job.delivery = request
+	job.claimed = true
+	return true
+end
+
 -- Only the staff task drives the escort route. The customer waits for it to
 -- stop moving before choosing a meeting point.
-local function serveCustomer(nav, job)
+local function escortCustomer(nav, job)
 	job.ready = true
 	while nav.active() and not job.route and not job.done do task.wait(0.1) end
 	if job.done or not nav.active() then return end
@@ -26,12 +54,36 @@ local function serveCustomer(nav, job)
 	return true
 end
 
+-- Cashiers can accept the same book requests between sales. Claiming one
+-- releases the register immediately, before either character starts moving.
+local function serveCustomer(nav, job)
+	nav.character:SetAttribute("HelpingCustomer", true)
+	escortCustomer(nav, job)
+	nav.character:SetAttribute("HelpingCustomer", nil)
+end
+
+function Assistant.offerHelp(nav, seconds, canHelp, onClaim)
+	local job = {untilTime = os.clock() + seconds, canHelp = canHelp, onClaim = onClaim}
+	idle[nav] = job
+	while nav.active() and not job.claimed and os.clock() < job.untilTime do task.wait(0.1) end
+	idle[nav] = nil
+	if job.claimed then
+		serveCustomer(nav, job)
+		return true
+	end
+	return false
+end
+
 function Assistant.work(nav, home, player)
 	local job = {}
 	local function checkRequests()
 		if not job.claimed then return false end
 		nav.pauseForCustomer = nil
-		serveCustomer(nav, job)
+		if job.delivery then
+			Assistant.runDelivery(nav, job.delivery)
+		else
+			serveCustomer(nav, job)
+		end
 		job = {checkRequests = checkRequests}
 		idle[nav] = job
 		return true
@@ -45,11 +97,19 @@ function Assistant.work(nav, home, player)
 	job.checkRequests = checkRequests
 	idle[nav] = job
 	while nav.active() do
-		if nav:walk(nav:floors(), {home}) and nav.active() then
+		local returnsFirst = nav.character:GetAttribute("WorkPriority") == "Returning Books"
+		if returnsFirst then
+			-- Keep this trip uninterrupted. Offer help when no returns can be shelved.
+			idle[nav] = nil
+			if Stocker.returnBooks(nav, player) then continue end
+			if not nav.active() then break end
+			idle[nav] = job
+		end
+		if nav:walkToWorkSpot(home) and nav.active() then
 			nav:face(nav:position() - Vector3.xAxis * nav.plot:GetAttribute("PlotXSign"))
 		end
 		if waitForCustomer(2) then continue end
-		if nav.active() then
+		if not returnsFirst and nav.active() then
 			Stocker.returnBooks(nav, player, Stocker.capacity, waitForCustomer)
 			checkRequests()
 		end
@@ -148,11 +208,15 @@ local function escort(customer, guide, job, title, findBook, bubble)
 end
 
 function Assistant.nearest(customer, excluded)
-	local guide, distance = nil, math.huge
-	for nav in pairs(idle) do
+	local guide, distance, preferred = nil, math.huge, false
+	for nav, job in pairs(idle) do
 		if nav == excluded or nav.plot ~= customer.plot or not nav.active() then continue end
+		if job.canHelp and not job.canHelp() then continue end
+		local primary = nav.character:GetAttribute("WorkPriority") == "Assisting Customer"
 		local gap = (nav:position() - customer:position()).Magnitude
-		if gap < distance then guide, distance = nav, gap end
+		if (primary and not preferred) or (primary == preferred and gap < distance) then
+			guide, distance, preferred = nav, gap, primary
+		end
 	end
 	return guide
 end
@@ -167,7 +231,8 @@ function Assistant.welcome(customer, bubble)
 end
 
 function Assistant.recommend(customer, guide, title, bubble)
-	if not idle[guide] or not idle[guide].untilTime or not closeEnough(customer, guide) then return false end
+	local job = idle[guide]
+	if not job or not job.untilTime or (job.canHelp and not job.canHelp()) or not closeEnough(customer, guide) then return false end
 	idle[guide].untilTime = os.clock() + 2
 	bubble(guide.character, "BookDirections", {"I recommend " .. title .. "."})
 	return true
@@ -176,10 +241,17 @@ end
 function Assistant.guide(customer, guide, title, findBook, bubble)
 	local job = idle[guide]
 	if not job or guide.plot ~= customer.plot or not guide.active() then return false end
+	if job.canHelp and not job.canHelp() then return false end
 	idle[guide] = nil
+	if job.onClaim then job.onClaim() end
 	job.claimed = true
 	guide.pauseForCustomer = job.checkRequests
-	while not job.ready and customer.active() and guide.active() do task.wait(0.05) end
+	-- A guide can be finishing another movement or waiting for a door.
+	-- Let the customer use the normal fallback if the guide cannot respond.
+	local readyDeadline = os.clock() + 2
+	while not job.ready and customer.active() and guide.active() and os.clock() < readyDeadline do
+		task.wait(0.05)
+	end
 	if not job.ready then
 		job.done = true
 		return false

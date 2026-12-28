@@ -1,3 +1,4 @@
+local Accommodation = require(script.Parent:WaitForChild("Accommodation"))
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -15,7 +16,7 @@ local bookDefinitions = {
 	{
 		ModelName = "Japanese Periodicals Magazine",
 		PartName = "MagazineCover",
-		ToolName = "Japan Life — Weekly Magazine",
+		ToolName = "Japan Life â€” Weekly Magazine",
 	},
 	{
 		ModelName = "Japanese Periodicals Newspaper",
@@ -43,6 +44,11 @@ local bookDefinitions = {
 		ToolName = "Gourmet Nippon",
 	},
 }
+
+local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
+for _, title in ipairs(BookCarry.AgeSpecificBooks or {}) do
+	table.insert(bookDefinitions, {ModelName = title.Name, PartName = title.Source, ToolName = title.Name})
+end
 
 local lastPickupAt = {}
 
@@ -89,7 +95,6 @@ local function canPlayerTakeBook(player, displayPart, maximumDistance)
 	return character, backpack
 end
 
-local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
 
 local function updateCharacterBookDisplay(character)
 	for _, child in ipairs(character:GetChildren()) do
@@ -122,6 +127,9 @@ local shelfToolNamesBySource = {
 	JourneyJapan = bookDefinitions[5].ToolName,
 	GourmetNippon = bookDefinitions[6].ToolName,
 }
+for _, title in ipairs(BookCarry.AgeSpecificBooks or {}) do
+	shelfToolNamesBySource[title.Source] = title.Name
+end
 local shelfSourcesByDesignIndex = {
 	"MagazineCover",
 	"Newspaper",
@@ -154,8 +162,63 @@ local function playerCanEditShelfPlot(player, shelf)
 	return nil
 end
 
+local function pickupShelfBook(player, shelf, book, distance)
+	if book.Parent ~= shelf or (not book:GetAttribute("IsPlacedShelfBook") and not book:GetAttribute("IsTableBook"))
+		or book:GetAttribute("CustomerHoldingBook") or book:GetAttribute("ReplacementReserved") then
+		return
+	end
+	local character, backpack = canPlayerTakeBook(player, book, distance)
+	if not character or not backpack then
+		return
+	end
+	local plot = playerCanEditShelfPlot(player, shelf)
+	if not plot then
+		return
+	end
+	local now = os.clock()
+	if now - (lastPickupAt[player.UserId] or 0) < 0.5 then
+		return
+	end
+	local sourceName = book:GetAttribute("ShelfBookSource")
+	local toolName = shelfToolNamesBySource[sourceName]
+	if not toolName then
+		return
+	end
+	lastPickupAt[player.UserId] = now
+	local ok, tool = pcall(BookCarry.makeTool, book, toolName)
+	if not ok then
+		warn("Could not create shelf book tool for " .. player.Name .. ":", tool)
+		return
+	end
+	tool:SetAttribute("BookSourcePart", sourceName)
+	tool.Parent = backpack
+	book:Destroy()
+	if tool:GetAttribute("Damaged") then
+		noticeRemote:FireClient(player, "DamagedBook")
+	else
+		bookInteractionSoundEvent:FireClient(player)
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid:EquipTool(tool)
+	end
+	if plot.Parent == Workspace:FindFirstChild("LandLayout") then
+		task.spawn(function()
+			local saveFunction = ReplicatedStorage:WaitForChild("SavePlotBuildForShelfEdit", 30)
+			if saveFunction and saveFunction:IsA("BindableFunction") then
+				local saveOk, saveResult = pcall(saveFunction.Invoke, saveFunction, player, plot)
+				if not saveOk or saveResult ~= true then
+					warn("Could not save shelf book pickup for " .. player.Name .. ":", saveResult)
+				end
+			end
+		end)
+	end
+end
+Accommodation.pickup = pickupShelfBook
+
 local function bindPlacedShelfBook(book)
-	if not book:IsA("BasePart") then
+	if not book:IsA("BasePart") or book.Name == "CleanupReservation"
+		or (book:GetAttribute("IsTableBook") and book:GetAttribute("CustomerHoldingBook")) then
 		return
 	end
 	if not book:GetAttribute("IsTableBook") and book:GetAttribute("IsPlacedShelfBook") ~= true then
@@ -185,51 +248,8 @@ local function bindPlacedShelfBook(book)
 	book.CanQuery = true
 	clickDetector.Parent = book
 	clickDetector.MouseClick:Connect(function(player)
-		if book.Parent ~= shelf or (not book:GetAttribute("IsPlacedShelfBook") and not book:GetAttribute("IsTableBook"))
-			or book:GetAttribute("CustomerHoldingBook") then
-			return
-		end
-		local character, backpack = canPlayerTakeBook(player, book, pickupDistance)
-		if not character or not backpack then
-			return
-		end
-		local plot = playerCanEditShelfPlot(player, shelf)
-		if not plot then
-			return
-		end
-		local now = os.clock()
-		if now - (lastPickupAt[player.UserId] or 0) < 0.5 then
-			return
-		end
-		local sourceName = book:GetAttribute("ShelfBookSource")
-		local toolName = shelfToolNamesBySource[sourceName]
-		if not toolName then
-			return
-		end
-		lastPickupAt[player.UserId] = now
-		local ok, tool = pcall(BookCarry.makeTool, book, toolName)
-		if not ok then
-			warn("Could not create shelf book tool for " .. player.Name .. ":", tool)
-			return
-		end
-		tool:SetAttribute("BookSourcePart", sourceName)
-		tool.Parent = backpack
-		book:Destroy()
-		bookInteractionSoundEvent:FireClient(player)
-		local humanoid = character:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			humanoid:EquipTool(tool)
-		end
-		if plot.Parent == Workspace:FindFirstChild("LandLayout") then
-			task.spawn(function()
-				local saveFunction = ReplicatedStorage:WaitForChild("SavePlotBuildForShelfEdit", 30)
-				if saveFunction and saveFunction:IsA("BindableFunction") then
-					local saveOk, saveResult = pcall(saveFunction.Invoke, saveFunction, player, plot)
-					if not saveOk or saveResult ~= true then
-						warn("Could not save shelf book pickup for " .. player.Name .. ":", saveResult)
-					end
-				end
-			end)
+		if book:GetAttribute("Damaged") or not Accommodation.take(player, shelf) then
+			pickupShelfBook(player, shelf, book, pickupDistance)
 		end
 	end)
 end

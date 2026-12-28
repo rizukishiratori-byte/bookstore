@@ -5,6 +5,7 @@ local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local DataStoreService = game:GetService("DataStoreService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local BookPrint = require(ReplicatedStorage:WaitForChild("BookPrint"))
 local HttpService = game:GetService("HttpService")
 local cleanedStarterItemsStore = DataStoreService:GetDataStore("Land1CleanedStarterItems_v1")
 local plotBuildStore = DataStoreService:GetDataStore("Land1PlacedFurniture_v1")
@@ -447,8 +448,9 @@ magazineCover.Position = bookProductsFloor.Position + Vector3.new(
 	bookProductsFloor.Size.Y / 2 + magazineCover.Size.Y / 2,
 	-27
 )
-magazineCover.Color = Color3.fromRGB(248, 245, 237)
-magazineCover.Material = Enum.Material.SmoothPlastic
+local paperColor = Color3.fromRGB(223, 216, 202)
+magazineCover.Color = paperColor
+magazineCover.Material = Enum.Material.Fabric
 magazineCover.Parent = periodicalsMagazine
 
 local function createMagazineCoverFace(face, isBack)
@@ -663,8 +665,8 @@ newspaper.Position = bookProductsFloor.Position + Vector3.new(
 	bookProductsFloor.Size.Y / 2 + newspaper.Size.Y / 2,
 	-25
 )
-newspaper.Color = Color3.fromRGB(245, 243, 236)
-newspaper.Material = Enum.Material.SmoothPlastic
+newspaper.Color = paperColor
+newspaper.Material = Enum.Material.Fabric
 newspaper.Parent = periodicalsNewspaper
 
 local function createNewspaperFace(face, isBack)
@@ -1397,7 +1399,40 @@ addProductFloatingLabel(gourmetNippon, "GourmetNipponFloatingLabel", "Gourmet Ni
 addBookSpineDesign(gourmetNippon, "グ\nル\nメ\n日\n本", Color3.fromRGB(7, 51, 116),
 	Color3.fromRGB(246, 175, 46), Color3.fromRGB(255, 250, 242))
 
-local function addBookPaperEdgeLines(bookPart, face, lineCount)
+-- Shade across the book's thickness with two broad seams for small canvases.
+local paperBands = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+	ColorSequenceKeypoint.new(0.29, Color3.fromRGB(163, 156, 145)),
+	ColorSequenceKeypoint.new(0.38, Color3.new(1, 1, 1)),
+	ColorSequenceKeypoint.new(0.66, Color3.fromRGB(175, 169, 158)),
+	ColorSequenceKeypoint.new(0.75, Color3.new(1, 1, 1)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(228, 223, 213)),
+})
+
+-- Build once per title. Both ends share the spine trim and recessed paper shading.
+local function pageBlock(book)
+	local spine = book:FindFirstChild("BookRightSpine")
+	local design = spine and spine:FindFirstChild("SpineDesign")
+	local trim = if design then design.BackgroundColor3 else book.Color
+	local ivory = Color3.fromRGB(255, 249, 231)
+	local shadow = Color3.fromRGB(171, 149, 120)
+	return ColorSequence.new({
+		ColorSequenceKeypoint.new(0, trim),
+		ColorSequenceKeypoint.new(0.07, trim),
+		ColorSequenceKeypoint.new(0.09, shadow),
+		ColorSequenceKeypoint.new(0.16, ivory),
+		ColorSequenceKeypoint.new(0.35, book.Color),
+		ColorSequenceKeypoint.new(0.38, ivory),
+		ColorSequenceKeypoint.new(0.62, book.Color),
+		ColorSequenceKeypoint.new(0.65, ivory),
+		ColorSequenceKeypoint.new(0.84, ivory),
+		ColorSequenceKeypoint.new(0.91, shadow),
+		ColorSequenceKeypoint.new(0.93, trim),
+		ColorSequenceKeypoint.new(1, trim),
+	})
+end
+
+local function addBookPaperEdge(bookPart, face, colors)
 	local edgeGui = Instance.new("SurfaceGui")
 	edgeGui.Name = "BookPaperEdge" .. face.Name
 	edgeGui.Face = face
@@ -1409,29 +1444,99 @@ local function addBookPaperEdgeLines(bookPart, face, lineCount)
 	local paper = Instance.new("Frame")
 	paper.Name = "PaperEdge"
 	paper.Size = UDim2.fromScale(1, 1)
-	paper.BackgroundColor3 = bookPart.Color
+	paper.BackgroundColor3 = if face == Enum.NormalId.Right then bookPart.Color else Color3.new(1, 1, 1)
 	paper.BorderSizePixel = 0
 	paper.Parent = edgeGui
 
-	for index = 1, lineCount do
-		local line = Instance.new("Frame")
-		line.Name = "PageLine" .. index
-		line.Position = UDim2.new(index / (lineCount + 1), 0, 0, 1)
-		line.Size = UDim2.new(0, 1, 1, -2)
-		line.BackgroundColor3 = if index % 3 == 0
-			then Color3.fromRGB(189, 184, 174)
-			else Color3.fromRGB(216, 211, 201)
-		line.BorderSizePixel = 0
-		line.Parent = paper
-	end
+	local bands = Instance.new("UIGradient")
+	bands.Color = colors
+	bands.Rotation = if face == Enum.NormalId.Right then 0 else 90
+	bands.Parent = paper
+end
+
+local function addBookPaperEdges(book)
+	local ends = pageBlock(book)
+	addBookPaperEdge(book, Enum.NormalId.Right, paperBands)
+	addBookPaperEdge(book, Enum.NormalId.Top, ends)
+	addBookPaperEdge(book, Enum.NormalId.Bottom, ends)
 end
 
 for _, bookPart in ipairs({magazineCover, newspaper, tokyoTimesNewspaper, mainichiNewspaper, journeyJapan, gourmetNippon}) do
 	if bookPart and bookPart:IsA("BasePart") then
-		addBookPaperEdgeLines(bookPart, Enum.NormalId.Right, 3)
-		addBookPaperEdgeLines(bookPart, Enum.NormalId.Top, 20)
-		addBookPaperEdgeLines(bookPart, Enum.NormalId.Bottom, 20)
+		addBookPaperEdges(bookPart)
 	end
+end
+
+do
+	local titles = require(script.Parent.BookCarry).AgeSpecificBooks
+	for index, title in ipairs(titles) do
+		local model = Instance.new("Model")
+		model.Name = title.Name
+		local book = Instance.new("Part")
+		book.Name = title.Source
+		book.Size = magazineCover.Size
+		book.Material = Enum.Material.Fabric
+		book.Color = paperColor
+		book.Anchored = true
+		book.CanTouch = false
+		book:SetAttribute("BlankCover", title.BlankCover)
+		book:SetAttribute("CoverImage", title.ImageAssetId)
+		book.CFrame = bookProductsFloor.CFrame * CFrame.new(
+			32 + ((index - 1) % 3 - 1) * 4,
+			(bookProductsFloor.Size.Y + book.Size.Y) / 2, -7 + math.floor((index - 1) / 3) * 4
+		)
+		book.Parent = model
+		model.PrimaryPart = book
+		if title.Spine then
+			book:SetAttribute("CoverSource", title.Source)
+			book:AddTag("AdventureBookCover")
+			local workbook = title.Source == "ICanDoItWorkBook"
+			addBookSpineDesign(book, title.Spine,
+				if title.SpineColor then Color3.fromHex(title.SpineColor) elseif workbook then Color3.fromRGB(27, 94, 182) else Color3.fromRGB(118, 55, 150),
+				if title.Trim then Color3.fromHex(title.Trim) elseif workbook then Color3.fromRGB(255, 202, 45) else Color3.fromRGB(251, 99, 160),
+				Color3.fromRGB(255, 250, 225))
+		elseif title.Source == "SeaCreaturesEncyclopedia" or title.Source == "PlantEncyclopedia" then
+			book:SetAttribute("CoverSource", title.Source)
+			book:AddTag("AdventureBookCover")
+			local sea = title.Source == "SeaCreaturesEncyclopedia"
+			addBookSpineDesign(book, if sea then "う\nみ\nの\nい\nき\nも\nの\nず\nか\nん" else "し\nょ\nく\nぶ\nつ\nず\nか\nん",
+				if sea then Color3.fromRGB(25, 90, 179) else Color3.fromRGB(61, 136, 46),
+				if sea then Color3.fromRGB(247, 59, 133) else Color3.fromRGB(255, 203, 52),
+				Color3.fromRGB(255, 250, 225))
+		elseif title.Source == "AnimalEncyclopedia" then
+			book:SetAttribute("CoverSource", title.Source)
+			book:AddTag("AdventureBookCover")
+			addBookSpineDesign(book, "ど\nう\nぶ\nつ\nず\nか\nん", Color3.fromRGB(37, 139, 65),
+				Color3.fromRGB(255, 149, 24), Color3.fromRGB(255, 250, 225))
+		elseif title.Source == "DreamAdventure" or title.Source == "MyAdventureJourney" or title.Source == "StrawberryForest" then
+			-- The tag follows physical copies into shelves, tools and deliveries.
+			book:SetAttribute("CoverSource", title.Source)
+			book:AddTag("AdventureBookCover")
+			local journey = title.Source == "MyAdventureJourney"
+			local forest = title.Source == "StrawberryForest"
+			local spine = if forest then "ゆ\nめ\nみ\nる\nい\nち\nご\nの\n森"
+				elseif journey then "ぼ\nく\nの\nぼ\nう\nけ\nん\nの\n旅" else "ゆ\nめ\nを\nか\nな\nえ\nる"
+			addBookSpineDesign(book, spine, if forest then Color3.fromRGB(219, 36, 114) else Color3.fromRGB(105, 35, 130),
+				if forest then Color3.fromRGB(160, 209, 73) elseif journey then Color3.fromRGB(108, 203, 255) else Color3.fromRGB(255, 201, 75),
+				Color3.fromRGB(255, 249, 231))
+		end
+		addBookPaperEdges(book)
+		addProductFloatingLabel(book, "AgeSpecificBookLabel", title.Name)
+		local label = book.AgeSpecificBookLabel
+		label.Size = UDim2.fromScale(3.8, 1)
+		label.LabelBackground.ProductName.TextScaled = true
+		model.Parent = bookProductsArea
+	end
+end
+
+local function buildBlocked(plot)
+	if plot:GetAttribute("ShopOpen") ~= false then
+		return "Close the shop at the computer before building."
+	end
+	if (plot:GetAttribute("ActiveCustomerVisits") or 0) > 0 then
+		return "Wait for customers to leave or use Empty Shop at the computer."
+	end
+	return nil
 end
 
 local function isFurnitureShowroomArea(area)
@@ -1564,6 +1669,9 @@ local function bindWindowSlideAnimation(windowModel)
 		openSide = if typeof(requestedSide) == "number" then requestedSide else nextSideToOpen
 		isOpen = true
 		land1SoundEvent:FireAllClients("DoorOpen", windowModel)
+		if windowModel.Name == "Wooden Door" then
+			windowModel:SetAttribute("DoorOpenReadyAt", os.clock() + slideTweenInfo.Time)
+		end
 		windowModel:SetAttribute("Open", true)
 		windowModel:SetAttribute("OpenSide", openSide)
 		for _, movingPart in ipairs(movableParts) do
@@ -1666,6 +1774,8 @@ closeWindowForMoveEvent.OnServerEvent:Connect(function(player, windowModel)
 	if not placedFurniture then
 		return
 	end
+	local area = placedFurniture.Parent
+	if not area or (not isFurnitureShowroomArea(area) and buildBlocked(area)) then return end
 	local character = player.Character
 	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 	local boundsCFrame = windowModel:GetBoundingBox()
@@ -1866,6 +1976,29 @@ addUnclaimedPlotItem(13349422796, "Trashcans1", 15, 14, 36, "Trash Cans")
 addUnclaimedPlotItem(9709506883, "Dirt1", 0, 7, 36, "Dirt")
 addUnclaimedPlotItem(71682090051513, "DirtyBasket", 8, 7, 36)
 
+-- Build helpers ship alongside this script. Missing helpers must never block
+-- creation of the shelf, shop and customer services later in this file.
+local function loadBuildHelper(name)
+	local source = script.Parent:FindFirstChild(name)
+	if not source or not source:IsA("ModuleScript") then
+		warn("Build helper missing from ServerScriptService: " .. name)
+		return nil
+	end
+	local ok, helper = pcall(require, source)
+	if not ok then
+		warn("Could not load " .. name .. ": " .. tostring(helper))
+		return nil
+	end
+	local copy = source:Clone()
+	copy.Name = "Build" .. name
+	copy.Parent = ReplicatedStorage
+	return helper
+end
+local WoodGrain = loadBuildHelper("WallGrain") or {
+	apply = function() end,
+	syncWall = function() end,
+}
+
 local cashRegister = Instance.new("Model")
 cashRegister.Name = "Checkout Counter"
 cashRegister.Parent = furnitureLand
@@ -1887,6 +2020,7 @@ local function addCashRegisterPart(name, size, offset, color, material, transpar
 	part.CanQuery = true
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
+	WoodGrain.apply(part)
 	part.Parent = cashRegister
 	return part
 end
@@ -2042,7 +2176,7 @@ local drawerTable = Instance.new("Model")
 drawerTable.Name = "Computer Table"
 drawerTable.Parent = furnitureLand
 local drawerTableBase = floor.Position + orientOffset(Vector3.new(0, floor.Size.Y / 2, 39))
-local drawerTableWood = Color3.fromRGB(196, 164, 128)
+local drawerTableWood = Color3.fromRGB(167, 140, 110)
 local drawerTableDarkWood = drawerTableWood
 local function addDrawerTablePart(name, size, localOffset, color)
 	local part = Instance.new("Part")
@@ -2051,9 +2185,11 @@ local function addDrawerTablePart(name, size, localOffset, color)
 	part.Size = size
 	part.Position = drawerTableBase + localOffset
 	part.Color = color or drawerTableWood
-	part.Material = Enum.Material.Wood
+	-- Keep the warm wood color without Roblox's built-in grain pattern.
+	part.Material = Enum.Material.SmoothPlastic
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
+	WoodGrain.apply(part)
 	part.Parent = drawerTable
 	return part
 end
@@ -2598,6 +2734,7 @@ local function addWindowPart(name, size, localOffset, color, material, transpare
 	part.Color = color
 	part.Material = material
 	part.Transparency = transparency or 0
+	WoodGrain.apply(part)
 	part.Parent = singleGlassWindow
 	return part
 end
@@ -2667,6 +2804,7 @@ local function addWoodenWindowPart(name, size, localOffset, color, material, tra
 	part.Color = color
 	part.Material = material
 	part.Transparency = transparency or 0
+	WoodGrain.apply(part)
 	part.Parent = woodenWindow
 	return part
 end
@@ -2756,6 +2894,7 @@ local function addWoodWallPlanks(wallModel, wallCenter, wallHeight, plankCount, 
 		plank.Color = wallWoodColors[((plankIndex - 1) % #wallWoodColors) + 1]
 		plank:SetAttribute("WallBaseColor", plank.Color)
 		plank.Material = Enum.Material.SmoothPlastic
+		WoodGrain.apply(plank)
 		plank.Parent = wallModel
 		topPlank = plank
 	end
@@ -2806,7 +2945,6 @@ local tallWallBottomPanel = addWoodWallPlanks(
 		0.1
 )
 tallWallBottomPanel.Name = "DoorOpeningLowerPanel"
-local tallWallParts = {tallWallBottomPanel}
 tallWallWindowPanel = addWoodWallPlanks(
 	tallWall,
 	tallWallPosition,
@@ -2816,7 +2954,6 @@ tallWallWindowPanel = addWoodWallPlanks(
 	0.1
 )
 tallWallWindowPanel.Name = "WindowOpeningPanel"
-table.insert(tallWallParts, tallWallWindowPanel)
 local tallWallDoorUpperHeight = 1.5
 local tallWallTopHeight = tallWallSectionHeight - tallWallDoorUpperHeight
 local tallWallDoorUpperPanel = addWoodWallPlanks(
@@ -2828,15 +2965,14 @@ local tallWallDoorUpperPanel = addWoodWallPlanks(
 	0.1
 )
 tallWallDoorUpperPanel.Name = "DoorOpeningUpperPanel"
-table.insert(tallWallParts, tallWallDoorUpperPanel)
-table.insert(tallWallParts, addWoodWallPlanks(
+addWoodWallPlanks(
 	tallWall,
 	tallWallPosition + Vector3.new(0, tallWallHeight / 2 - tallWallTopHeight / 2, 0),
 	tallWallTopHeight,
 	1,
 	4,
 	0.1
-))
+)
 local function setTallWallWindowOpening(wall, isOpen)
 	local panel = wall:FindFirstChild("WindowOpeningPanel", true)
 	if panel and panel:IsA("BasePart") then
@@ -2844,11 +2980,7 @@ local function setTallWallWindowOpening(wall, isOpen)
 		panel.CanCollide = not isOpen
 		panel.CanTouch = not isOpen
 		panel.CanQuery = not isOpen
-		for _, descendant in ipairs(panel:GetDescendants()) do
-			if descendant:IsA("SurfaceGui") then
-				descendant.Enabled = not isOpen
-			end
-		end
+		WoodGrain.syncWall(panel)
 	end
 	wall:SetAttribute("HasWindow", isOpen)
 end
@@ -2860,11 +2992,7 @@ local function setTallWallDoorOpening(wall, isOpen)
 			panel.CanCollide = not isOpen
 			panel.CanTouch = not isOpen
 			panel.CanQuery = not isOpen
-			for _, descendant in ipairs(panel:GetDescendants()) do
-				if descendant:IsA("SurfaceGui") then
-					descendant.Enabled = not isOpen
-				end
-			end
+			WoodGrain.syncWall(panel)
 		end
 	end
 	wall:SetAttribute("HasDoor", isOpen)
@@ -2899,6 +3027,10 @@ deleteBuildObjectFunction.OnServerInvoke = function(player, model)
 	local placementArea = placedFurniture and placedFurniture.Parent
 	if not placedFurniture or not placementArea then
 		return false, "That object cannot be deleted here."
+	end
+	if not isFurnitureShowroomArea(placementArea) then
+		local reason = buildBlocked(placementArea)
+		if reason then return false, reason end
 	end
 	local isDirectPlacement = model.Parent == placedFurniture
 	if model:FindFirstChild("ReturnedBook") then
@@ -2989,31 +3121,6 @@ end
 
 setTallWallWindowOpening(tallWall, false)
 
--- Build helpers ship alongside this script. Missing helpers must never block
--- creation of the shelf, shop and customer services later in this file.
-local function loadBuildHelper(name)
-	local source = script.Parent:FindFirstChild(name)
-	if not source or not source:IsA("ModuleScript") then
-		warn("Build helper missing from ServerScriptService: " .. name)
-		return nil
-	end
-	local ok, helper = pcall(require, source)
-	if not ok then
-		warn("Could not load " .. name .. ": " .. tostring(helper))
-		return nil
-	end
-	local copy = source:Clone()
-	copy.Name = "Build" .. name
-	copy.Parent = ReplicatedStorage
-	return helper
-end
-local addSeamlessWoodGrain = loadBuildHelper("WallGrain") or function() end
-
-addSeamlessWoodGrain(shortWallPart)
-for _, wallPart in ipairs(tallWallParts) do
-	addSeamlessWoodGrain(wallPart)
-end
-
 local tallWallLabel = Instance.new("BillboardGui")
 tallWallLabel.Name = "TallWallFloatingName"
 tallWallLabel.Adornee = tallWallPart
@@ -3056,7 +3163,7 @@ tatamiBase.Material = Enum.Material.Fabric
 tatamiBase.Parent = tatamiFloor
 
 local tatamiBuildGrid = Instance.new("SurfaceGui")
-tatamiBuildGrid.Name = "TatamiFloorBuildGrid"
+tatamiBuildGrid.Name = "FloorTileBuildGrid"
 tatamiBuildGrid.Face = Enum.NormalId.Top
 tatamiBuildGrid.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 tatamiBuildGrid.CanvasSize = Vector2.new(200, 200)
@@ -3132,14 +3239,46 @@ tatamiLabelText.TextStrokeColor3 = Color3.fromRGB(55, 35, 22)
 tatamiLabelText.TextStrokeTransparency = 0.15
 tatamiLabelText.Parent = tatamiLabel
 
+if FloorTiles then
+	local planks = Instance.new("Model")
+	planks.Name = "Straight Planks"
+	local base = tatamiBase:Clone()
+	base.Position = tatamiCenter + orientOffset(Vector3.new(4, 0, 0))
+	base.Color = Color3.fromRGB(196, 164, 128)
+	base.Material = Enum.Material.SmoothPlastic
+	base.FloorTileBuildGrid.ZOffset = 1
+	WoodGrain.apply(base, {Enum.NormalId.Top})
+	local grain = base:FindFirstChild("FurnitureWoodGrain")
+	if grain then
+		-- Repeat a whole grain map at each tile edge, including across separate placements.
+		grain.StudsPerTileU = tileSize
+		grain.StudsPerTileV = tileSize
+	end
+	FloorTiles.addPlanks(base)
+	base.Parent = planks
+	local label = tatamiLabel:Clone()
+	label.Name = "StraightPlanksFloatingName"
+	label.Adornee = base
+	label.TatamiFloorText.Text = planks.Name
+	label.TatamiFloorText.Name = "StraightPlanksText"
+	label.Parent = planks
+	planks.Parent = furnitureLand
+end
+
 local woodColor = Color3.fromRGB(196, 164, 128)
 local woodMaterial = Enum.Material.Wood
 
 local bookProductsFloorTopY = bookProductsFloor.Position.Y + bookProductsFloor.Size.Y / 2
 local bookFloatHeight = 2.5
 
-for _, bookPart in ipairs({magazineCover, newspaper, tokyoTimesNewspaper, mainichiNewspaper, journeyJapan, gourmetNippon}) do
-	if bookPart and bookPart:IsA("BasePart") then
+do
+	local displayBooks = {magazineCover, newspaper, tokyoTimesNewspaper, mainichiNewspaper, journeyJapan, gourmetNippon}
+	for _, model in ipairs(bookProductsArea:GetChildren()) do
+		if model:IsA("Model") and model.PrimaryPart and model.PrimaryPart:FindFirstChild("AgeSpecificBookLabel") then
+			table.insert(displayBooks, model.PrimaryPart)
+		end
+	end
+	for _, bookPart in ipairs(displayBooks) do
 		local currentPosition = bookPart.Position
 		bookPart.Position = Vector3.new(
 			currentPosition.X,
@@ -3170,6 +3309,7 @@ local function addWoodenDoorPart(name, size, localOffset, color, material, trans
 	part.Color = color or woodColor
 	part.Material = material or woodMaterial
 	part.Transparency = transparency or 0
+	WoodGrain.apply(part)
 	part.Parent = woodenDoor
 	return part
 end
@@ -3312,6 +3452,7 @@ local function createWoodenShelf(name, width, depth, height, localX, localZ)
 		part.Position = position
 		part.Color = woodColor
 		part.Material = woodMaterial
+		WoodGrain.apply(part)
 		part.Parent = shelf
 		return part
 	end
@@ -3490,18 +3631,12 @@ if singleShelfPreview then
 				if layerBoard and layerBoard:IsA("BasePart") then
 					for cellIndex = 1, gridCellCount do
 						local designIndex = ((cellIndex - 1) % #periodicalBookDesigns) + 1
-						local book = periodicalBookDesigns[designIndex]:Clone()
+						local book = BookPrint.newStored(periodicalBookDesigns[designIndex])
 						book.Name = string.format("PeriodicalsLayer%dBook%02d", layerIndex, cellIndex)
 						book.Anchored = true
 						book.CanCollide = false
 						book.CanTouch = false
 						book.CanQuery = false
-						for _, descendant in ipairs(book:GetDescendants()) do
-							if descendant:IsA("BillboardGui") or descendant:IsA("ClickDetector")
-								or descendant:IsA("ProximityPrompt") then
-								descendant:Destroy()
-							end
-						end
 						local localX = layerBoard.Size.X / 2 - 0.5
 						local localZ = -gridWidth / 2 + (cellIndex - 0.5) * cellWidth
 						book.CFrame = layerBoard.CFrame
@@ -3713,7 +3848,8 @@ local function applyPlacedObjectColor(model, colorIndex)
 	for _, descendant in ipairs(model:GetDescendants()) do
 		if descendant:IsA("BasePart") and not descendant:GetAttribute("IsPlacedShelfBook")
 			and not descendant:GetAttribute("IsTableBook")
-			and (not woodOnlyColorItems[model.Name] or descendant.Material == Enum.Material.Wood) then
+			and (not woodOnlyColorItems[model.Name] or descendant.Material == Enum.Material.Wood
+				or descendant:GetAttribute("WoodFinish")) then
 			local baseColor = descendant:GetAttribute("WallBaseColor")
 			if not baseColor then
 				local color = descendant.Color
@@ -3729,7 +3865,6 @@ local function resizeWallPanel(model, width)
 	for _, part in ipairs(model:GetDescendants()) do
 		if part:IsA("BasePart") then
 			part.Size = Vector3.new(width, part.Size.Y, part.Size.Z)
-			addSeamlessWoodGrain(part)
 		end
 	end
 end
@@ -3737,6 +3872,7 @@ end
 local WallPath = loadBuildHelper("WallPath")
 local seatPlacement = loadBuildHelper("SeatPlacement")
 local alignChair = loadBuildHelper("ChairAlignment")
+local ShelfStack = loadBuildHelper("ShelfStack")
 
 -- Restore a lost edge reservation without moving any furniture. Proximity
 -- alone is insufficient: the seat must already match the snap pose.
@@ -3773,6 +3909,7 @@ local function setCushionFloorReference(model, seat, floorY)
 	model.PrimaryPart = footprint
 end
 placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosition, rotationY, existingModel, requestedTallWall, attachWindowToWall, colorIndex, wallBefore, wallAfter, turns, floorBounds, requestedWallLength, applyToAll)
+	local isFloor = FloorTiles and FloorTiles.isFloor(itemName)
 	if (itemName ~= "Single Wooden Shelf" and itemName ~= "Double Wooden Shelf"
 		and itemName ~= "Computer Table" and itemName ~= "Checkout Counter"
 		and itemName ~= "Small Table" and itemName ~= "Sitting Cushion"
@@ -3780,7 +3917,7 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		and itemName ~= "Lantern" and itemName ~= "Table Lamp" and itemName ~= "Ceiling Light"
 		and itemName ~= "Wooden Tall Wall" and itemName ~= "Wooden Short Wall"
 		and itemName ~= "Wooden Grid Door" and itemName ~= "Wooden Sliding Glass Window"
-		and itemName ~= "Wooden Door" and itemName ~= "Tatami Floor")
+		and itemName ~= "Wooden Door" and not isFloor)
 		or typeof(surfacePosition) ~= "Vector3" or typeof(rotationY) ~= "number" then
 		return false, "Invalid object placement request."
 	end
@@ -3861,7 +3998,11 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			end
 		end
 	end
-	local allTabletops = if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" or itemName == "Tatami Floor"
+	if placementArea and not isFurnitureShowroomArea(placementArea) then
+		local reason = buildBlocked(placementArea)
+		if reason then return false, reason end
+	end
+	local allTabletops = if itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall" or isFloor
 		or itemName == "Sitting Cushion" or itemName == "Wooden Chair"
 		then {} else getBuildTabletops(placementArea)
 	local buildTabletops = if itemName == "Small Table" or itemName == "Square Wooden Table"
@@ -3950,7 +4091,7 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 				if descendant:IsA("BasePart") then
 					descendant.Anchored = true
 					descendant.CanCollide = true
-					descendant.CanTouch = descendant:IsA("Seat") or isWindowItem
+					descendant.CanTouch = isWindowItem
 					descendant.CanQuery = true
 				elseif descendant:IsA("BillboardGui") then
 					descendant:Destroy()
@@ -4098,7 +4239,8 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		return true
 	end
 	local modelSource = movingModel or shelfSource
-	local sourceBoundsCFrame, sourceBoundsSize = modelSource:GetBoundingBox()
+	local measure = if ShelfStack then ShelfStack.bounds else modelSource.GetBoundingBox
+	local sourceBoundsCFrame, sourceBoundsSize = measure(modelSource)
 	-- Wall models can have a world-aligned pivot. The plank defines their width axis.
 	local function wallFrame(wall)
 		local plank = wall:FindFirstChildWhichIsA("BasePart", true)
@@ -4174,15 +4316,15 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		end
 	end
 	local tableLocalPosition = supportTableTop and supportTableTop.CFrame:PointToObjectSpace(surfacePosition)
+	local stacked = supportTableTop and supportTableTop.Name == "Top"
+		and (itemName == "Single Wooden Shelf" or itemName == "Double Wooden Shelf")
+	if stacked and not ShelfStack then return false, "Shelf stacking is unavailable right now." end
 	local snappedX, snappedZ
 	if supportTableTop then
 		local localX = snapTableCoordinate(tableLocalPosition.X, supportTableTop.Size.X, footprintX)
 		local localZ = snapTableCoordinate(tableLocalPosition.Z, supportTableTop.Size.Z, footprintZ)
-		if supportTableTop.Name == "Top" and (itemName == "Single Wooden Shelf" or itemName == "Double Wooden Shelf") then
-			local limit = (supportTableTop.Size.Z - placementBoundsSize.Z) / 2
-			if limit < 0 or math.abs(placementRotation.RightVector:Dot(supportTableTop.CFrame.RightVector)) < 0.999 then
-				return false, "Keep the upper shelf fully supported by the shelf below."
-			end
+		if stacked then
+			local limit = math.max(0, (supportTableTop.Size.Z - placementBoundsSize.Z) / 2)
 			localX, localZ = 0, math.clamp(math.round(tableLocalPosition.Z), -limit, limit)
 		end
 		local snappedWorld = supportTableTop.CFrame:PointToWorldSpace(Vector3.new(localX, supportTableTop.Size.Y / 2, localZ))
@@ -4280,8 +4422,7 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		Vector2.new(footprintX / 2, footprintZ / 2),
 	}
 	local floorOffsets
-	if itemName == "Tatami Floor" then
-		if not FloorTiles then return false, "Floor placement is unavailable." end
+	if isFloor then
 		if floorBounds == nil then floorBounds = FloorTiles.new() end
 		local center = Vector3.new(snappedX, floorPart.Position.Y + floorPart.Size.Y / 2, snappedZ)
 		local available, reason, offsets = FloorTiles.available(center, floorBounds, placementFloors,
@@ -4309,6 +4450,13 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		if not wallPath or reason then return false, reason or "Invalid wall path." end
 	end
 	local coverageSurfaces = if supportTableTop then {supportTableTop} else placementFloors
+	if stacked then
+		local frame = CFrame.new(snappedX, surfacePosition.Y, snappedZ) * placementRotation
+		if not ShelfStack.fits(supportTableTop, frame, placementBoundsSize) then
+			return false, "Keep the upper shelf fully supported by the shelf below."
+		end
+		table.clear(sampleOffsets)
+	end
 	for _, offset in ipairs(sampleOffsets) do
 		local point = Vector3.new(snappedX + offset.X, surfacePosition.Y, snappedZ + offset.Y)
 		local covered = false
@@ -4361,11 +4509,12 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		math.max(0.01, placementBoundsSize.Z - 0.04)
 	)
 	-- Floor coverings can sit underneath furniture, so they may overlap placed objects.
-	local allowsObjectOverlap = itemName == "Tatami Floor"
+	local allowsObjectOverlap = isFloor
 		or itemName == "Wooden Grid Door" or itemName == "Wooden Sliding Glass Window"
 		or isWallItem
 	if not allowsObjectOverlap then
 	for _, part in ipairs(Workspace:GetPartBoundsInBox(targetBoundsCFrame, overlapSize, overlapParams)) do
+		if stacked and ShelfStack.canTouch(part, targetBoundsCFrame, placementBoundsSize, supportTableTop) then continue end
 		local partOfSmallTable = itemName == "Sitting Cushion" and part:FindFirstAncestor("Small Table") ~= nil
 		local partOfSittingCushion = itemName == "Small Table" and part:FindFirstAncestor("Sitting Cushion") ~= nil
 		local partOfChairTablePair = (itemName == "Square Wooden Table" and part:FindFirstAncestor("Wooden Chair") ~= nil)
@@ -4376,7 +4525,8 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			or part:FindFirstAncestor("Wooden Sliding Glass Window") ~= nil
 		local partOfDoor = itemName == "Wooden Door"
 			and part:FindFirstAncestor("Wooden Door") ~= nil
-		local partOfTatamiFloor = part:FindFirstAncestor("Tatami Floor") ~= nil
+		local partOfFloor = part:FindFirstAncestor("Tatami Floor") ~= nil
+			or part:FindFirstAncestor("Straight Planks") ~= nil
 		local isPlotBoundaryPart = plot ~= nil
 			and part:IsDescendantOf(plot)
 			and (part.Name == "PlotWallBarrier" or part.Name == "PlotLowWallCourse"
@@ -4391,9 +4541,15 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 		local wallOverlapAllowed = partOfWoodWall and (besideWall or itemName ~= "Checkout Counter")
 		local partOfMovingModel = movingModel ~= nil and part:IsDescendantOf(movingModel)
 		if carriedLamps[part:FindFirstAncestor("Table Lamp")] then continue end
-		if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfWindow and not partOfDoor and not partOfTatamiFloor and not plotBoundaryOverlapAllowed
+		if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfWindow and not partOfDoor and not partOfFloor and not plotBoundaryOverlapAllowed
 			and part.Name ~= "GrayFloor" and part.Name ~= "SquareFloor"
 			and part.Name ~= "BuildGridLine" and part.Name ~= "FurnitureGridLine" then
+			if itemName == "Single Wooden Shelf" or itemName == "Double Wooden Shelf" then
+				local obstacle = part:FindFirstAncestorOfClass("Model")
+				warn("Shelf placement blocked by", part:GetFullName(), "at", part.Position,
+					"target", targetBoundsCFrame.Position, "support", floorPart:GetFullName())
+				return false, "Blocked by " .. (obstacle and obstacle.Name or part.Name) .. "."
+			end
 			return false, "There is another object in that spot."
 		end
 	end
@@ -4408,7 +4564,7 @@ placeBuildShelfFunction.OnServerInvoke = function(player, itemName, surfacePosit
 			if descendant:IsA("BasePart") then
 				descendant.Anchored = true
 				descendant.CanCollide = true
-				descendant.CanTouch = descendant:IsA("Seat") or isWindowItem
+				descendant.CanTouch = isWindowItem
 				descendant.CanQuery = true
 			elseif descendant:IsA("BillboardGui") then
 				descendant:Destroy()
@@ -4611,6 +4767,7 @@ local function addLanternPart(name, size, offset, color, material, transparency)
 	part.Color = color or lanternFrameColor
 	part.Material = material or woodMaterial
 	part.Transparency = transparency or 0
+	WoodGrain.apply(part)
 	part.Parent = lantern
 	return part
 end
@@ -4700,6 +4857,7 @@ local function addLampPart(name, size, cframe, color, material, shape)
 	if shape then
 		part.Shape = shape
 	end
+	WoodGrain.apply(part)
 	part.Parent = tableLamp
 	return part
 end
@@ -4829,6 +4987,7 @@ local function addCeilingLightPart(name, size, offset, color, material)
 	part.Position = ceilingLightBase + offset
 	part.Color = color or ceilingLightWood
 	part.Material = material or woodMaterial
+	WoodGrain.apply(part)
 	part.Parent = ceilingLight
 	return part
 end
@@ -4938,6 +5097,7 @@ tableTop.Size = Vector3.new(tableWidth, tableTopThickness, tableDepth)
 tableTop.Position = tableBasePosition + Vector3.new(0, tableHeight - tableTopThickness / 2, 0)
 tableTop.Color = woodColor
 tableTop.Material = woodMaterial
+WoodGrain.apply(tableTop)
 tableTop.Parent = squareTable
 local legHeight = tableHeight - tableTopThickness
 for _, xOffset in ipairs({-1.75, 1.75}) do
@@ -4949,6 +5109,10 @@ for _, xOffset in ipairs({-1.75, 1.75}) do
 		leg.Position = tableBasePosition + Vector3.new(xOffset, legHeight / 2, zOffset)
 		leg.Color = woodColor
 		leg.Material = woodMaterial
+		WoodGrain.apply(leg, {
+			if xOffset < 0 then Enum.NormalId.Left else Enum.NormalId.Right,
+			if zOffset < 0 then Enum.NormalId.Front else Enum.NormalId.Back,
+		})
 		leg.Parent = squareTable
 	end
 end
@@ -4992,6 +5156,7 @@ largeTableTop.Size = Vector3.new(largeTableWidth, largeTopThickness, largeTableD
 largeTableTop.Position = largeTableBase + Vector3.new(0, largeTableHeight - largeTopThickness / 2, 0)
 largeTableTop.Color = woodColor
 largeTableTop.Material = woodMaterial
+WoodGrain.apply(largeTableTop)
 largeTableTop.Parent = largeSquareTable
 
 local largeLegHeight = largeTableHeight - largeTopThickness
@@ -5004,6 +5169,10 @@ for _, xOffset in ipairs({-1.75, 1.75}) do
 		leg.Position = largeTableBase + Vector3.new(xOffset, largeLegHeight / 2, zOffset)
 		leg.Color = woodColor
 		leg.Material = woodMaterial
+		WoodGrain.apply(leg, {
+			if xOffset < 0 then Enum.NormalId.Left else Enum.NormalId.Right,
+			if zOffset < 0 then Enum.NormalId.Front else Enum.NormalId.Back,
+		})
 		leg.Parent = largeSquareTable
 	end
 end
@@ -5045,6 +5214,7 @@ local function createWoodenChair(position, lookAtPosition)
 		part.CFrame = chairFrame * localCFrame
 		part.Color = color
 		part.Material = material
+		WoodGrain.apply(part)
 		part.Parent = chair
 		return part
 	end
@@ -5083,9 +5253,9 @@ local function createWoodenChair(position, lookAtPosition)
 	local chairSeat = Instance.new("Seat")
 	chairSeat.Name = "ChairSeat"
 	chairSeat.Anchored = true
-	chairSeat.CanTouch = true
+	chairSeat.CanTouch = false
 	chairSeat.CanCollide = true
-	chairSeat.CanQuery = false
+	chairSeat.CanQuery = true
 	chairSeat.Transparency = 1
 	chairSeat.Size = Vector3.new(1.6, 0.25, 1.8)
 	chairSeat.CFrame = chairFrame * CFrame.new(0, seatHeight - 0.025, 0)
@@ -5217,9 +5387,9 @@ local cushionLoadOk, cushionLoadError = pcall(function()
 		local seat = Instance.new("Seat")
 		seat.Name = "CushionSeat"
 		seat.Anchored = true
-		seat.CanTouch = true
+		seat.CanTouch = false
 		seat.CanCollide = true
-		seat.CanQuery = false
+		seat.CanQuery = true
 		seat.Transparency = 1
 		seat.Size = Vector3.new(math.min(2, boundsSize.X), 0.55, math.min(2, boundsSize.Z))
 		-- Lift the invisible seat slightly above floor level so folded feet stay clear.
@@ -5263,6 +5433,7 @@ local buildablePreviewNames = {
 	"Wooden Tall Wall",
 	"Wooden Short Wall",
 	"Tatami Floor",
+	"Straight Planks",
 	"Wooden Grid Door",
 	"Wooden Sliding Glass Window",
 	"Wooden Door",
@@ -5398,6 +5569,18 @@ local function getStartingPlotBuildData()
 		Version = data.Version,
 		Models = data.Models,
 	}
+	-- A personal cleanup test must never become part of the starter layout.
+	for _, entry in ipairs(startingPlotSnapshot.Models) do
+		if type(entry) ~= "table" then continue end
+		for _, field in ipairs({"TableBooks", "ShelfBooks"}) do
+			local books = entry[field]
+			if type(books) ~= "table" then continue end
+			for i = #books, 1, -1 do
+				local book = books[i]
+				if type(book) == "table" and book.CleanupTest then table.remove(books, i) end
+			end
+		end
+	end
 	ensureDefaultStartingBooks(startingPlotSnapshot)
 	local saveOk, savedSnapshot = pcall(function()
 		return startingPlotStore:UpdateAsync("Default", function(current)
@@ -5431,6 +5614,10 @@ local shelfBookSourceParts = {
 	JourneyJapan = journeyJapan,
 	GourmetNippon = gourmetNippon,
 }
+for _, title in ipairs(require(script.Parent.BookCarry).AgeSpecificBooks or {}) do
+	local model = bookProductsArea:FindFirstChild(title.Name)
+	if model then shelfBookSourceParts[title.Source] = model.PrimaryPart end
+end
 local shelfBookAssets = ReplicatedStorage:FindFirstChild("ShelfBookAssets")
 if not shelfBookAssets then
 	shelfBookAssets = Instance.new("Folder")
@@ -5439,8 +5626,20 @@ if not shelfBookAssets then
 end
 for sourceName, sourcePart in pairs(shelfBookSourceParts) do
 	if sourcePart and sourcePart:IsA("BasePart") then
+		-- Soften the paper once on the source, before making shelf and carton copies.
+		sourcePart.Reflectance = 0
+		sourcePart.Color = BookPrint.soften(sourcePart.Color)
+		for _, face in ipairs(sourcePart:GetChildren()) do
+			if face:IsA("SurfaceGui") then
+				BookPrint.prepare(face)
+			end
+		end
 		local asset = sourcePart:Clone()
+		if asset:FindFirstChild("AgeSpecificBookLabel") then asset.AgeSpecificBookLabel:Destroy() end
 		asset.Name = sourceName
+		if BookPrint.periodicalImages[sourceName] then
+			asset:SetAttribute("CoverImage", BookPrint.periodicalImages[sourceName])
+		end
 		asset.Parent = shelfBookAssets
 	end
 end
@@ -5531,7 +5730,7 @@ ensureDefaultStartingBooks = function(data)
 	return missingCount > 0
 end
 
-local function createPlacedShelfBook(shelf, boardName, cellIndex, sourceName)
+local function createPlacedShelfBook(shelf, boardName, cellIndex, sourceName, rentalCount)
 	local board = shelf:FindFirstChild(boardName)
 	local source = shelfBookSourceParts[sourceName]
 	if not board or not board:IsA("BasePart") or not source
@@ -5548,24 +5747,19 @@ local function createPlacedShelfBook(shelf, boardName, cellIndex, sourceName)
 		return nil
 	end
 
-	local book = source:Clone()
+	local book = BookPrint.newStored(source)
 	book.Name = string.format("PlacedBook_%s_%02d", boardName, cellIndex)
 	book.Anchored = true
 	book.CanCollide = false
 	book.CanTouch = false
 	book.CanQuery = false
 	book.Massless = true
-	for _, descendant in ipairs(book:GetDescendants()) do
-		if descendant:IsA("BillboardGui") or descendant:IsA("ClickDetector")
-			or descendant:IsA("ProximityPrompt") then
-			descendant:Destroy()
-		end
-	end
 	book.CFrame = ShelfGrid.frame(board, book, cellIndex)
 	book:SetAttribute("IsPlacedShelfBook", true)
 	book:SetAttribute("ShelfBookBoard", boardName)
 	book:SetAttribute("ShelfBookCell", cellIndex)
 	book:SetAttribute("ShelfBookSource", sourceName)
+	book:SetAttribute("RentalCount", rentalCount)
 	book.Parent = shelf
 	return book
 end
@@ -5645,7 +5839,11 @@ local function restoreShelfBooks(shelf, savedBooks)
 		if type(savedBook) == "table" and type(savedBook.Board) == "string"
 			and type(savedBook.Source) == "string" and type(savedBook.Cell) == "number"
 			and savedBook.Cell == savedBook.Cell and math.abs(savedBook.Cell) < math.huge then
-			createPlacedShelfBook(shelf, savedBook.Board, math.floor(savedBook.Cell), savedBook.Source)
+			local copy = createPlacedShelfBook(shelf, savedBook.Board, math.floor(savedBook.Cell), savedBook.Source, savedBook.RentalCount)
+			if copy and savedBook.Damaged then
+				copy:SetAttribute("CleanupTest", savedBook.CleanupTest)
+				TableBooks.markDamaged(copy)
+			end
 		end
 	end
 end
@@ -5669,7 +5867,7 @@ local function serializePlotBuild(plot)
 				Id = model:GetAttribute("BuildSaveId") or HttpService:GenerateGUID(false),
 				Pivot = {relativePivot:GetComponents()},
 				WallLength = model:GetAttribute("WallLength"),
-				TileSize = if model.Name == "Tatami Floor" then tileSize else nil,
+				TileSize = if FloorTiles and FloorTiles.isFloor(model.Name) then tileSize else nil,
 				CushionFloorPivot = if model.Name == "Sitting Cushion" then true else nil,
 				RotationY = tonumber(model:GetAttribute("PlacedRotationY")) or 0,
 				ColorIndex = tonumber(model:GetAttribute("BuildColorIndex")) or 1,
@@ -5690,11 +5888,17 @@ local function serializePlotBuild(plot)
 				if child:IsA("BasePart") and child:GetAttribute("IsTableBook") then
 					entry.TableBooks = entry.TableBooks or {}
 					table.insert(entry.TableBooks, {
+						CleanupTest = child:GetAttribute("CleanupTest"),
+						RentalCount = child:GetAttribute("RentalCount"),
+						Damaged = child:GetAttribute("Damaged"),
 						Source = child:GetAttribute("ShelfBookSource"),
-						Offset = {model.TableTop.CFrame:ToObjectSpace(child.CFrame):GetComponents()},
+						Offset = {(model:FindFirstChild("TableTop") or model.CounterTop).CFrame:ToObjectSpace(child.CFrame):GetComponents()},
 					})
 				elseif child:IsA("BasePart") and child:GetAttribute("IsPlacedShelfBook") == true then
 					table.insert(entry.ShelfBooks, {
+						Damaged = child:GetAttribute("Damaged"),
+						CleanupTest = child:GetAttribute("CleanupTest"),
+						RentalCount = child:GetAttribute("RentalCount"),
 						Board = child:GetAttribute("ShelfBookBoard"),
 						Cell = child:GetAttribute("ShelfBookCell"),
 						Source = child:GetAttribute("ShelfBookSource"),
@@ -5786,7 +5990,7 @@ local function restorePlotBuildEntries(plot, modelEntries, placedByUserId)
 					elseif descendant:IsA("BasePart") then
 						descendant.Anchored = true
 						descendant.CanCollide = true
-						descendant.CanTouch = descendant:IsA("Seat") or isWindowModel
+						descendant.CanTouch = isWindowModel
 						descendant.CanQuery = true
 					end
 				end
@@ -5851,6 +6055,7 @@ local function restorePlotBuildEntries(plot, modelEntries, placedByUserId)
 			for _, part in ipairs(Workspace:GetPartBoundsInBox(snap.Target, size - Vector3.one * 0.04, params)) do
 				if not part:IsDescendantOf(seat) and not part:IsDescendantOf(partner)
 					and not part:FindFirstAncestor("Tatami Floor")
+					and not part:FindFirstAncestor("Straight Planks")
 					and not part:FindFirstAncestor("Wooden Tall Wall")
 					and not part:FindFirstAncestor("Wooden Short Wall")
 					and not part:FindFirstAncestor("Wooden Grid Door")
@@ -5884,9 +6089,9 @@ local function restorePlotBuildEntries(plot, modelEntries, placedByUserId)
 		if type(entry) == "table" and type(entry.Id) == "string" then
 			local model = modelsById[entry.Id]
 			-- Older saves only stored titles. Keep gaps in newer stacks after pickup.
-			if model and (entry.Name == "Small Table" or entry.Name == "Square Wooden Table")
+			if model and (entry.Name == "Small Table" or entry.Name == "Square Wooden Table" or entry.Name == "Checkout Counter")
 				and type(entry.TableBooks) == "table" then
-				local top = model.TableTop
+				local top = model:FindFirstChild("TableTop") or model.CounterTop
 				local base = TableBooks.stackFrame(top, Vector3.zAxis)
 				local height = 0
 				for _, saved in ipairs(entry.TableBooks) do
@@ -5900,7 +6105,13 @@ local function restorePlotBuildEntries(plot, modelEntries, placedByUserId)
 							base = TableBooks.stackFrame(top, -frame.UpVector)
 							height = frame.Y - (top.Size.Y + template.Size.Z) / 2
 						end
-						TableBooks.place(model, template:Clone(), source, base, height)
+						local copy = template:Clone()
+						if type(saved) == "table" then
+							copy:SetAttribute("CleanupTest", saved.CleanupTest)
+							copy:SetAttribute("RentalCount", saved.RentalCount)
+							copy:SetAttribute("Damaged", saved.Damaged)
+						end
+						TableBooks.place(model, copy, source, base, height)
 						height += template.Size.Z
 					end
 				end
@@ -5979,6 +6190,96 @@ local function loadDefaultPlotBuild(plot)
 	return restorePlotBuildEntries(plot, savedModels.Models, 0)
 end
 
+local function addCleanupTestBooks(player, plot)
+	if string.lower(player.Name) ~= "rhyzeeel" then return false end
+	local targets, sources = {}, {}
+	local shelves, existing = {}, {}
+	for _, model in ipairs(plot.PlacedFurniture:GetChildren()) do
+		if model.Name == "Single Wooden Shelf" or model.Name == "Double Wooden Shelf" then
+			table.insert(shelves, model)
+			continue
+		end
+		local counter = model.Name == "Checkout Counter"
+		if not counter and model.Name ~= "Small Table" and model.Name ~= "Square Wooden Table" then continue end
+		local top = model:FindFirstChild(if counter then "CounterTop" else "TableTop")
+		if top then
+			table.insert(targets, {model = model, top = top, counter = counter})
+			for _, book in ipairs(model:GetChildren()) do
+				if book:GetAttribute("IsTableBook") and book:GetAttribute("CleanupTest")
+					and not book:GetAttribute("CustomerHoldingBook") then table.insert(existing, book) end
+			end
+		end
+	end
+	for _, source in ipairs({"DreamAdventure", "AnimalEncyclopedia", "JourneyJapan", "GourmetNippon", "StrawberryForest"}) do
+		if shelfBookSourceParts[source] then table.insert(sources, source) end
+	end
+	local cells = {}
+	local limit = if #targets > 0 then 5 else 10
+	for _, boardName in ipairs({"Shelf1", "Bottom"}) do
+		for _, shelf in ipairs(shelves) do
+			local board = shelf:FindFirstChild(boardName)
+			if not board then continue end
+			for cell = 1, ShelfGrid.count(board) do
+				if #cells >= limit then break end
+				if not ShelfGrid.occupied(shelf, boardName, cell) then
+					table.insert(cells, {shelf = shelf, board = boardName, cell = cell})
+				end
+			end
+		end
+	end
+	if #sources == 0 or (#targets == 0 and #cells < 10) then return false end
+
+	-- Separate from the furniture save so cleanup, plot changes and resets
+	-- cannot reissue the batch. Only the winning load may add copies.
+	local key = "CleanupTest_v1_" .. tostring(player.UserId)
+	local token = HttpService:GenerateGUID(false)
+	local ok, result = pcall(function()
+		return plotBuildStore:UpdateAsync(key, function(previous)
+			if player.Parent ~= Players or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then
+				return nil
+			end
+			-- Older batches were all on tables. Move surviving copies once,
+			-- without recreating any that have already gone to the trash.
+			if previous and (previous.ShelfTest or #existing == 0 or #cells == 0) then return nil end
+			return {OwnerUserId = player.UserId, Token = token, ShelfTest = #cells > 0, MoveOnly = previous ~= nil}
+		end)
+	end)
+	if not ok then
+		warn("Could not reserve rhyzeeel's cleanup test:", result)
+		return false
+	end
+	if type(result) ~= "table" or result.Token ~= token
+		or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then return false end
+	local count = if result.MoveOnly then math.min(#existing, #cells) else 10
+	local shelved = 0
+	for i = 1, count do
+		local old = result.MoveOnly and existing[i]
+		if old and (not old.Parent or old:GetAttribute("CustomerHoldingBook")) then continue end
+		local source = if old then old:GetAttribute("ShelfBookSource") else sources[(i - 1) % #sources + 1]
+		local cell = cells[i]
+		if cell then
+			local placed = createPlacedShelfBook(cell.shelf, cell.board, cell.cell, source, 5)
+			if placed then
+				placed:SetAttribute("CleanupTest", true)
+				TableBooks.markDamaged(placed)
+				if old then old:Destroy() end
+				shelved += 1
+				continue
+			end
+		end
+		if old or #targets == 0 then continue end
+		local target = targets[(i - 1) % #targets + 1]
+		local copy = shelfBookSourceParts[source]:Clone()
+		copy:SetAttribute("RentalCount", 5)
+		copy:SetAttribute("Damaged", true)
+		copy:SetAttribute("CleanupTest", true)
+		local side = if target.counter then -Vector3.xAxis else Vector3.zAxis
+		TableBooks.place(target.model, copy, source, TableBooks.stackFrame(target.top, side), if target.counter then 0.04 else 0)
+	end
+	print("One-time cleanup test for rhyzeeel. Damaged copies placed on shelves:", shelved)
+	return true
+end
+
 local function loadSavedPlotBuild(player, plot)
 	if not player or not plot or tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then
 		return false, "player does not own this plot"
@@ -6018,7 +6319,8 @@ local function loadSavedPlotBuild(player, plot)
 		end)
 	end
 	local restored = restorePlotBuildEntries(plot, modelEntries, player.UserId)
-	if restored and initializeFromDefault then
+	local addedTestBooks = restored and addCleanupTestBooks(player, plot)
+	if restored and (initializeFromDefault or addedTestBooks) then
 		persistPlotBuild(plot)
 	end
 	return restored
@@ -6123,6 +6425,44 @@ game:BindToClose(function()
 	while pendingSaves > 0 do
 		task.wait()
 	end
+end)
+
+task.spawn(function()
+	local truck = require(ReplicatedStorage:WaitForChild("MiniTruck"))(japaneseBookCarton)
+	-- Follow the visible surfaces so the cab roof doesn't extend over the lower bed.
+	local solid = {
+		Frame = true, Cab = true, CabBack = true, Roof = true, Windshield = true,
+		DoorGlass = true, Tire = true, Bumper = true, TailBar = true,
+		Bed = true, DropSide = true, BedRail = true, Tailgate = true, TailRail = true,
+		CartonBase = true, CartonFrontWall = true, CartonBackWall = true,
+		CartonLeftWall = true, CartonRightWall = true,
+	}
+	for _, piece in ipairs(truck:GetDescendants()) do
+		if piece:IsA("BasePart") and (solid[piece.Name] or piece.Name:match("^DisplayBook%d+$")) then
+			piece.CanCollide = true
+			piece.CanQuery = true
+		end
+	end
+	local height = truck:GetExtentsSize().Y
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {floor, furnitureGridFolder}
+	params.RespectCanCollide = true
+	params.MaxParts = 1
+	for radius = 10, 40, 5 do
+		for x = -radius, radius, 5 do
+			for z = -radius, radius, 5 do
+				if math.max(math.abs(x), math.abs(z)) ~= radius then continue end
+				local base = floor.CFrame * CFrame.new(x, floor.Size.Y/2, z) * furnitureOrientation
+				if #Workspace:GetPartBoundsInBox(base * CFrame.new(0, height/2 + .2, 0), Vector3.new(7, height + .2, 12), params) > 0 then continue end
+				truck:PivotTo(base)
+				truck.Parent = furnitureLand
+				return
+			end
+		end
+	end
+	truck:Destroy()
+	warn("No clear Mini Truck display space on the furniture floor")
 end)
 
 local bikeAssetId = 10669419850

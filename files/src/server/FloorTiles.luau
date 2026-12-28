@@ -1,5 +1,41 @@
--- Extents count whole Tatami tiles from the original tile in world X/Z.
+-- Extents count whole floor tiles from the original tile in world X/Z.
 local FloorTiles = {Size = 2}
+
+function FloorTiles.isFloor(name)
+	return name == "Tatami Floor" or name == "Straight Planks"
+end
+
+-- Joints are inset from the tile edges, half a board apart in adjacent rows.
+-- This keeps the stagger visible even on a single tile.
+function FloorTiles.addPlanks(base)
+	local surface = Instance.new("SurfaceGui")
+	surface.Name = "PlankPattern"
+	surface.Face = Enum.NormalId.Top
+	surface.CanvasSize = Vector2.new(128, 128)
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	surface.LightInfluence = 1
+	surface.Active = false
+	local function stripe(name, x, y, width, height, opacity)
+		local strip = Instance.new("Frame")
+		strip.Name = name
+		strip.BorderSizePixel = 0
+		strip.BackgroundColor3 = Color3.fromRGB(74, 43, 24)
+		strip.BackgroundTransparency = 1 - opacity
+		strip.Position = UDim2.fromScale(x, y)
+		strip.Size = UDim2.fromScale(width, height)
+		strip.Parent = surface
+	end
+	local seam = 3 / surface.CanvasSize.X
+	local rowHeight = 0.5
+	stripe("BoardTone", 0, rowHeight, 1, rowHeight, 0.08)
+	for row = 0, 1 do
+		local y = row * rowHeight
+		local joint = if row == 0 then 0.25 else 0.75
+		stripe("LongSeam", 0, y, 1, seam, 0.36)
+		stripe("EndJoint", joint, y + seam, seam, rowHeight - seam, 0.34)
+	end
+	surface.Parent = base
+end
 
 function FloorTiles.new()
 	return {West = 0, East = 0, North = 0, South = 0}
@@ -57,7 +93,7 @@ function FloorTiles.available(center, bounds, floors, folder, moving)
 	end
 	local size, occupied = FloorTiles.Size, {}
 	for _, tile in ipairs(if folder then folder:GetChildren() else {}) do
-		if tile == moving or tile.Name ~= "Tatami Floor" or not tile:IsA("Model") then continue end
+		if tile == moving or not FloorTiles.isFloor(tile.Name) or not tile:IsA("Model") then continue end
 		local base = tile:FindFirstChild("FloorBase")
 		local delta = (if base and base:IsA("BasePart") then base.Position else tile:GetPivot().Position) - center
 		if math.abs(delta.Y) >= 0.25 then continue end

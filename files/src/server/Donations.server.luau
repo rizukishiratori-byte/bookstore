@@ -925,14 +925,29 @@ end
 clearRhyzeeelOnce()
 task.spawn(refreshTopDonator)
 
-local donationReceiptHandler = ReplicatedStorage:FindFirstChild("DonationReceiptHandler")
-if not donationReceiptHandler then
-	donationReceiptHandler = Instance.new("BindableFunction")
-	donationReceiptHandler.Name = "DonationReceiptHandler"
-	donationReceiptHandler.Parent = ReplicatedStorage
-end
-
-donationReceiptHandler.OnInvoke = function(receiptInfo)
+-- Previously sold category products now grant access automatically for everyone.
+local retiredCategoryProducts = {
+	[3740873592] = true,
+	[3740732160] = true,
+	[3740889192] = true,
+}
+local bookProducts = require(ReplicatedStorage:WaitForChild("BookTypeCatalog")).ById
+MarketplaceService.ProcessReceipt = function(receiptInfo)
+	local name = bookProducts[receiptInfo.ProductId]
+	if name and receiptInfo.ProductId ~= DONATION_PRODUCT_ID and not retiredCategoryProducts[receiptInfo.ProductId] then
+		local handler = script.Parent:FindFirstChild("GrantBookTypeReceipt")
+		local player = Players:GetPlayerByUserId(receiptInfo.PlayerId)
+		if handler and player and receiptInfo.PurchaseId then
+			local ok, granted = pcall(function()
+				return handler:Invoke(player, name, tostring(receiptInfo.PurchaseId))
+			end)
+			if ok and granted then return Enum.ProductPurchaseDecision.PurchaseGranted end
+		end
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	if retiredCategoryProducts[receiptInfo.ProductId] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
 	if type(receiptInfo) ~= "table" or receiptInfo.ProductId ~= DONATION_PRODUCT_ID then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end

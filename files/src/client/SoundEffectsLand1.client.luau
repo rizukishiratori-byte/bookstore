@@ -73,6 +73,7 @@ local BOOK_PRODUCT_UI_SOUND_IDS = {
 	DeleteImpact = SOUND_IDS.ObjectDeleted,
 	Payment = "rbxassetid://101396758527961",
 	OrderAccepted = "rbxassetid://135165335432475",
+	OrderWarning = "rbxassetid://138090596", -- Same warning as BookPickupWarningSound.
 	DeliveryArrived = SOUND_IDS.DeliveryArrived,
 }
 
@@ -160,7 +161,7 @@ bookProductUISoundEvent.Event:Connect(function(effectName)
 			end)
 		end
 	elseif effectName == "OrderWarning" then
-		makeSound("BookProductOrderWarningSound", SOUND_IDS.Locked, 0.5, SoundService)
+		makeSound("BookProductOrderWarningSound", BOOK_PRODUCT_UI_SOUND_IDS.OrderWarning, 0.23, SoundService)
 	end
 end)
 

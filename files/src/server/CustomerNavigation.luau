@@ -73,10 +73,16 @@ local function acquireDoor(navigation, door)
 	end
 	local ticket = {}
 	table.insert(queue, ticket)
-	local deadline = os.clock() + 30
+	-- Keep a moving queue intact, but abandon a stalled crossing promptly.
+	local head = queue[1]
+	local deadline = os.clock() + 8
 	while navigation.active() and door.Parent and os.clock() < deadline
 		and (queue[1] ~= ticket or door:GetAttribute("CustomerUsingDoor")) do
 		task.wait(0.1)
+		if head ~= queue[1] then
+			head = queue[1]
+			deadline = os.clock() + 8
+		end
 	end
 	if not navigation.active() or not door.Parent or os.clock() >= deadline then
 		releaseDoor(door, ticket, false)
@@ -96,10 +102,47 @@ local function contains(area, point)
 	return false
 end
 
+-- SquareFloor includes extra wall grid cells. Use the original claim boundaries
+-- at shared edges, keeping the exterior trim blocked on locked squares too.
+function Navigation.staffBounds(plot)
+	local bounds = {}
+	for name, required in pairs(unlocks) do
+		local square = plot:FindFirstChild(name)
+		local floor = square and square:FindFirstChild("SquareFloor")
+		if floor and required > 0 then
+			local center = floor:GetAttribute("BaseBuildFloorPosition") or floor.Position
+			local half = (floor:GetAttribute("BaseBuildFloorSize") or floor.Size) / 2
+			local low = (center - half):Min(floor.Position - floor.Size / 2)
+			local high = (center + half):Max(floor.Position + floor.Size / 2)
+			table.insert(bounds, {
+				required = required, center = (low + high) / 2,
+				half = (high - low) / 2 + Vector3.one * (Navigation.bodyWidth / 2),
+			})
+		end
+	end
+	return bounds
+end
+
+function Navigation.staffPathAllowed(bounds, progress, a, b)
+	-- Test the whole segment against each padded rectangle, including diagonal shortcuts.
+	local midpoint, delta = (a + b) / 2, (b - a) / 2
+	local dx, dz = math.abs(delta.X), math.abs(delta.Z)
+	for _, region in ipairs(bounds) do
+		if progress >= region.required then continue end
+		local offset, half = midpoint - region.center, region.half
+		if math.abs(offset.X) <= half.X + dx and math.abs(offset.Z) <= half.Z + dz
+			and math.abs(offset.X * delta.Z - offset.Z * delta.X) <= half.X * dz + half.Z * dx then
+			return false
+		end
+	end
+	return true
+end
+
 function Navigation.new(plot, character, humanoid, root, active)
 
 	local self = setmetatable({}, Navigation)
 	self.plot = plot
+	if character:GetAttribute("StaffOwnerId") then self.staffRegions = Navigation.staffBounds(plot) end
 	self.character = character
 	self.humanoid = humanoid
 	self.root = root
@@ -216,6 +259,8 @@ end
 -- Sweep the full walking corridor, including both ends. Low furniture and
 -- seats count as obstacles even when a Humanoid could step up onto them.
 function Navigation:clear(a, b, crossingDoor, steppingAway, ignoredDoor)
+	if self.staffRegions and not Navigation.staffPathAllowed(self.staffRegions,
+		self.plot:GetAttribute("Land1SpaceProgress") or 0, a, b) then return false end
 	local delta = b - a
 	local width = self.bodyWidth
 	local height = self.bodyHeight
@@ -337,7 +382,7 @@ end
 
 -- Land1 is flat. Search the street or unlocked shop floor in X/Z so no
 -- path can use the tops of chairs, cartons, counters, or other plots.
-function Navigation:route(area, targets, seatAccess)
+function Navigation:route(area, targets, access)
 	local start = self:position()
 	local goals = {}
 	for _, target in ipairs(targets) do
@@ -345,8 +390,8 @@ function Navigation:route(area, targets, seatAccess)
 			table.insert(goals, target)
 		end
 	end
-	if #goals == 0 and not seatAccess then return nil end
-	local destinations = if #goals > 0 then goals else {seatAccess.center}
+	if #goals == 0 and not access then return nil end
+	local destinations = if #goals > 0 then goals else {access.center}
 	table.sort(goals, function(a, b) return (a - start).Magnitude < (b - start).Magnitude end)
 	local links = self:doorLinks(area)
 	local step = if area == self.streets then 3 else 1
@@ -379,7 +424,7 @@ function Navigation:route(area, targets, seatAccess)
 				return buildRoute(node, goal)
 			end
 		end
-		if seatAccess and seatAccess.canSitFrom(point) then return buildRoute(node) end
+		if access and contains(area, point) and access.canReachFrom(point) then return buildRoute(node) end
 
 		for _, link in ipairs(links) do
 			local distance = (point - link.from).Magnitude
@@ -413,7 +458,8 @@ function Navigation:move(goal, crossingDoor, stopShort, steppingAway, ignoredDoo
 		if interruptible and self.pauseForCustomer then break end
 		local point = self:position()
 		local delta = goal - point
-		if delta.Magnitude <= (stopShort or 0.1) then
+		local tolerance = stopShort or (if self.staffRegions and not crossingDoor then 0.3 else 0.1)
+		if delta.Magnitude <= tolerance then
 			arrived = true
 			break
 		end
@@ -440,10 +486,17 @@ function Navigation:move(goal, crossingDoor, stopShort, steppingAway, ignoredDoo
 		elseif os.clock() - lastProgress > 0.8 then
 			break
 		end
-		humanoid:Move(delta.Unit * math.min(1, delta.Magnitude * 1.5))
+		local speed = math.min(1, delta.Magnitude * (if self.staffRegions then 0.9 else 1.5))
+		humanoid:Move(delta.Unit * speed)
 		task.wait()
 	end
-	if humanoid.Parent then humanoid:Move(Vector3.zero) end
+	if humanoid.Parent then
+		humanoid:Move(Vector3.zero)
+		if self.staffRegions and self.root.Parent then
+			local velocity = self.root.AssemblyLinearVelocity
+			self.root.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
+		end
+	end
 	return arrived
 end
 
@@ -499,8 +552,11 @@ function Navigation:cross(door, start, goal, side)
 		if not wasOpen then
 			customerOpenedDoors[door] = true
 		end
-		task.wait(if side then 0.75 else 0.5)
-		if side and door:GetAttribute("OpenSide") ~= side then return false end
+		-- Only the first arrival needs to wait for a moving panel.
+		local remaining = (door:GetAttribute("DoorOpenReadyAt") or 0) - os.clock()
+		if remaining > 0 then task.wait(remaining) end
+		if not door.Parent or not door:GetAttribute("Open")
+			or (side and door:GetAttribute("OpenSide") ~= side) then return false end
 		return self:move(goal, side ~= nil, nil, nil, door)
 	end)
 	local cleanupOk, cleanupError = pcall(function()
@@ -514,7 +570,8 @@ function Navigation:cross(door, start, goal, side)
 				and safeToClose and close.Parent then
 				close:Invoke()
 				customerOpenedDoors[door] = nil
-				task.wait(if side then 0.75 else 0.5)
+				-- The door controller cancels a closing tween on the next open.
+				-- Release the crossing as soon as the rig is clear.
 			end
 		end
 	end)
@@ -560,6 +617,10 @@ end
 function Navigation:recoverFromBlock(area, goals)
 	if not self.active() then return false end
 	local point = self:position()
+	local progress = self.plot:GetAttribute("Land1SpaceProgress") or 0
+	local outsideMargin = self.staffRegions and not Navigation.staffPathAllowed(self.staffRegions, progress, point, point)
+	-- A blocked destination is not a reason to relocate a stationary employee.
+	if self.staffRegions and self:clear(point, point) then return false end
 	local facing = Vector3.zero
 	local nearestGoalDistance = math.huge
 	for _, goal in ipairs(goals) do
@@ -572,7 +633,11 @@ function Navigation:recoverFromBlock(area, goals)
 	for radius = 1, 3 do
 		for _, direction in ipairs(escapeDirections) do
 			local target = point + direction * radius
-			if contains(area, target) and self:placeOnGround(target, facing) then
+			-- If the rig drifted into the margin, every segment starting there
+			-- fails. placeOnGround still checks the entire landing footprint.
+			if contains(area, target) and (not self.staffRegions or outsideMargin
+				or Navigation.staffPathAllowed(self.staffRegions, progress, point, target))
+				and self:placeOnGround(target, facing) then
 				return true
 			end
 		end
@@ -580,7 +645,7 @@ function Navigation:recoverFromBlock(area, goals)
 	return false
 end
 
-function Navigation:walk(area, goals, stopShort, seatAccess)
+function Navigation:walk(area, goals, stopShort, access)
 	local attempt = 0
 	while attempt < 3 do
 		if not self.active() then return false end
@@ -589,22 +654,27 @@ function Navigation:walk(area, goals, stopShort, seatAccess)
 			self.pauseForCustomer()
 			if not self.active() then return false end
 		end
-		local route = self:route(area, goals, seatAccess)
-		if route and self:follow(area, route, stopShort) and not seatAccess then return true end
+		local route = self:route(area, goals, access)
+		if route and self:follow(area, route, stopShort) and not access then return true end
 		if not self.active() then return false end
 		if self.pauseForCustomer then continue end
+		-- An exhausted search from a clear spot won't improve by shifting
+		-- the rig sideways. Let the caller choose another destination.
+		if not route and (not access or self.staffRegions) and self:clear(self:position(), self:position()) then
+			return false
+		end
 		attempt += 1
-		if seatAccess then
-			-- The rig may already be in the aisle even when it cannot
-			-- complete the last turn into the precise standing position.
-			if seatAccess.canSitFrom(self:position()) then return true end
+		if access then
+			-- Check the actual stop position, including the movement tolerance.
+			local point = self:position()
+			if contains(area, point) and access.canReachFrom(point, true) then return true end
 		end
 		if attempt < 3 then
-			if seatAccess then
+			if access then
 				self:stepAway(area)
 				local point = self:position()
 				if not self:clear(point, point) then
-					self:recoverFromBlock(area, {seatAccess.center})
+					self:recoverFromBlock(area, {access.center})
 				end
 				task.wait(0.1)
 			elseif self:recoverFromBlock(area, goals) then
@@ -735,7 +805,7 @@ local function seatAccessFor(nav, model, matchedTable, seat, floors)
 	local outward = if alongX then Vector3.xAxis * math.sign(relative.X) else Vector3.zAxis * math.sign(relative.Z)
 	local edge = (if alongX then size.X else size.Z) / 2
 	local center = flat(seat.Position, nav.y)
-	local function canSitFrom(point)
+	local function canReachFrom(point)
 		local offset = frame:PointToObjectSpace(point)
 		local depth = offset:Dot(outward)
 		local lateral = math.abs(if alongX then offset.Z else offset.X)
@@ -743,7 +813,7 @@ local function seatAccessFor(nav, model, matchedTable, seat, floors)
 		if depth < edge or lateral > depth + 0.15 or (point - center).Magnitude > 3.1 then return false end
 		return contains(floors, point) and nav:clear(point, point)
 	end
-	return {center = center, canSitFrom = canSitFrom}
+	return {center = center, canReachFrom = canReachFrom}
 end
 
 function Navigation:approach(model, matchedTable, seat)
@@ -753,7 +823,7 @@ function Navigation:approach(model, matchedTable, seat)
 	if not access then return false end
 	if not self:walk(floors, {}, nil, access) or not self.active() then return false end
 	local current = seatAccessFor(self, model, matchedTable, seat, self:floors())
-	return current ~= nil and current.canSitFrom(self:position())
+	return current ~= nil and current.canReachFrom(self:position())
 end
 
 function Navigation:enterSeat(seat)
@@ -784,11 +854,38 @@ function Navigation:shelfFront(shelf, clearance)
 	return target, frame
 end
 
+function Navigation:walkToWorkSpot(home)
+	local floors = self:floors()
+	if self:walk(floors, {home}) then return true end
+	if not self.active() then return false end
+	local alternatives = {}
+	for _, direction in ipairs(escapeDirections) do
+		table.insert(alternatives, home + direction * 2)
+	end
+	return self:walk(floors, alternatives)
+end
+
 function Navigation:approachShelfFront(shelf, clearance)
 	local target, frame = self:shelfFront(shelf, clearance)
-	if not target or not self:walk(self:floors(), {target}) or not shelf:IsDescendantOf(self.plot) then
-		return false
+	if not target then return false end
+	local floors = self:floors()
+	if not self:walk(floors, {target}) then
+		if not self.active() or not shelf:IsDescendantOf(self.plot) then return false end
+		local board = shelf:FindFirstChild("Shelf1")
+		if not board then return false end
+		local alternatives = {}
+		local side = math.clamp(board.Size.Z / 2 - 0.75, 0, 2)
+		for _, offset in ipairs({0, side, -side}) do
+			local front = flat(board.Position + board.CFrame.LookVector * offset
+				+ board.CFrame.RightVector * (board.Size.X / 2 + 1), self.y)
+			for _, distance in ipairs({0, 1, 2}) do
+				local spot = front + board.CFrame.RightVector * distance
+				if self:canWalk(floors, front, spot) then table.insert(alternatives, spot) end
+			end
+		end
+		if #alternatives == 0 or not self:walk(floors, alternatives) then return false end
 	end
+	if not shelf:IsDescendantOf(self.plot) then return false end
 	self:face(frame.Position)
 	return true
 end
@@ -870,7 +967,7 @@ function Navigation:dismount(seat, chair, approach, facing)
 end
 
 -- Both customers and staff use the same R15 movement track and fade times.
-function Navigation.bindWalk(humanoid)
+function Navigation.bindWalk(humanoid, staffNav)
 	local animator = humanoid:FindFirstChildOfClass("Animator")
 	if not animator then
 		animator = Instance.new("Animator")
@@ -882,13 +979,30 @@ function Navigation.bindWalk(humanoid)
 	walkAnimation:Destroy()
 	walkTrack.Priority = Enum.AnimationPriority.Movement
 	walkTrack.Looped = true
-	humanoid.Running:Connect(function(speed)
+	local function update(speed)
 		if speed > 0.1 and not humanoid.SeatPart then
 			if not walkTrack.IsPlaying then walkTrack:Play(0.15) end
 		elseif walkTrack.IsPlaying then
 			walkTrack:Stop(0.15)
 		end
-	end)
+	end
+	if staffNav then
+		-- A movement request can remain active while the rig is stationary.
+		task.spawn(function()
+			local previous = staffNav:position()
+			while staffNav.active() do
+				local elapsed = task.wait(0.1)
+				if not staffNav.active() then break end
+				local point = staffNav:position()
+				local speed = (point - previous).Magnitude / elapsed
+				update(if humanoid.MoveDirection.Magnitude > 0 and speed > 0.4 then speed else 0)
+				previous = point
+			end
+			if walkTrack.IsPlaying then walkTrack:Stop(0.15) end
+		end)
+	else
+		humanoid.Running:Connect(update)
+	end
 	return animator, walkTrack
 end
 
@@ -942,29 +1056,35 @@ function Navigation:useEntrance(entering)
 	local floors = self:floors()
 	local _, entrances = self:doorLinks(floors)
 	local area = if entering then self.streets else floors
-	local orderedEntrances = entrances
-	if not entering and self.entryDoor then
-		orderedEntrances = {}
-		for _, entrance in ipairs(entrances) do
-			if entrance.door ~= self.entryDoor or entrance.side ~= self.entrySide then
-				table.insert(orderedEntrances, entrance)
-			end
-		end
-		for _, entrance in ipairs(entrances) do
-			if entrance.door == self.entryDoor and entrance.side == self.entrySide then
-				table.insert(orderedEntrances, entrance)
-			end
+	if self.staffRegions then
+		local point = self:position()
+		if not self:clear(point, point) then
+			self:recoverFromBlock(area, {if entering then self.inside else self.outside})
 		end
 	end
+	-- Choose a free entrance before joining a line at a different door.
+	local position = self:position()
+	for _, entrance in ipairs(entrances) do
+		local queue = doorQueues[entrance.door]
+		entrance.waiting = if queue then #queue else 0
+		entrance.used = not entering and entrance.door == self.entryDoor and entrance.side == self.entrySide
+		local approach = if entering then entrance.outside else entrance.inside
+		entrance.distance = (position - approach).Magnitude
+	end
+	table.sort(entrances, function(a, b)
+		if a.waiting ~= b.waiting then return a.waiting < b.waiting end
+		if a.used ~= b.used then return not a.used end
+		return a.distance < b.distance
+	end)
 	-- Prefer a player-built storefront door over an open stretch of sidewalk.
-	for _, entrance in ipairs(orderedEntrances) do
+	for _, entrance in ipairs(entrances) do
 		local landing = entrance.landing or entrance.outside
 		local from = if entering then landing else entrance.inside
 		local to = if entering then entrance.inside else landing
 		local approach = if entering then entrance.outside else entrance.inside
-		-- Reserve the final approach as well as the opening. Two customers
-		-- travelling in opposite directions must not stand in each other's way.
-		local stopShort = 5
+		-- Approach the doorway while the previous visitor crosses. Reserve
+		-- only the last body length and the opening itself.
+		local stopShort = self.bodyWidth
 		if self:walk(area, { approach }, stopShort) and self:cross(entrance.door, from, to, entrance.side) then
 			if not entering and entrance.landing and not self:move(entrance.outside) then
 				self.pendingStreet = entrance.outside
@@ -1020,8 +1140,10 @@ end
 
 function Navigation:atExit()
 	local point = self:position()
+	-- Staff need to stay beside their own plot for deliveries. A departing
+	-- customer who is already on the street has completed the trip.
 	return contains(self.streets, point) and not contains(self:floors(), point)
-		and math.abs(point.Z - self.frontCenterZ) <= self.frontHalfDepth + 0.5
+		and (not self.staffRegions or math.abs(point.Z - self.frontCenterZ) <= self.frontHalfDepth + 0.5)
 end
 
 function Navigation:leave()

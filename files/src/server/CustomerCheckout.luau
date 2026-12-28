@@ -48,6 +48,9 @@ local products = {
 	["Tokyo Times"] = {Source = "TokyoTimesNewspaper", Type = "Newspapers"},
 	["Mainichi News"] = {Source = "MainichiNewspaper", Type = "Newspapers"},
 }
+for _, title in ipairs(require(script.Parent.BookCarry).AgeSpecificBooks or {}) do
+	products[title.Name] = {Source = title.Source, Type = title.Type}
+end
 local bySource, names, categories = {}, {}, {}
 for title, product in pairs(products) do
 	prices[title] = prices[product.Type]

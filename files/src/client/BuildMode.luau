@@ -1,6 +1,58 @@
 local BuildMode = {}
+local function buildBlocked(plot)
+	if plot:GetAttribute("ShopOpen") ~= false then
+		return "Close the shop at the computer before building."
+	end
+	if (plot:GetAttribute("ActiveCustomerVisits") or 0) > 0 then
+		return "Wait for customers to leave or use Empty Shop at the computer."
+	end
+	return nil
+end
+
+-- Only the builder hides staff. Restore carried objects when they leave the staff folder.
+local staffFolder
+local connections = {}
+local hidden = {}
+local function restoreStaffItem(item)
+	local state = hidden[item]
+	if state then
+		hidden[item] = nil
+		item[state.property] = state.value
+	end
+end
+
+local function hideStaffItem(item)
+	if hidden[item] or not staffFolder or not item:IsDescendantOf(staffFolder) then return end
+	local property, value
+	if item:IsA("BasePart") or item:IsA("Decal") then
+		property, value = "LocalTransparencyModifier", 1
+	elseif item:IsA("BillboardGui") or item:IsA("SurfaceGui") or item:IsA("Highlight")
+		or item:IsA("ParticleEmitter") or item:IsA("Beam") or item:IsA("Trail") then
+		property, value = "Enabled", false
+	elseif item:IsA("Humanoid") then
+		property, value = "DisplayDistanceType", Enum.HumanoidDisplayDistanceType.None
+	else
+		return
+	end
+	hidden[item] = {property = property, value = item[property]}
+	item[property] = value
+end
+
+local function updateHiddenStaff(folder)
+	if folder == staffFolder then return end
+	for _, connection in ipairs(connections) do connection:Disconnect() end
+	table.clear(connections)
+	for item in pairs(hidden) do restoreStaffItem(item) end
+	staffFolder = folder
+	if folder then
+		connections[1] = folder.DescendantAdded:Connect(hideStaffItem)
+		connections[2] = folder.DescendantRemoving:Connect(restoreStaffItem)
+		for _, item in ipairs(folder:GetDescendants()) do hideStaffItem(item) end
+	end
+end
+local ShelfStack
 local FloorTiles
-local renderWallGrain, WallPath
+local WoodGrain, WallPath
 
 local function isWindow(name)
 	return name == "Wooden Grid Door" or name == "Wooden Sliding Glass Window"
@@ -79,7 +131,7 @@ local function updateFloorCopies(data, preview)
 		local tile = copies[i]
 		if not tile then
 			tile = preview:Clone()
-			tile.Name = "TatamiExtensionPreview"
+			tile.Name = "FloorExtensionPreview"
 			copies[i] = tile
 		end
 		tile:PivotTo(pivot + offset)
@@ -151,12 +203,12 @@ local function dragFloorCorner(data, drag, position, camera)
 end
 
 local function loadWallHelpers()
-	if renderWallGrain and WallPath then return true end
+	if WoodGrain and WallPath then return true end
 	local storage = game:GetService("ReplicatedStorage")
 	local grain = storage:FindFirstChild("BuildWallGrain")
 	local path = storage:FindFirstChild("BuildWallPath")
 	if not grain or not path then return false end
-	renderWallGrain = require(grain)
+	WoodGrain = require(grain)
 	WallPath = require(path)
 	return true
 end
@@ -287,7 +339,6 @@ local function updateCorners(data, tint)
 				part.Color = Color3.new(color.R * tint.R, color.G * tint.G, color.B * tint.B)
 				if part.Size.X ~= run.Length then
 					part.Size = Vector3.new(run.Length, part.Size.Y, part.Size.Z)
-					renderWallGrain(part)
 				end
 			end
 		end
@@ -693,6 +744,7 @@ function BuildMode.init(context)
 		}
 		local tile = Instance.new("TextButton")
 		tile.Name = modelName:gsub("[^%w]", "") .. "ItemTile"
+		tile:SetAttribute("ModelName", modelName)
 		tile.Position = tilePosition
 		tile.Size = UDim2.fromOffset(112, 112)
 		tile.BackgroundColor3 = Color3.fromRGB(246, 183, 209)
@@ -714,7 +766,7 @@ function BuildMode.init(context)
 		local thumbnailAssetId = thumbnailAssetIds[modelName]
 		local isWindowThumbnail = modelName == "Wooden Grid Door" or modelName == "Wooden Sliding Glass Window"
 		local isWoodWallThumbnail = modelName == "Wooden Tall Wall" or modelName == "Wooden Short Wall"
-		local previewClass = if thumbnailAssetId then "ImageLabel"
+		local previewClass = if thumbnailAssetId or modelName == "Straight Planks" then "ImageLabel"
 			elseif isWindowThumbnail or isWoodWallThumbnail then "Frame"
 			else "ViewportFrame"
 		local preview = Instance.new(previewClass)
@@ -727,6 +779,28 @@ function BuildMode.init(context)
 		if thumbnailAssetId then
 			preview.Image = "rbxassetid://" .. thumbnailAssetId
 			preview.ScaleType = Enum.ScaleType.Fit
+		elseif modelName == "Straight Planks" then
+			-- Use the actual tile's grain and joints for the catalog swatch.
+			task.spawn(function()
+				local folder = ReplicatedStorage:WaitForChild("ShelfPreviewModels")
+				local base = folder:WaitForChild(modelName):WaitForChild("FloorBase")
+				preview.BackgroundColor3 = base.Color
+				local grain = base:FindFirstChild("FurnitureWoodGrain")
+				if grain then
+					preview.Image = grain.Texture
+					preview.ImageTransparency = grain.Transparency
+				end
+				for _, stripe in ipairs(base:WaitForChild("PlankPattern"):GetChildren()) do
+					local copy = stripe:Clone()
+					copy.ZIndex = preview.ZIndex + 1
+					if copy.Name == "LongSeam" then
+						copy.Size = UDim2.new(1, 0, 0, 3)
+					elseif copy.Name == "EndJoint" then
+						copy.Size = UDim2.new(0, 3, stripe.Size.Y.Scale, 0)
+					end
+					copy.Parent = preview
+				end
+			end)
 		elseif preview:IsA("ViewportFrame") then
 			preview.Ambient = Color3.fromRGB(210, 210, 210)
 			preview.LightColor = Color3.fromRGB(255, 255, 255)
@@ -835,7 +909,7 @@ function BuildMode.init(context)
 				end
 				local previewModel
 				if isWoodWallThumbnail then
-					-- Copy the actual wall geometry and its wood-grain SurfaceGuis into
+					-- Copy the actual wall geometry and its wood textures into
 					-- the viewport so the thumbnail matches the Furniture Area model.
 					previewModel = Instance.new("Model")
 					local sourceBounds = sourceModel:GetBoundingBox()
@@ -853,7 +927,7 @@ function BuildMode.init(context)
 							previewPart.Anchored = true
 							previewPart.Parent = previewModel
 							for _, child in ipairs(sourcePart:GetChildren()) do
-								if child:IsA("SurfaceGui") and child.Name == "SeamlessWoodGrain" then
+								if child:IsA("Texture") and child.Name == "FurnitureWoodGrain" then
 									child:Clone().Parent = previewPart
 								end
 							end
@@ -923,7 +997,10 @@ function BuildMode.init(context)
 	local lanternTile = createShelfItemTile("Lantern", "Lantern", UDim2.fromOffset(0, 162))
 	local woodenTallWallTile = createShelfItemTile("Wooden Tall Wall", "Wooden Tall Wall", UDim2.fromOffset(0, 42))
 	local woodenShortWallTile = createShelfItemTile("Wooden Short Wall", "Wooden Short Wall", UDim2.fromOffset(120, 42))
-	local tatamiFloorTile = createShelfItemTile("Tatami Floor", "Tatami Floor", UDim2.fromOffset(0, 162))
+	local floorItems = {
+		createShelfItemTile("Tatami Floor", "Tatami Floor", UDim2.fromOffset(0, 42)),
+		createShelfItemTile("Straight Planks", "Straight Planks", UDim2.fromOffset(120, 42)),
+	}
 	local woodenWindowTile = createShelfItemTile("Wooden Grid Door", "Wooden Grid Door", UDim2.fromOffset(0, 42))
 	local woodenGlassWindowTile = createShelfItemTile("Wooden Sliding Glass Window", "Wooden Sliding Glass Window", UDim2.fromOffset(120, 42))
 	local woodenDoorTile = createShelfItemTile("Wooden Door", "Wooden Door", UDim2.fromOffset(0, 42))
@@ -935,7 +1012,7 @@ function BuildMode.init(context)
 		["Chairs"] = {woodenChairTile, sittingCushionTile},
 		["Lights"] = {tableLampTile, ceilingLightTile, lanternTile},
 		["Walls"] = {woodenTallWallTile, woodenShortWallTile},
-		["Floor"] = {tatamiFloorTile},
+		["Floor"] = floorItems,
 		["Doors"] = {woodenDoorTile},
 		["Window"] = {woodenWindowTile, woodenGlassWindowTile},
 	}
@@ -1012,7 +1089,7 @@ function BuildMode.init(context)
 			lanternTile.Visible = categoryName == "Lights"
 			woodenTallWallTile.Visible = categoryName == "Walls"
 			woodenShortWallTile.Visible = categoryName == "Walls"
-			tatamiFloorTile.Visible = categoryName == "Floor"
+			for _, tile in ipairs(floorItems) do tile.Visible = categoryName == "Floor" end
 			woodenWindowTile.Visible = categoryName == "Window"
 			woodenGlassWindowTile.Visible = categoryName == "Window"
 			woodenDoorTile.Visible = categoryName == "Doors"
@@ -1035,7 +1112,7 @@ function BuildMode.init(context)
 		lanternTile.Visible = false
 		woodenTallWallTile.Visible = false
 		woodenShortWallTile.Visible = false
-		tatamiFloorTile.Visible = false
+		for _, tile in ipairs(floorItems) do tile.Visible = false end
 		woodenWindowTile.Visible = false
 		woodenGlassWindowTile.Visible = false
 		woodenDoorTile.Visible = false
@@ -1273,7 +1350,7 @@ function BuildMode.init(context)
 		placementInstruction.TextColor3 = Color3.fromRGB(255, 255, 255)
 		placementInstruction.Visible = true
 		task.delay(3, function()
-			if placementFeedbackToken == token and selectedShelfPreview then
+			if placementFeedbackToken == token and (selectedShelfPreview or not isBuildModeOpen) then
 				placementInstruction.Visible = false
 			end
 		end)
@@ -1341,7 +1418,7 @@ function BuildMode.init(context)
 		return itemName == "Wooden Tall Wall" or itemName == "Wooden Short Wall"
 	end
 	local function stackingShelf(itemName, surface)
-		return surface.Name == "Top" and (itemName == "Single Wooden Shelf" or itemName == "Double Wooden Shelf")
+		return surface and surface.Name == "Top" and ShelfStack and ShelfStack.isShelf(itemName)
 	end
 	local function snapOnSurface(data, surface, hit, width, depth)
 		if stackingShelf(data.ItemName, surface) then
@@ -1488,7 +1565,7 @@ function BuildMode.init(context)
 		if itemName == "Sitting Cushion" or part:GetAttribute("IsPlacedShelfBook") or part:GetAttribute("IsTableBook") then
 			return false
 		end
-		return not woodOnlyColorItems[itemName] or part.Material == Enum.Material.Wood
+		return not woodOnlyColorItems[itemName] or part.Material == Enum.Material.Wood or part:GetAttribute("WoodFinish")
 	end
 	local selectedObjectColorIndex = 1
 	local objectColorButtons = {}
@@ -1768,19 +1845,12 @@ function BuildMode.init(context)
 			local panel = wall and wall:FindFirstChild(panelName, true)
 			if panel and panel:IsA("BasePart") then
 				if not windowPreviewWallPanels[panel] then
-					local surfaceGuiStates = {}
-					for _, descendant in ipairs(panel:GetDescendants()) do
-						if descendant:IsA("SurfaceGui") then
-							surfaceGuiStates[descendant] = descendant.Enabled
-						end
-					end
 					windowPreviewWallPanels[panel] = {
 						Transparency = panel.Transparency,
 						LocalTransparencyModifier = panel.LocalTransparencyModifier,
 						CanCollide = panel.CanCollide,
 						CanTouch = panel.CanTouch,
 						CanQuery = panel.CanQuery,
-						SurfaceGuis = surfaceGuiStates,
 					}
 				end
 				panel.Transparency = if isOpen then 1 else 0
@@ -1788,11 +1858,7 @@ function BuildMode.init(context)
 				panel.CanCollide = not isOpen
 				panel.CanTouch = not isOpen
 				panel.CanQuery = not isOpen
-				for _, descendant in ipairs(panel:GetDescendants()) do
-					if descendant:IsA("SurfaceGui") then
-						descendant.Enabled = not isOpen
-					end
-				end
+				WoodGrain.syncWall(panel)
 			end
 		end
 	end
@@ -1821,23 +1887,14 @@ function BuildMode.init(context)
 					panel.CanCollide = not isOpen
 					panel.CanTouch = not isOpen
 					panel.CanQuery = not isOpen
-					for _, descendant in ipairs(panel:GetDescendants()) do
-						if descendant:IsA("SurfaceGui") then
-							descendant.Enabled = not isOpen
-						end
-					end
 				else
 					panel.Transparency = savedState.Transparency
 					panel.LocalTransparencyModifier = savedState.LocalTransparencyModifier
 					panel.CanCollide = savedState.CanCollide
 					panel.CanTouch = savedState.CanTouch
 					panel.CanQuery = savedState.CanQuery
-					for surfaceGui, enabled in pairs(savedState.SurfaceGuis) do
-						if surfaceGui.Parent then
-							surfaceGui.Enabled = enabled
-						end
-					end
 				end
+				WoodGrain.syncWall(panel)
 			end
 		end
 		table.clear(windowPreviewWallPanels)
@@ -1851,7 +1908,7 @@ function BuildMode.init(context)
 		if appliedTabletopGridVisibility ~= isBuildModeOpen then
 			for _, descendant in ipairs(Workspace:GetDescendants()) do
 			if descendant:IsA("SurfaceGui")
-				and (descendant.Name == "TabletopBuildGrid" or descendant.Name == "TatamiFloorBuildGrid") then
+				and (descendant.Name == "TabletopBuildGrid" or descendant.Name == "FloorTileBuildGrid") then
 					descendant.Enabled = isBuildModeOpen
 				end
 			end
@@ -1865,7 +1922,7 @@ function BuildMode.init(context)
 			descendant.Transparency = isBuildModeOpen and isPlayerInsideFurnitureArea() and 0.15 or 1
 			descendant.LocalTransparencyModifier = 0
 		elseif descendant:IsA("SurfaceGui")
-			and (descendant.Name == "TabletopBuildGrid" or descendant.Name == "TatamiFloorBuildGrid") then
+			and (descendant.Name == "TabletopBuildGrid" or descendant.Name == "FloorTileBuildGrid") then
 			descendant.Enabled = isBuildModeOpen
 		elseif descendant:IsA("BasePart") and string.match(descendant.Name, "^BookFrontRow") then
 			task.defer(function()
@@ -1888,8 +1945,8 @@ function BuildMode.init(context)
 		local data = selectedShelfPlacementData
 		restorePreviewWallPanels(placedSuccessfully == true)
 		if data and data.HiddenOriginalParts then
-			for light, enabled in pairs(data.HiddenLampLights or {}) do
-				if light.Parent then light.Enabled = enabled end
+			for object, enabled in pairs(data.HiddenEffects or {}) do
+				if object.Parent then object.Enabled = enabled end
 			end
 			for part, transparency in pairs(data.HiddenOriginalParts) do
 				if part.Parent then
@@ -2004,7 +2061,6 @@ function BuildMode.init(context)
 			for part in pairs(data.PreviewOriginalColors) do
 				if part.Size.X ~= length then
 					part.Size = Vector3.new(length, part.Size.Y, part.Size.Z)
-					renderWallGrain(part)
 				end
 			end
 		end
@@ -2062,6 +2118,7 @@ function BuildMode.init(context)
 			if data.Path then updateCorners(data, objectColorTints[data.ColorIndex]) end
 		end
 		local coverageSurfaces = if data.SupportTableTop then {data.SupportTableTop} else data.GroundFloors or data.Floors
+		local stacked = stackingShelf(data.ItemName, data.SupportTableTop)
 		local samples = {
 			Vector2.new(-footprintX / 2, -footprintZ / 2),
 			Vector2.new(-footprintX / 2, footprintZ / 2),
@@ -2070,6 +2127,10 @@ function BuildMode.init(context)
 		}
 		local attached = data.BoundTallWall ~= nil and (isWindow(data.ItemName) or data.ItemName == "Wooden Door")
 		if isWallItem or attached then table.clear(samples) end
+		if stacked then
+			isSafePlacement = isSafePlacement and ShelfStack.fits(data.SupportTableTop, targetBoundsCFrame, placementBoundsSize)
+			table.clear(samples)
+		end
 		if attached then
 			local window = isWindow(data.ItemName)
 			local supports, center = WallPath.openingWalls(data.PlacementArea:FindFirstChild("PlacedFurniture"),
@@ -2099,11 +2160,12 @@ function BuildMode.init(context)
 		end
 		-- Floor coverings can sit underneath furniture, so only enforce object
 		-- overlap rules for other build items.
-		local allowsObjectOverlap = attached or data.ItemName == "Tatami Floor"
+		local allowsObjectOverlap = attached or data.FloorBounds ~= nil
 			or data.ItemName == "Wooden Grid Door" or data.ItemName == "Wooden Sliding Glass Window"
 			or isWallItem
 		if overlapArea and not allowsObjectOverlap and isSafePlacement then
 			for _, part in ipairs(Workspace:GetPartBoundsInBox(placementCheckCFrame, overlapSize, overlapParams)) do
+				if stacked and ShelfStack.canTouch(part, placementCheckCFrame, placementBoundsSize, data.SupportTableTop) then continue end
 				local partOfSmallTable = data.ItemName == "Sitting Cushion" and part:FindFirstAncestor("Small Table") ~= nil
 				local partOfSittingCushion = data.ItemName == "Small Table" and part:FindFirstAncestor("Sitting Cushion") ~= nil
 				local partOfChairTablePair = (data.ItemName == "Square Wooden Table" and part:FindFirstAncestor("Wooden Chair") ~= nil)
@@ -2123,7 +2185,8 @@ function BuildMode.init(context)
 					or part:FindFirstAncestor("Wooden Sliding Glass Window") ~= nil
 				local partOfDoor = data.ItemName == "Wooden Door"
 					and part:FindFirstAncestor("Wooden Door") ~= nil
-				local partOfTatamiFloor = part:FindFirstAncestor("Tatami Floor") ~= nil
+				local partOfFloor = part:FindFirstAncestor("Tatami Floor") ~= nil
+					or part:FindFirstAncestor("Straight Planks") ~= nil
 				local isPlotBoundaryPart = data.PlacementArea ~= nil
 					and data.PlacementArea.Name ~= "Furnitures"
 					and data.PlacementArea.Name ~= "Book Products Area"
@@ -2138,7 +2201,7 @@ function BuildMode.init(context)
 					and (data.ItemName ~= "Wooden Door" or not part:FindFirstAncestor("Wooden Tall Wall"))))
 				local partOfMovingModel = data.MovingModel ~= nil and part:IsDescendantOf(data.MovingModel)
 				if data.CarriedLamps and data.CarriedLamps[part:FindFirstAncestor("Table Lamp")] then continue end
-				if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfBoundDoorWall and not partOfWindow and not partOfDoor and not partOfTatamiFloor and not plotBoundaryOverlapAllowed
+				if not partOfMovingModel and not partOfSmallTable and not partOfSittingCushion and not partOfChairTablePair and not wallOverlapAllowed and not partOfBoundDoorWall and not partOfWindow and not partOfDoor and not partOfFloor and not plotBoundaryOverlapAllowed
 					and part.Name ~= "GrayFloor" and part.Name ~= "SquareFloor"
 					and part.Name ~= "BuildGridLine" and part.Name ~= "FurnitureGridLine" then
 					isSafePlacement = false
@@ -2254,7 +2317,12 @@ function BuildMode.init(context)
 	end
 
 	local function spawnSelectedShelfPreview(itemName, existingModel)
-		if itemName == "Tatami Floor" and not FloorTiles then
+		if not ShelfStack and (itemName == "Single Wooden Shelf" or itemName == "Double Wooden Shelf") then
+			local module = ReplicatedStorage:FindFirstChild("BuildShelfStack")
+			if module then ShelfStack = require(module) end
+		end
+		local isFloor = itemName == "Tatami Floor" or itemName == "Straight Planks"
+		if isFloor and not FloorTiles then
 			local module = ReplicatedStorage:FindFirstChild("BuildFloorTiles")
 			if not module then
 				showPlacementFeedback("Floor tools are still loading. Try again shortly.")
@@ -2313,7 +2381,8 @@ function BuildMode.init(context)
 			return
 		end
 
-		local sourceBoundsCFrame, boundsSize = shelfSource:GetBoundingBox()
+		local measure = if ShelfStack then ShelfStack.bounds else shelfSource.GetBoundingBox
+		local sourceBoundsCFrame, boundsSize = measure(shelfSource)
 		if isWallBuildItem(itemName) then
 			local plank = shelfSource:FindFirstChildWhichIsA("BasePart", true)
 			sourceBoundsCFrame = CFrame.new(sourceBoundsCFrame.Position) * plank.CFrame.Rotation
@@ -2399,7 +2468,7 @@ function BuildMode.init(context)
 			gridOriginZ = plotCenterZ - (tonumber(placementArea:GetAttribute("PlotDepth")) or 64) / 2
 		end
 		local groundFloors = table.clone(floors)
-		local tabletops = if isWoodenWall or itemName == "Tatami Floor" or itemName == "Sitting Cushion"
+		local tabletops = if isWoodenWall or isFloor or itemName == "Sitting Cushion"
 			or itemName == "Wooden Chair"
 			then {} else getBuildTabletops(placementArea)
 		local carriedLamps
@@ -2520,14 +2589,14 @@ function BuildMode.init(context)
 		end
 		selectedShelfPreview = preview
 		updateCategoryPanelVisibility()
-		if (isWoodenWall or itemName == "Tatami Floor") and existingModel then
+		if (isWoodenWall or isFloor) and existingModel then
 			selectedObjectColorIndex = existingModel:GetAttribute("BuildColorIndex") or 1
 			refreshObjectColorSelection()
 		end
 		selectedShelfPlacementData = {
-			FloorBounds = if itemName == "Tatami Floor" then FloorTiles.new() else nil,
-			FloorCopies = if itemName == "Tatami Floor" then {} else nil,
-			FloorOverlayCopies = if itemName == "Tatami Floor" then {} else nil,
+			FloorBounds = if isFloor then FloorTiles.new() else nil,
+			FloorCopies = if isFloor then {} else nil,
+			FloorOverlayCopies = if isFloor then {} else nil,
 			Turns = {},
 			Corners = {},
 			WallTemplate = isWoodenWall and ((previewModels and previewModels:FindFirstChild(itemName)) or shelfSource),
@@ -2599,7 +2668,7 @@ function BuildMode.init(context)
 				end
 			end
 		end
-		local floorTemplate = itemName == "Tatami Floor" and previewModels and previewModels:FindFirstChild(itemName)
+		local floorTemplate = isFloor and previewModels and previewModels:FindFirstChild(itemName)
 		for _, descendant in ipairs(preview:GetDescendants()) do
 			if descendant:IsA("BasePart") then
 				local floorPart = floorTemplate and floorTemplate:FindFirstChild(descendant.Name)
@@ -2641,21 +2710,24 @@ function BuildMode.init(context)
 		end
 		if existingModel then
 			local hiddenOriginalParts = {}
-			local hiddenLights = {}
+			local hiddenEffects = {}
 			for lamp in pairs(carriedLamps or {}) do
 				for _, descendant in ipairs(lamp:GetDescendants()) do
-					if descendant:IsA("BasePart") then
+					if descendant:IsA("BasePart") or descendant:IsA("Texture") then
 						hiddenOriginalParts[descendant] = descendant.LocalTransparencyModifier
 						descendant.LocalTransparencyModifier = 1
 					elseif descendant:IsA("Light") then
-						hiddenLights[descendant] = descendant.Enabled
+						hiddenEffects[descendant] = descendant.Enabled
 						descendant.Enabled = false
 					end
 				end
 			end
-			selectedShelfPlacementData.HiddenLampLights = hiddenLights
+			selectedShelfPlacementData.HiddenEffects = hiddenEffects
 			for _, descendant in ipairs(existingModel:GetDescendants()) do
-				if descendant:IsA("BasePart") then
+				if descendant:IsA("SurfaceGui") and (descendant.Name == "PlankPattern" or descendant.Name == "FloorTileBuildGrid") then
+					hiddenEffects[descendant] = descendant.Enabled
+					descendant.Enabled = false
+				elseif descendant:IsA("BasePart") or descendant:IsA("Texture") then
 					hiddenOriginalParts[descendant] = descendant.LocalTransparencyModifier
 					descendant.LocalTransparencyModifier = 1
 				end
@@ -3192,6 +3264,25 @@ function BuildMode.init(context)
 		local footprintX, footprintZ = getPlacementFootprint(data.ItemName, placementRotation, placementBoundsSize)
 		if data.SupportTableTop then
 			local tabletop = data.SupportTableTop
+			if stackingShelf(data.ItemName, tabletop) then
+				-- Move one grid cell along the dominant shelf axis. Crossing a seam
+				-- selects the adjacent lower shelf instead of clamping to the old one.
+				local axis = tabletop.CFrame:VectorToObjectSpace(worldDirection)
+				local step = if math.abs(axis.X) > math.abs(axis.Z)
+					then Vector3.xAxis * math.sign(axis.X) else Vector3.zAxis * math.sign(axis.Z)
+				requestedPosition = data.BoundsCenter + tabletop.CFrame:VectorToWorldSpace(step * 2)
+				for _, candidate in ipairs(data.Tabletops) do
+					if candidate == tabletop or not stackingShelf(data.ItemName, candidate) then continue end
+					if math.abs(candidate.Position.Y - tabletop.Position.Y) > 0.02 then continue end
+					if not isPositionOnBuildFloor(candidate, requestedPosition, false) then continue end
+					if math.abs(placementRotation.RightVector:Dot(candidate.CFrame.RightVector)) < 0.999
+						or candidate.Size.Z + 0.02 < placementBoundsSize.Z then continue end
+					tabletop = candidate
+					data.FloorPart = candidate
+					data.SupportTableTop = candidate
+					break
+				end
+			end
 			local localRequested = tabletop.CFrame:PointToObjectSpace(requestedPosition)
 			local localX, localZ = snapOnSurface(data, tabletop, localRequested, footprintX, footprintZ)
 			data.BoundsCenter = tabletop.CFrame:PointToWorldSpace(Vector3.new(
@@ -3693,7 +3784,8 @@ function BuildMode.init(context)
 			data.TurnChoice = nil
 			local isWallBoundOpening = (data.ItemName == "Wooden Grid Door" or data.ItemName == "Wooden Sliding Glass Window")
 				and data.BoundTallWall or (data.ItemName == "Wooden Door" and #(data.BoundDoorWalls or {}) > 0)
-			local rotationStep = if data.PreviewDoorAnchor or isWallBoundOpening then math.pi else math.rad(90)
+			local rotationStep = if data.PreviewDoorAnchor or isWallBoundOpening
+				or stackingShelf(data.ItemName, data.SupportTableTop) then math.pi else math.rad(90)
 			data.RotationY = (data.RotationY + rotationStep) % (math.pi * 2)
 			if isWallBuildItem(data.ItemName) and not data.PreviewDoorAnchor then
 				positionWallOnGrid(data, data.BoundsCenter, true)
@@ -3805,7 +3897,7 @@ function BuildMode.init(context)
 			return
 		end
 		local keepPlacementPreview = (
-			data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall" or data.ItemName == "Tatami Floor"
+			data.ItemName == "Wooden Tall Wall" or data.ItemName == "Wooden Short Wall" or data.FloorBounds ~= nil
 		) and data.MovingModel == nil
 		local surfacePosition = if data.BoundTallWall then data.BoundsCenter else Vector3.new(
 			data.BoundsCenter.X,
@@ -3849,12 +3941,35 @@ function BuildMode.init(context)
 			showPlacementFeedback("Placement failed. Try again.")
 		end
 	end)
+	local function showBuildWarning(message)
+		local notices = screenGui.Parent:FindFirstChild("BookPickupNoticeGUI")
+		local warning = notices and notices:FindFirstChild("ShowWarning")
+		if warning then
+			warning:Fire(message)
+		else
+			-- Keep the reason visible even while the inventory UI is loading.
+			showPlacementFeedback(message)
+		end
+	end
+
 	local function setBuildModeVisible(isVisible)
 		local plot = getOwnedPlot()
 		local isInsideOwnedPlot = plot ~= nil and isPlayerInsidePlot(plot)
 		local isInsideFurnitureArea = isPlayerInsideFurnitureArea()
 		local canEnterBuildMode = isInsideOwnedPlot or isInsideFurnitureArea
+		if isVisible and isInsideOwnedPlot then
+			local reason = buildBlocked(plot)
+			if reason then
+				showBuildWarning(reason)
+				return
+			end
+		end
 		isBuildModeOpen = isVisible and canEnterBuildMode
+		if isBuildModeOpen then
+			placementFeedbackToken += 1
+			placementInstruction.Visible = false
+		end
+		updateHiddenStaff(if isBuildModeOpen and isInsideOwnedPlot then plot:FindFirstChild("BookstoreStaff") else nil)
 		player:SetAttribute("BuildModeOpen", isBuildModeOpen)
 		setBuildModeDaylight(isBuildModeOpen)
 		if not isBuildModeOpen then
@@ -3908,9 +4023,11 @@ function BuildMode.init(context)
 	woodenShortWallTile.Activated:Connect(function()
 		spawnSelectedShelfPreview("Wooden Short Wall")
 	end)
-	tatamiFloorTile.Activated:Connect(function()
-		spawnSelectedShelfPreview("Tatami Floor")
-	end)
+	for _, tile in ipairs(floorItems) do
+		tile.Activated:Connect(function()
+			spawnSelectedShelfPreview(tile:GetAttribute("ModelName"))
+		end)
+	end
 	woodenWindowTile.Activated:Connect(function()
 		spawnSelectedShelfPreview("Wooden Grid Door")
 	end)
@@ -3943,9 +4060,15 @@ function BuildMode.init(context)
 		local hiddenForTutorial = buildModeButton:GetAttribute("HiddenForCleaningTutorial") == true
 		local forceVisibleForTutorial = buildModeButton:GetAttribute("ForceVisibleForTutorial") == true
 		buildModeButton.Visible = (canBuildHere or forceVisibleForTutorial) and not hiddenForTutorial
-		if not canBuildHere then
+		local reason = isBuildModeOpen and isInsideOwnedPlot and buildBlocked(plot)
+		if reason then
 			setBuildModeVisible(false)
-		elseif buildModePanel.Visible then
+			showBuildWarning(reason)
+		elseif not canBuildHere then
+			setBuildModeVisible(false)
+		elseif isBuildModeOpen then
+			updateHiddenStaff(if isInsideOwnedPlot then plot:FindFirstChild("BookstoreStaff") else nil)
+			if not buildModePanel.Visible then return end
 			if isInsideOwnedPlot then
 				createBuildGrid(plot)
 			else

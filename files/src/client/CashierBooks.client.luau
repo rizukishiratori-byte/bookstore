@@ -1,4 +1,5 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local BookPrint = require(ReplicatedStorage:WaitForChild("BookPrint"))
 local RunService = game:GetService("RunService")
 local remote = ReplicatedStorage:WaitForChild("CashierBooks")
 local assets = ReplicatedStorage:WaitForChild("ShelfBookAssets")
@@ -85,7 +86,7 @@ remote.OnClientEvent:Connect(function(id, belt, held, cashier, sources, started,
 			folder:Destroy()
 			return
 		end
-		local book = displayPart(asset:Clone(), folder)
+		local book = displayPart(BookPrint.newHeld(asset), folder)
 		for _, child in ipairs(book:GetDescendants()) do
 			if child:IsA("BillboardGui") or child:IsA("ClickDetector") or child:IsA("ProximityPrompt") then
 				child:Destroy()

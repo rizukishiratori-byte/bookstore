@@ -2,6 +2,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DataStoreService = game:GetService("DataStoreService")
 local Workspace = game:GetService("Workspace")
+local RentalPayments = require(script.Parent:WaitForChild("RentalPayments"))
 local yenSymbol = utf8.char(165)
 
 -- Fresh-start stores: all plots begin unclaimed and players have no saved plot.
@@ -202,7 +203,7 @@ local function watchPlotProgress(plotNumber, plot)
 end
 
 local function releaseSavedPlot(plotNumber, userId)
-	pcall(function()
+	return pcall(function()
 		ownerStore:UpdateAsync(tostring(plotNumber), function(current)
 			local currentUserId = type(current) == "table" and tonumber(current.UserId) or 0
 			if currentUserId == userId then
@@ -277,7 +278,7 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 	prompt.Parent = post
 
 	local function useMailbox(player, confirmed)
-		if player:GetAttribute("Land1ProgressReady") ~= true then
+		if player:GetAttribute("Land1PlotReady") ~= true then
 			noticeEvent:FireClient(player, "Your plot data is still loading. Try again shortly.", 2)
 			return
 		end
@@ -302,7 +303,7 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 		end
 
 		if ownerUserId == player.UserId and currentPlot == plotNumber then
-			if not confirmed then
+			if not confirmed and RentalPayments.hasUnfinishedRefund(player) then
 				requestId += 1
 				pendingUnclaims[player] = {
 					id = requestId, post = post, confirm = useMailbox, expires = os.clock() + 60,
@@ -311,6 +312,7 @@ local function makeMailboxPrompt(plotNumber, plot, mailbox)
 				confirmUnclaim:FireClient(player, requestId)
 				return
 			end
+			pendingUnclaims[player] = nil
 			local resetBuildEvent = plot:FindFirstChild("ResetPlotBuild")
 			if not invokePlotBuildHook("SaveSavedPlotBuild", player, plot) then
 				noticeEvent:FireClient(player, "Could not save your plot. Please try unclaiming again.", 3)
@@ -488,7 +490,7 @@ end
 
 local function loadPlayerClaim(player)
 	player:SetAttribute("ClaimedPlot", nil)
-	while player.Parent and player:GetAttribute("Land1ProgressReady") ~= true do
+	while player.Parent and player:GetAttribute("Land1PlotReady") ~= true do
 		task.wait()
 	end
 	if not player.Parent then
@@ -580,7 +582,7 @@ local developerSettingsUsernames = {
 
 resetProgressEvent.OnServerEvent:Connect(function(player)
 	if not developerSettingsUsernames[string.lower(player.Name)]
-		or player:GetAttribute("Land1ProgressReady") ~= true then
+		or player:GetAttribute("Land1PlotReady") ~= true then
 		return
 	end
 	if busy[player.UserId] then
@@ -588,6 +590,7 @@ resetProgressEvent.OnServerEvent:Connect(function(player)
 	end
 	busy[player.UserId] = true
 	resetTutorialEvent:FireClient(player)
+	local ownerOk, ownerError = true, nil
 
 	local plotNumber = playerClaims[player.UserId]
 	if not plotNumber then
@@ -624,11 +627,11 @@ resetProgressEvent.OnServerEvent:Connect(function(player)
 		plot:SetAttribute("Land1SpaceProgress", 0)
 		playerClaims[player.UserId] = nil
 		player:SetAttribute("ClaimedPlot", nil)
-		releaseSavedPlot(plotNumber, player.UserId)
+		ownerOk, ownerError = releaseSavedPlot(plotNumber, player.UserId)
 	end
 	playerClaims[player.UserId] = nil
 	player:SetAttribute("ClaimedPlot", nil)
-	pcall(function()
+	local claimOk, claimError = pcall(function()
 		playerPlotStore:SetAsync(tostring(player.UserId), 0)
 	end)
 
@@ -651,6 +654,8 @@ resetProgressEvent.OnServerEvent:Connect(function(player)
 		return true, nil
 	end
 	local progressResetOk, progressResetError = invokeResetFunction("ResetSavedPlayerProgress")
+	local ordersOk, ordersError = invokeResetFunction("ResetSavedBookOrders")
+	local staffOk, staffError = invokeResetFunction("ResetSavedStaff")
 	local cleanedItemsResetOk, cleanedItemsResetError = invokeResetFunction("ResetSavedCleanedStarterItems")
 	local buildResetOk, buildResetError = invokeResetFunction("ResetSavedPlotBuild")
 	local tutorialResetOk, tutorialResetError = invokeResetFunction("ResetCleaningTutorialProgress")
@@ -660,10 +665,14 @@ resetProgressEvent.OnServerEvent:Connect(function(player)
 	if plotNumber then
 		soundEvent:FireClient(player, "PlotUnclaimed")
 	end
-	if progressResetOk and cleanedItemsResetOk and buildResetOk and tutorialResetOk and shopStatusResetOk then
+	if ownerOk and claimOk and progressResetOk and ordersOk and staffOk and cleanedItemsResetOk and buildResetOk and tutorialResetOk and shopStatusResetOk then
 		noticeEvent:FireClient(player, "Your progress was reset. You can start fresh.", 3)
 	else
 		local unclearedData = {}
+		if not ownerOk then table.insert(unclearedData, "plot owner: " .. tostring(ownerError)) end
+		if not claimOk then table.insert(unclearedData, "plot claim: " .. tostring(claimError)) end
+		if not ordersOk then table.insert(unclearedData, "book orders: " .. tostring(ordersError)) end
+		if not staffOk then table.insert(unclearedData, "staff: " .. tostring(staffError)) end
 		if not progressResetOk then
 			table.insert(unclearedData, "progress: " .. tostring(progressResetError))
 		end

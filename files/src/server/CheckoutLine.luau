@@ -23,11 +23,27 @@ function CheckoutLine.available(furniture)
 	return #counters(furniture) > 0
 end
 
+function CheckoutLine.cashierActivity(character)
+	local top = Cashier.register(character)
+	if not top then return "Waiting for register" end
+	if Cashier.atCounter(top) ~= character then return "Going to register" end
+	local line = lines[top]
+	return if line and line.serving then "Processing payment" else "At register"
+end
+
+function CheckoutLine.canAssist(top, assistFirst)
+	local line = lines[top]
+	-- Never leave a customer already being served. Payment-first cashiers
+	-- also stay for customers who are walking up to the register.
+	return not line or (assistFirst and not line.serving)
+end
+
 function CheckoutLine.leave(visit)
 	helpSpots[visit] = nil
 	local line = visit.checkoutLine
 	if not line then return end
 	visit.checkoutLine = nil
+	if line.serving == visit then line.serving = nil end
 	local index = table.find(line.entries, visit)
 	if index then
 		table.remove(line.entries, index)
@@ -68,6 +84,7 @@ function CheckoutLine.approachForHelp(visit, nav, furniture)
 				and furniture.Parent == nav.plot and top.CFrame == frame
 		end
 		local corner = center - frame.LookVector * (top.Size.Z / 2 + 1.6)
+		local candidates = {}
 		for _, side in ipairs({1, -1}) do
 			local edge = frame.RightVector * side
 			for _, point in ipairs({
@@ -75,18 +92,23 @@ function CheckoutLine.approachForHelp(visit, nav, furniture)
 				center + edge * (top.Size.X / 2 + 1.6),
 				corner + edge * (top.Size.X / 2 + 1.6),
 			}) do
-				if not clearOfLines(furniture, point) or not nav:canWalk(floors, point, point) then continue end
-				local route = nav:route(floors, {point})
-				if not valid() then return end
-				if not route or not clearOfLines(furniture, point) then continue end
-				helpSpots[visit] = {point = point, furniture = furniture}
-				if nav:follow(floors, route) and valid() then
-					nav:face(center)
-					return valid
-				end
-				helpSpots[visit] = nil
-				if not valid() then return end
+				if clearOfLines(furniture, point) then table.insert(candidates, point) end
 			end
+		end
+		while #candidates > 0 do
+			local route = nav:route(floors, candidates)
+			if not valid() then return end
+			if not route then break end
+			local point = route[#route].point
+			table.remove(candidates, table.find(candidates, point))
+			if not clearOfLines(furniture, point) then continue end
+			helpSpots[visit] = {point = point, furniture = furniture}
+			if nav:follow(floors, route) and valid() then
+				nav:face(center)
+				return valid
+			end
+			helpSpots[visit] = nil
+			if not valid() then return end
 		end
 	end
 end
@@ -131,16 +153,25 @@ local function reserve(visit, nav, furniture, tried)
 		if line and (#line.entries >= capacity or line.frame ~= top.CFrame) then continue end
 		local frame = top.CFrame
 		local options, tail = nextSlots(nav, top, line)
+		local candidates = {}
 		for _, point in ipairs(options) do
-			if not clearOfLines(furniture, point) or not nav:canWalk(floors, tail or point, point) then continue end
-			local route = nav:route(floors, {point})
+			if clearOfLines(furniture, point) and nav:canWalk(floors, tail or point, point) then
+				table.insert(candidates, point)
+			end
+		end
+		if #candidates > 0 then
+			-- Search once for any reachable slot instead of exhausting the
+			-- whole floor for each blocked option.
+			local route = nav:route(floors, candidates)
 			if not nav.active() or visit.released then return nil end
 			-- A route search can yield. Reserve only if the same slot is still free.
 			if not top.Parent or top.Parent.Parent ~= furniture or top.CFrame ~= frame
 				or lines[top] ~= line or (line and line.slots[#line.slots] ~= tail) then
 				return nil, "retry"
 			end
-			if not route or not clearOfLines(furniture, point) then continue end
+			if not route then continue end
+			local point = route[#route].point
+			if not clearOfLines(furniture, point) then return nil, "retry" end
 			if not line then
 				line = {top = top, frame = frame, entries = {}, slots = {}}
 				lines[top] = line
@@ -174,7 +205,10 @@ local function advance(visit, nav, furniture, line, route)
 			reached = target
 			nav:face(line.slots[index - 1] or top.Position)
 		end
-		if index == 1 then return top end
+		if index == 1 then
+			line.serving = visit
+			return top
+		end
 		task.wait(0.15)
 	end
 	return nil

@@ -1,3 +1,4 @@
+local Accommodation = require(script.Parent:WaitForChild("Accommodation"))
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
@@ -73,6 +74,7 @@ end
 local ShelfGrid = require(script.Parent:WaitForChild("ShelfGrid"))
 
 local function placeBookOnShelf(player, shelf, hitPosition)
+	if Accommodation.isTargetShelf(player, shelf) then return false end
 	local function reject(reason)
 		placementResultEvent:FireClient(player, reason)
 		return false
@@ -110,6 +112,12 @@ local function placeBookOnShelf(player, shelf, hitPosition)
 	local character = player.Character
 	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 	local tool = character and character:FindFirstChildOfClass("Tool")
+	local request = player:FindFirstChild("AccommodationTarget")
+	if tool and tool:GetAttribute("Damaged") then
+		return reject("Damaged book! Throw it away at your trash can.")
+	end
+	-- Ignore delayed placement clicks for a copy being delivered.
+	if request and tool and request:GetAttribute("Source") == tool:GetAttribute("BookSourcePart") then return false end
 	local bookVisual = tool and tool:FindFirstChild("BookVisual")
 	if not rootPart or not tool or tool:GetAttribute("IsBook") ~= true
 		or not bookVisual or not bookVisual:IsA("BasePart") then
@@ -163,7 +171,7 @@ local function placeBookOnShelf(player, shelf, hitPosition)
 		return reject("This shelf is full.")
 	end
 
-	local placedBook = createPlacedShelfBook:Invoke(shelf, closestBoardName, closestCell, sourceName)
+	local placedBook = createPlacedShelfBook:Invoke(shelf, closestBoardName, closestCell, sourceName, tool:GetAttribute("RentalCount"))
 	if not placedBook then
 		return reject("The shelf grid spot could not be created.")
 	end
@@ -224,6 +232,7 @@ local function bindShelfPlacementClick(instance)
 			if not boundClickDetectors[clickDetector] then
 				boundClickDetectors[clickDetector] = true
 				clickDetector.MouseClick:Connect(function(player)
+						if Accommodation.take(player, shelf) then return end
 					task.delay(0.3, function()
 						local character = player.Character
 						local tool = character and character:FindFirstChildOfClass("Tool")

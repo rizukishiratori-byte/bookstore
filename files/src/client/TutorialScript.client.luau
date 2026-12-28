@@ -579,24 +579,6 @@ local function waitForVisibleButton(name, searchRoot)
 	return nil
 end
 
-local function waitForVisibleButtonAny(names)
-	local playerGui = localPlayer:WaitForChild("PlayerGui")
-	local generation = tutorialGeneration
-	while localPlayer.Parent and generation == tutorialGeneration do
-		for _, descendant in ipairs(playerGui:GetDescendants()) do
-			if descendant:IsA("GuiButton") and isButtonVisible(descendant) then
-				for _, name in ipairs(names) do
-					if descendant.Name == name then
-						return descendant
-					end
-				end
-			end
-		end
-		task.wait(0.05)
-	end
-	return nil
-end
-
 local showButtonSpotlight
 
 local function guideButtonSequence(buttonNames, index, onComplete)
@@ -644,23 +626,13 @@ local function startComputerCatalogTutorial()
 			showButtonSpotlight(newspapersButton, guideCatalogSteps, true)
 		end
 	end
-	local function guidePeriodicalsUnlock()
-		local categoryButton = waitForVisibleButtonAny({"FreeUnlockButton", "OpenCategoryActionButton"})
-		if not categoryButton then
-			return
-		end
-		if categoryButton.Name == "FreeUnlockButton" then
-			showButtonSpotlight(categoryButton, function()
-				local openCategoryButton = waitForVisibleButton("OpenCategoryActionButton")
-				if openCategoryButton then
-					showButtonSpotlight(openCategoryButton, openNewspapersPage, true)
-				end
-			end, true)
-		else
+	local function guidePeriodicals()
+		local categoryButton = waitForVisibleButton("OpenPeriodicalsButton")
+		if categoryButton then
 			showButtonSpotlight(categoryButton, openNewspapersPage, true)
 		end
 	end
-	showButtonSpotlight(catalogButton, guidePeriodicalsUnlock, true)
+	showButtonSpotlight(catalogButton, guidePeriodicals, true)
 end
 
 localPlayer:GetAttributeChangedSignal("TutorialComputerCatalog"):Connect(function()

@@ -26,7 +26,7 @@ function CartonCarry.holder(carton)
 end
 
 -- Keep the real carton and its books under the delivery plot for order tracking.
-function CartonCarry.lift(character, carton, tool)
+function CartonCarry.lift(character, carton, tool, inventoryPlot)
 	local chest = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	local base = carton:FindFirstChild("CartonBase")
@@ -34,7 +34,7 @@ function CartonCarry.lift(character, carton, tool)
 		or carried[character] or holders[carton] or inventory[carton] ~= tool
 		or character:FindFirstChildOfClass("Tool") ~= tool then return false end
 	local home = carton:GetPivot()
-	local plot = carton.Parent
+	local plot = inventoryPlot or carton.Parent
 	local parts, joints, connections = {}, {}, {}
 	local cleanupPose, tween
 	local function release()
@@ -79,13 +79,22 @@ function CartonCarry.lift(character, carton, tool)
 			part.Massless = true
 			if part ~= base then join(base, part, base.CFrame:ToObjectSpace(part.CFrame)) end
 		end
+		local hold = CFrame.new(0, -chest.Size.Y * 0.52, -(chest.Size.Z + base.Size.Z) / 2 - 0.12)
 		local start = chest.CFrame:ToObjectSpace(base.CFrame)
+		if inventoryPlot then
+			-- Position the entire carton in storage before it becomes visible to players.
+			local offset = chest.CFrame * hold * base.CFrame:Inverse()
+			for part, state in pairs(parts) do part.CFrame = offset * state.home end
+			start = hold
+		end
 		for part in pairs(parts) do part.Anchored = false end
 		local grip = join(chest, base, start)
-		local hold = CFrame.new(0, -chest.Size.Y * 0.52, -(chest.Size.Z + base.Size.Z) / 2 - 0.12)
+		if inventoryPlot then carton.Parent = inventoryPlot end
 		cleanupPose = BookCarry.cartonPose(character, base)
-		tween = TweenService:Create(grip, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {C0 = hold})
-		tween:Play()
+		if not inventoryPlot then
+			tween = TweenService:Create(grip, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {C0 = hold})
+			tween:Play()
+		end
 	end)
 	if not ok then
 		warn("Carton lift failed", err)
@@ -134,7 +143,7 @@ function CartonCarry.store(player, carton, equip)
 	local backpack = player:FindFirstChildOfClass("Backpack")
 	local plot = carton.Parent
 	if not backpack or not plot or inventory[carton] or holders[carton]
-		or not CartonCarry.loaded(carton, player.UserId) or not CartonCarry.hasSpace(player) then return false end
+		or not CartonCarry.received(carton, player.UserId) or not CartonCarry.hasSpace(player) then return false end
 	local tool = Instance.new("Tool")
 	tool.RequiresHandle = false
 	tool.CanBeDropped = false
@@ -143,7 +152,6 @@ function CartonCarry.store(player, carton, equip)
 		local count = carton:GetAttribute("DeliveryBookCount") or 0
 		tool.Name = "Carton (" .. count .. ")"
 		tool:SetAttribute("DeliveryBookCount", count)
-		if count == 0 then CartonCarry.putDown(carton) end
 	end
 	inventory[carton] = tool
 	carton:SetAttribute("InInventory", true)
@@ -172,12 +180,15 @@ function CartonCarry.store(player, carton, equip)
 		if holder then CartonCarry.release(holder) end
 		carton.Parent = storage
 	end)
+	local firstPickup = equip
 	tool.Equipped:Connect(function()
 		local character = player.Character
 		if inventory[carton] ~= tool or not character or tool.Parent ~= character or not carton.Parent then return end
 		if tonumber(plot:GetAttribute("OwnerUserId")) ~= player.UserId then return end
-		carton.Parent = plot
-		if not CartonCarry.lift(character, carton, tool) then
+		local inventoryPlot = if firstPickup then nil else plot
+		if firstPickup then carton.Parent = plot end
+		firstPickup = false
+		if not CartonCarry.lift(character, carton, tool, inventoryPlot) then
 			carton.Parent = storage
 			tool.Parent = backpack
 		end

@@ -104,9 +104,10 @@ local function hide(prompt)
 	end
 end
 
-local customerRows = {WaitForBook = -1, GiveRequestedBook = 0, NoStockForBook = 1}
 local function show(prompt, inputType)
 	hide(prompt)
+	local owner = prompt:GetAttribute("RequestOwner")
+	if owner and owner ~= player.UserId then return end
 	local target = prompt.Parent
 	if not target then return end
 	if target:IsA("Model") then target = target.PrimaryPart or target:FindFirstChildWhichIsA("BasePart", true) end
@@ -124,7 +125,9 @@ local function show(prompt, inputType)
 	local function refresh()
 		track.Visible = prompt.HoldDuration > 0
 		local key
-		if touch then
+		if prompt.Name == "StockShelfFromCarton" then
+			key = "Hold"
+		elseif touch then
 			key = if prompt.HoldDuration > 0 then "Hold" else "Tap"
 		elseif inputType == Enum.ProximityPromptInputType.Gamepad then
 			key = prompt.GamepadKeyCode.Name:gsub("^Button", "")
@@ -132,9 +135,7 @@ local function show(prompt, inputType)
 			key = Input:GetStringForKeyCode(prompt.KeyboardKeyCode)
 			if key == "" then key = prompt.KeyboardKeyCode.Name end
 		end
-		local row = customerRows[prompt.Name]
-		local offset = if row then Vector2.new(0, row * (if touch then 55 else 49)) else prompt.UIOffset
-		update(key, prompt.ActionText, prompt.ObjectText, offset, touch)
+		update(key, prompt.ActionText, prompt.ObjectText, prompt.UIOffset, touch)
 	end
 	refresh()
 	local progress = Instance.new("Frame")
@@ -155,16 +156,42 @@ local function show(prompt, inputType)
 	for _, property in ipairs({"ActionText", "ObjectText", "UIOffset", "KeyboardKeyCode", "GamepadKeyCode", "HoldDuration"}) do
 		listen(prompt:GetPropertyChangedSignal(property), refresh)
 	end
-	listen(prompt.PromptButtonHoldBegan, function()
-		reset()
-		tween = TweenService:Create(progress, TweenInfo.new(prompt.HoldDuration, Enum.EasingStyle.Linear),
-			{Size = UDim2.fromScale(1, 1)})
-		tween:Play()
-	end)
+	if prompt.Name == "StockShelfFromCarton" then
+		local character = player.Character
+		local function syncProgress()
+			reset()
+			button.Action.Text = if prompt:GetAttribute("StockHeld") then "Stocking..." else prompt.ActionText
+			local started = character and character:GetAttribute("StockBookStarted")
+			if not started or not prompt:GetAttribute("StockHeld") then return end
+			local duration = character:GetAttribute("StockBookDuration")
+			if not duration then return end
+			local elapsed = math.clamp(workspace:GetServerTimeNow() - started, 0, duration)
+			progress.Size = UDim2.fromScale(elapsed / duration, 1)
+			if elapsed >= duration then return end
+			tween = TweenService:Create(progress, TweenInfo.new(duration - elapsed, Enum.EasingStyle.Linear),
+				{Size = UDim2.fromScale(1, 1)})
+			tween:Play()
+		end
+		if character then
+			listen(character:GetAttributeChangedSignal("StockBookStarted"), syncProgress)
+			listen(character:GetAttributeChangedSignal("StockBookDuration"), syncProgress)
+		end
+		listen(prompt:GetAttributeChangedSignal("StockHeld"), syncProgress)
+		syncProgress()
+	else
+		listen(prompt.PromptButtonHoldBegan, function()
+			reset()
+			tween = TweenService:Create(progress, TweenInfo.new(prompt.HoldDuration, Enum.EasingStyle.Linear),
+				{Size = UDim2.fromScale(1, 1)})
+			tween:Play()
+		end)
+	end
 	listen(prompt.PromptButtonHoldEnded, reset)
 	listen(prompt.Triggered, reset)
 
-	-- Roblox still handles keyboard/gamepad controls and validates every activation.
+	-- InventoryGUI owns both the button and world hit test for this hold.
+	local stocking = prompt.Name == "StockShelfFromCarton"
+	if stocking then gui.Name = "StockShelfButton" end
 	local function release()
 		if not pressed then return end
 		pressed = nil
@@ -175,10 +202,10 @@ local function show(prompt, inputType)
 	end)
 	listen(button.MouseLeave, function()
 		button.BackgroundColor3 = plum
-		if pressed and pressed.UserInputType == Enum.UserInputType.MouseButton1 then release() end
+		if not stocking and pressed and pressed.UserInputType == Enum.UserInputType.MouseButton1 then release() end
 	end)
 	listen(button.InputBegan, function(input)
-		if pressed or not (touch or prompt.ClickablePrompt) then return end
+		if stocking or pressed or not (touch or prompt.ClickablePrompt) then return end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			pressed = input
 			prompt:InputHoldBegin()
@@ -203,6 +230,13 @@ Prompts.PromptHidden:Connect(hide)
 local function customize(instance)
 	if instance:IsA("ProximityPrompt") then
 		instance.Style = Enum.ProximityPromptStyle.Custom
+		local owner = instance:GetAttribute("RequestOwner")
+		if owner and owner ~= player.UserId then
+			instance.Enabled = false
+			instance:GetPropertyChangedSignal("Enabled"):Connect(function()
+				if instance.Enabled then instance.Enabled = false end
+			end)
+		end
 	end
 end
 workspace.DescendantAdded:Connect(customize)
@@ -226,8 +260,16 @@ local function refreshHint()
 		return
 	end
 	local target = mouse.Target
+	if target and target:GetAttribute("IsCartonBook") and target.Parent
+		and (target.Parent:GetAttribute("InInventory") or target.Parent:GetAttribute("CarryHome")) then
+		hint.Enabled = false
+		return
+	end
 	local detector = target and target:FindFirstChildOfClass("ClickDetector")
 	local action = detector and clickActions[detector.Name]
+	if detector and detector.Name == "BookShelfPickupClickDetector" and target:GetAttribute("Damaged") then
+		action = "Clean"
+	end
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not action or not root
@@ -235,11 +277,15 @@ local function refreshHint()
 		hint.Enabled = false
 		return
 	end
+	local direction = player:FindFirstChild("AccommodationTarget")
+	local book = direction and direction.Value
+	if book and book:GetAttribute("IsPlacedShelfBook") and book.Parent and target:IsDescendantOf(book.Parent) then
+		hint.Enabled = false
+		return
+	end
 	if detector.Name == "PlaceHeldBookClickDetector" then
 		local tool = character:FindFirstChildOfClass("Tool")
-		if character:GetAttribute("HoldingCarton") and not character:GetAttribute("StockingShelf") then
-			action = "Stock Books"
-		elseif not tool or not tool:GetAttribute("IsBook") then
+		if character:GetAttribute("HoldingCarton") or not tool or not tool:GetAttribute("IsBook") then
 			hint.Enabled = false
 			return
 		end
@@ -250,7 +296,82 @@ local function refreshHint()
 		hint.Enabled = true
 	end
 end
+local collection = game:GetService("CollectionService")
+local sitCard, sitButton, updateSit = card(nil, true)
+sitCard.Enabled = false
+local function sitRoot()
+	if not Prompts.Enabled or player:GetAttribute("BuildModeOpen") then return end
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health > 0 and not humanoid.Sit and not humanoid.SeatPart then
+		return character:FindFirstChild("HumanoidRootPart")
+	end
+end
+
+local function nearbySeat(hit)
+	local root = sitRoot()
+	local request = game.ReplicatedStorage:FindFirstChild("RequestFurnitureSit")
+	if not root or not request then return end
+	local distance = request:GetAttribute("SitDistance")
+	local nearest
+	for _, seat in ipairs(collection:GetTagged("AvailableFurnitureSeat")) do
+		if not seat:IsDescendantOf(workspace) or (hit and not hit:IsDescendantOf(seat.Parent)) then continue end
+		local d = (root.Position - seat.Position).Magnitude
+		if d <= distance then nearest, distance = seat, d end
+	end
+	return nearest, request
+end
+
+local function canUseSitKey()
+	if not Input.KeyboardEnabled or Input:GetFocusedTextBox() then return false end
+	for prompt in pairs(visible) do
+		if prompt.Enabled and prompt.KeyboardKeyCode == Enum.KeyCode.E then return false end
+	end
+	return true
+end
+
+local function refreshSit()
+	local seat = nearbySeat()
+	sitCard.Enabled = seat ~= nil
+	if not seat then return end
+	sitCard.Adornee = seat
+	local touch = Input:GetLastInputType() == Enum.UserInputType.Touch
+	local key = if touch then "Tap" elseif canUseSitKey() then "E" else "Click"
+	updateSit(key, "Sit", seat.Parent.Name, Vector2.zero, touch)
+end
+
+local function sitOnDisplayedSeat()
+	local seat = sitCard.Adornee
+	if not seat or not sitCard.Enabled then return end
+	local target, request = nearbySeat(seat)
+	if target == seat then request:FireServer(seat) end
+end
+sitButton.Activated:Connect(sitOnDisplayedSeat)
+
+-- A deliberate world tap also works on the visible chair or cushion mesh.
+local function tapFurniture(position, processed)
+	local camera = workspace.CurrentCamera
+	if processed or not camera or not sitRoot() then return end
+	local ray = camera:ScreenPointToRay(position.X, position.Y)
+	local params = RaycastParams.new()
+	params.FilterDescendantsInstances = {player.Character}
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local hit = workspace:Raycast(ray.Origin, ray.Direction * 512, params)
+	if not hit then return end
+	local seat, request = nearbySeat(hit.Instance)
+	if seat then request:FireServer(seat) end
+end
+Input.TouchTapInWorld:Connect(tapFurniture)
+Input.InputBegan:Connect(function(input, processed)
+	if input.KeyCode == Enum.KeyCode.E and not processed and canUseSitKey() then
+		sitOnDisplayedSeat()
+	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+		tapFurniture(input.Position, processed)
+	end
+end)
+
 while true do
+	refreshSit()
 	refreshHint()
 	task.wait(0.12)
 end

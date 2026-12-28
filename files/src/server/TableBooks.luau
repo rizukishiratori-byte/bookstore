@@ -1,5 +1,18 @@
 local TableBooks = {}
 
+function TableBooks.markDamaged(book)
+	book:SetAttribute("Damaged", true)
+	if book:GetAttribute("IsPlacedShelfBook") then book.Name = "DamagedShelfBook" end
+	if book:FindFirstChild("DamageHighlight") then return end
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "DamageHighlight"
+	highlight.FillColor = Color3.fromRGB(235, 35, 43)
+	highlight.FillTransparency = 0.52
+	highlight.OutlineColor = Color3.fromRGB(255, 56, 60)
+	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	highlight.Parent = book
+end
+
 -- Local -Z faces the reader. All layers share the same footprint.
 function TableBooks.stackFrame(top, p)
 	local side = if math.abs(p.X) > math.abs(p.Z) then Vector3.xAxis * math.sign(p.X)
@@ -30,9 +43,24 @@ function TableBooks.hasBooksAtSeat(model, seat)
 end
 
 function TableBooks.place(model, book, source, base, height)
+	-- A rental keeps its original physical part when it leaves the shelf.
+	if book:HasTag("StoredBook") then
+		local asset = game:GetService("ReplicatedStorage").ShelfBookAssets[source]
+		book:RemoveTag("StoredBook")
+		book.Color = asset.Color
+		book.CastShadow = asset.CastShadow
+		for _, face in ipairs(asset:GetChildren()) do
+			if face:IsA("SurfaceGui") then face:Clone().Parent = book end
+		end
+		if asset:HasTag("AdventureBookCover") then
+			book:SetAttribute("CoverSource", asset:GetAttribute("CoverSource"))
+			book:AddTag("AdventureBookCover")
+		end
+	end
 	-- Several customers may finish together. Check occupied layers in this
 	-- stack without closing pickup gaps or relying on the saved book order.
-	local frame = model.TableTop.CFrame * base
+	local top = model:FindFirstChild("TableTop") or model.CounterTop
+	local frame = top.CFrame * base
 	local layers = {}
 	for _, other in ipairs(model:GetChildren()) do
 		if other:IsA("BasePart") and other:GetAttribute("IsTableBook") then
@@ -61,6 +89,7 @@ function TableBooks.place(model, book, source, base, height)
 	book:SetAttribute("CustomerHoldingBook", nil)
 	book:SetAttribute("ShelfBookSource", source)
 	book:SetAttribute("IsTableBook", true)
+	if book:GetAttribute("Damaged") then TableBooks.markDamaged(book) end
 	book.Anchored = true
 	book.CanCollide = false
 	book.CanTouch = false
