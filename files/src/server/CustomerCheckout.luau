@@ -128,7 +128,7 @@ local function close(player, order)
 end
 
 -- Only send display data. The reserved books stay in the customer's visit.
-local function showCashierBooks(order)
+local function showCashierBooks(order, duration)
 	local visit = order.visit
 	local belt = order.counterTop.Parent:FindFirstChild("CheckoutBelt")
 	local held = visit.carried and visit.carried:FindFirstChild("BookVisual")
@@ -138,7 +138,8 @@ local function showCashierBooks(order)
 		table.insert(sources, item.book:GetAttribute("ShelfBookSource"))
 	end
 	cashierBooks:FireAllClients(order.receipt.id, belt, held, order.cashier, sources,
-		workspace:GetServerTimeNow(), cashierSeconds)
+		workspace:GetServerTimeNow(), duration)
+	order.showingBooks = true
 end
 
 -- Each counter has its own front customer. The player has one receipt UI.
@@ -167,9 +168,9 @@ function Checkout.cancel(visit)
 	if not queue then return end
 	for index, order in ipairs(queue) do
 		if order.visit == visit then
-			if order.cashier then
+			if order.showingBooks then
 				-- Only a completed sale sends the register's sound source.
-				cashierBooks:FireAllClients(order.receipt.id, if order.paid then order.counterTop else nil)
+				cashierBooks:FireAllClients(order.receipt.id, if order.paid and order.cashier then order.counterTop else nil)
 			end
 			if not order.paid then
 				updateCounterMonitor(order.counterTop, "READY", 0)
@@ -208,7 +209,7 @@ remote.OnServerEvent:Connect(function(player, action, id)
 end)
 remote.Parent = ReplicatedStorage
 
-function Checkout.waitForPrint(visit, renting, counterTop, valid)
+function Checkout.waitForPrint(visit, renting, counterTop, valid, approachBelt)
 	local player = visit.player
 	local order = { visit = visit, receipt = makeReceipt(visit, renting), counterTop = counterTop }
 	local queue = queues[player] or {}
@@ -217,22 +218,35 @@ function Checkout.waitForPrint(visit, renting, counterTop, valid)
 	updateCounterMonitor(counterTop, "AWAITING PAYMENT", order.receipt.total)
 	while not order.cancelled and valid() do
 		-- Both paths finish in this visit's payment code. Never credit yen here.
-		if order.requested then return order.receipt.total end
+		if order.requested or (order.cashier and os.clock() >= order.finishAt) then
+			-- Manual receipts also need a visible stack before the customer walks over.
+			if order.requested and not order.showingBooks then
+				showCashierBooks(order, 1)
+				if order.showingBooks then task.wait(0.8) end
+			end
+			if order.cancelled or not valid() or not approachBelt() or order.cancelled or not valid() then break end
+			if order.showingBooks then
+				cashierBooks:FireAllClients(order.receipt.id, "Pickup")
+				task.wait(0.7)
+			end
+			if order.cancelled or not valid() then break end
+			return order.receipt.total
+		end
 		local cashier = if visit.tutorial then nil else Cashier.atCounter(counterTop)
 		if cashier ~= order.cashier then
-			if order.cashier then cashierBooks:FireAllClients(order.receipt.id) end
+			if order.showingBooks then cashierBooks:FireAllClients(order.receipt.id) end
+			order.showingBooks = false
 			order.cashier = cashier
 			if cashier then
 				close(player, order)
 				order.finishAt = os.clock() + cashierSeconds
 				updateCounterMonitor(counterTop, "PROCESSING", order.receipt.total)
-				showCashierBooks(order)
+				showCashierBooks(order, cashierSeconds)
 			else
 				updateCounterMonitor(counterTop, "AWAITING PAYMENT", order.receipt.total)
 			end
 		end
 		if cashier then
-			if os.clock() >= order.finishAt then return order.receipt.total end
 			task.wait(0.1)
 			continue
 		end

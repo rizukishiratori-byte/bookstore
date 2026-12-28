@@ -67,14 +67,17 @@ local function cashierHand(cashier, belt)
 end
 
 remote.OnClientEvent:Connect(function(id, belt, held, cashier, sources, started, duration)
+	if belt == "Pickup" then
+		if active[id] then active[id].pickupAt = os.clock() end
+		return
+	end
 	-- An ID alone cancels. An ID and counter alone confirm payment.
-	if active[id] then active[id]() end
+	if active[id] then active[id].stop() end
 	if not sources then
 		if belt and belt.Parent then playAt(register, belt) end
 		return
 	end
-	if not belt or not held or not cashier or #sources == 0 then return end
-	if workspace:GetServerTimeNow() >= started + duration then return end
+	if not belt or not held or #sources == 0 then return end
 
 	local folder = Instance.new("Folder")
 	folder.Name = "CashierBooks"
@@ -111,7 +114,8 @@ remote.OnClientEvent:Connect(function(id, belt, held, cashier, sources, started,
 			face.Enabled = false
 		end
 	end
-	local ik, target = cashierHand(cashier, belt)
+	local ik, target
+	if cashier then ik, target = cashierHand(cashier, belt) end
 	local customer = held:FindFirstAncestorOfClass("Model")
 	local humanoid = customer and customer:FindFirstChildOfClass("Humanoid")
 	local hand = humanoid and humanoid:FindFirstChild("BookRightHandIK")
@@ -139,14 +143,17 @@ remote.OnClientEvent:Connect(function(id, belt, held, cashier, sources, started,
 			if face.Parent then face.Enabled = true end
 		end
 	end
-	active[id] = stop
+	local display = {stop = stop}
+	active[id] = display
 
 	local flat = CFrame.Angles(math.pi / 2, 0, 0)
 	local first, last = books[1], books[#books]
 	local scanned = 0
 	local function render()
-		local t = (workspace:GetServerTimeNow() - started) / duration
-		if t >= 1 or not belt.Parent or not held.Parent or not cashier.Parent then
+		-- Hold the scanned stack on the belt until the server confirms arrival.
+		local t = math.min(0.8, (workspace:GetServerTimeNow() - started) / duration)
+		if display.pickupAt then t = 0.8 + (os.clock() - display.pickupAt) / 3 end
+		if t >= 1 or not belt.Parent or not held.Parent or (cashier and not cashier.Parent) then
 			stop()
 			return
 		end

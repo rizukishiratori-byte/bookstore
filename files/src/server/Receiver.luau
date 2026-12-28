@@ -5,7 +5,6 @@ local Lighting = game:GetService("Lighting")
 local signatures = {}
 local stockByPlayer = setmetatable({}, {__mode = "k"})
 local services
-local lowStock = 2
 local maxCartons = 4
 local taskDurationMultiplier = 2
 
@@ -22,7 +21,13 @@ function Receiver.awaitSignature(player, plot, root, sign, price)
 end
 
 local function spendLimit(nav)
-	return nav.character:GetAttribute("SpendLimit") or math.huge
+	local limit = nav.character:GetAttribute("SpendLimit")
+	return math.max(0, (limit or 0) - (nav.character:GetAttribute("ShiftSpent") or 0))
+end
+
+-- Count only completed purchases against the current shift.
+function Receiver.recordSpend(model, cost)
+	model:SetAttribute("ShiftSpent", (model:GetAttribute("ShiftSpent") or 0) + cost)
 end
 
 function Receiver.canSign(player, nav)
@@ -54,7 +59,7 @@ function Receiver.signDelivery(nav, player)
 	nav:face(target)
 	task.wait(0.5 * taskDurationMultiplier)
 	if active() and (nav.root.Position - job.root.Position).Magnitude <= 10 then
-		return job.sign(player)
+		return job.sign(player, nav.character)
 	end
 end
 
@@ -243,7 +248,7 @@ local function planOrder(player, seen, counts, nav)
 		local category = services.types[product.Type]
 		if category and player:GetAttribute(category.Attribute) == true then
 			unlocked = true
-			if (seen[name] or empty) and (counts[name] or 0) <= lowStock then
+			if seen[name] or empty then
 				local cost = services.prices.ByName[name].BoxCost
 				cheapest = math.min(cheapest, cost)
 				if cost <= balance then
@@ -258,7 +263,7 @@ local function planOrder(player, seen, counts, nav)
 	if #candidates == 0 then
 		if not unlocked then return {}, "Unlock a book type" end
 		if cheapest == math.huge then return {}, "Stock sufficient" end
-		if cap < cheapest then return {}, "Raise limit to ¥" .. cheapest end
+		if cap < cheapest then return {}, "Set new limit of at least ¥" .. cheapest end
 		return {}, "Need ¥" .. cheapest .. " for stock"
 	end
 	table.sort(candidates, function(a, b)
@@ -289,7 +294,11 @@ local function submitOrder(player, nav, state, active)
 	if not total then return idle(nav, "Clear delivery space") end
 	if not active() or stockByPlayer[player] ~= state then return end
 	if total > spendLimit(nav) then return idle(nav, "Over spending limit") end
-	local accepted, message = services.order(player, items)
+	local accepted, message = services.order(player, items, function(cost)
+		if not nav.active() or cost > spendLimit(nav) then return false end
+		Receiver.recordSpend(nav.character, cost)
+		return true
+	end)
 	if not accepted then return idle(nav, message or "Order failed") end
 	nav.character:SetAttribute("ReceiverStatus", "Order placed")
 	if not player.Parent then return end
@@ -307,7 +316,7 @@ function Receiver.reorder(nav, player)
 	if not services or not player:GetAttribute("Land1ProgressReady") then return idle(nav, "Loading shop") end
 	local history, waiting = services.available(player, nav.plot)
 	if not history then return idle(nav, waiting) end
-	if spendLimit(nav) == 0 then return idle(nav, "Spending limit is ¥0") end
+	if spendLimit(nav) == 0 then return idle(nav, "No shift budget left") end
 	local state = stockByPlayer[player]
 	if not state or state.plot ~= nav.plot or state.history ~= history then
 		state = {plot = nav.plot, history = history, seen = {}, nextCheck = 0}

@@ -1,10 +1,11 @@
 local Cashier = require(script.Parent:WaitForChild("Cashier"))
 local CheckoutLine = {}
 local capacity = 6 -- Includes the customer at the register.
+local queueSpacing = 3
 local lines = {}
 local helpSpots = {}
 
-local function counters(furniture)
+local function counters(furniture, includeFull)
 	local available = {}
 	for _, counter in ipairs(furniture:GetChildren()) do
 		if counter.Name ~= "Checkout Counter" or not counter:IsA("Model") then continue end
@@ -12,7 +13,7 @@ local function counters(furniture)
 		if not top or not top:IsA("BasePart") then continue end
 		local line = lines[top]
 		local count = if line then #line.entries else 0
-		if count < capacity then
+		if includeFull or count < capacity then
 			table.insert(available, {top = top, count = count, staffed = Cashier.atCounter(top) ~= nil})
 		end
 	end
@@ -66,9 +67,28 @@ local function clearOfLines(furniture, point)
 	return true
 end
 
--- Reserve a place beside the register without taking a payment slot.
+-- Keep the whole front aisle free even before the first paying customer arrives.
+-- Use counter-local coordinates so a neighboring rotated queue is protected too.
+local function helpSpotFree(furniture, point, choices)
+	if not clearOfLines(furniture, point) then return false end
+	for _, choice in ipairs(choices) do
+		local top = choice.top
+		if not top.Parent or top.Parent.Parent ~= furniture then continue end
+		local offset = top.CFrame:PointToObjectSpace(point)
+		local monitor = top.Parent:FindFirstChild("MonitorScreen") or top
+		local paymentX = top.CFrame:PointToObjectSpace(monitor.Position).X
+		local tailX = paymentX + (capacity - 1) * queueSpacing
+		local frontEdge = offset.Z - top.Size.Z / 2
+		if offset.X >= -top.Size.X / 2 - 2 * queueSpacing and offset.X <= tailX + queueSpacing
+			and frontEdge >= 1.5 - queueSpacing and frontEdge <= 2 + queueSpacing then
+			return false
+		end
+	end
+	return true
+end
+
 function CheckoutLine.approachForHelp(visit, nav, furniture)
-	local choices = counters(furniture)
+	local choices = counters(furniture, true)
 	local origin = nav:position()
 	table.sort(choices, function(a, b)
 		if a.staffed ~= b.staffed then return a.staffed end
@@ -83,16 +103,12 @@ function CheckoutLine.approachForHelp(visit, nav, furniture)
 			return nav.active() and not visit.released and top.Parent and top.Parent.Parent == furniture
 				and furniture.Parent == nav.plot and top.CFrame == frame
 		end
-		local corner = center - frame.LookVector * (top.Size.Z / 2 + 1.6)
 		local candidates = {}
 		for _, side in ipairs({1, -1}) do
-			local edge = frame.RightVector * side
-			for _, point in ipairs({
-				corner + edge * (top.Size.X / 2),
-				center + edge * (top.Size.X / 2 + 1.6),
-				corner + edge * (top.Size.X / 2 + 1.6),
-			}) do
-				if clearOfLines(furniture, point) then table.insert(candidates, point) end
+			local edge = center + frame.RightVector * side * (top.Size.X / 2 + 1.6)
+			for _, depth in ipairs({0, 1.5, 3}) do
+				local point = edge + frame.LookVector * depth
+				if helpSpotFree(furniture, point, choices) then table.insert(candidates, point) end
 			end
 		end
 		while #candidates > 0 do
@@ -101,7 +117,7 @@ function CheckoutLine.approachForHelp(visit, nav, furniture)
 			if not route then break end
 			local point = route[#route].point
 			table.remove(candidates, table.find(candidates, point))
-			if not clearOfLines(furniture, point) then continue end
+			if not helpSpotFree(furniture, point, choices) then continue end
 			helpSpots[visit] = {point = point, furniture = furniture}
 			if nav:follow(floors, route) and valid() then
 				nav:face(center)
@@ -113,25 +129,47 @@ function CheckoutLine.approachForHelp(visit, nav, furniture)
 	end
 end
 
+-- Project the device onto the customer side, including rotated counters.
+local function counterPoint(top, device, y, distance)
+	local frame = top.CFrame
+	local x = frame:PointToObjectSpace(device.Position).X
+	local point = frame:PointToWorldSpace(Vector3.new(x, 0, top.Size.Z / 2 + distance))
+	return Vector3.new(point.X, y, point.Z)
+end
+
+-- Keep the register reserved until the paying customer clears the monitor.
+function CheckoutLine.pickup(visit, nav)
+	local line = visit.checkoutLine
+	if not line or line.serving ~= visit or not nav.active() then return end
+	local top = line.top
+	local belt = top.Parent and top.Parent:FindFirstChild("CheckoutBelt")
+	if not belt or top.CFrame ~= line.frame then return end
+	local floors = nav:floors()
+	local distance = top.CFrame:PointToObjectSpace(line.slots[1]).Z - top.Size.Z / 2
+	local target = counterPoint(top, belt, nav.y, distance)
+	if nav:walk(floors, {target}, 0.25) and nav.active() and belt.Parent and top.CFrame == line.frame then
+		if (nav:position() - target).Magnitude > 0.6 then return false end
+		nav:face(belt.Position)
+		return true
+	end
+end
+
 local function nextSlots(nav, top, line)
-	local front, right = -top.CFrame.LookVector, top.CFrame.RightVector
+	local right = top.CFrame.RightVector
 	local tail = line and line.slots[#line.slots]
 	local options = {}
 	if not tail then
-		local center = Vector3.new(top.Position.X, nav.y, top.Position.Z)
-		for _, distance in ipairs({2, 1}) do
-			local first = center + front * (top.Size.Z / 2 + distance)
-			for _, offset in ipairs({0, -1.5, 1.5}) do
-				table.insert(options, first + right * offset)
-			end
+		local monitor = top.Parent:FindFirstChild("MonitorScreen") or top
+		for _, distance in ipairs({2, 1.5}) do
+			table.insert(options, counterPoint(top, monitor, nav.y, distance))
 		end
 	else
-		-- Continue straight where possible, then turn around shelves and walls.
+		-- Queue parallel to the counter, extending right from the monitor away from pickup.
 		local previous = line.slots[#line.slots - 1]
-		local direction = if previous then (tail - previous).Unit else front
+		local direction = if previous then (tail - previous).Unit else right
 		local side = direction:Cross(Vector3.yAxis)
 		for _, step in ipairs({direction, side, -side}) do
-			table.insert(options, tail + step * 3)
+			table.insert(options, tail + step * queueSpacing)
 		end
 	end
 	return options, tail
@@ -157,6 +195,7 @@ local function reserve(visit, nav, furniture, tried)
 		for _, point in ipairs(options) do
 			if clearOfLines(furniture, point) and nav:canWalk(floors, tail or point, point) then
 				table.insert(candidates, point)
+				if tail and point == options[1] then break end
 			end
 		end
 		if #candidates > 0 then
@@ -203,7 +242,8 @@ local function advance(visit, nav, furniture, line, route)
 			if line.entries[index] ~= visit then continue end
 			if not arrived or not top.Parent then return nil end
 			reached = target
-			nav:face(line.slots[index - 1] or top.Position)
+			local monitor = top.Parent:FindFirstChild("MonitorScreen") or top
+			nav:face(line.slots[index - 1] or monitor.Position)
 		end
 		if index == 1 then
 			line.serving = visit

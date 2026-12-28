@@ -615,6 +615,7 @@ local function startComputerCatalogTutorial()
 			"AddBookToCartButton",
 			"CartButton",
 			"OrderAllButton",
+			"RecommendedDeliveryButton",
 			"BookProductsCloseButton",
 		}, 1, function()
 			restoreButtonInputs()

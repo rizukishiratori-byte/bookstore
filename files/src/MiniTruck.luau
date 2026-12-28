@@ -1,17 +1,27 @@
 -- Local origin is the ground between the axles. The cab faces -Z.
-return function(cartonTemplate, manifest, service)
+return function(cartonTemplate, manifest, service, showroom)
 	local preview = cartonTemplate == nil
 	local truck = Instance.new("Model")
 	truck.Name = if service then service.name else "Mini Truck"
 	truck:SetAttribute("CartonCapacity", if service then service.cartons else 4)
 	local van = truck.Name == "Van"
+	local detailedVan = van and not preview
 	local boxTruck = truck.Name == "Box Truck"
-	local extension = if boxTruck then 3 else (if van then 1 else 0)
+	local detailedBox = boxTruck and not preview
+	local tierHeight = 2.7
+	local extension = if boxTruck then 3 else (if van then 2.5 else 0)
+	local rearZ = 5 + extension
 	local rgb = Color3.fromRGB
 	local pink, rose = rgb(255, 174, 199), rgb(223, 76, 125)
 	local cream = rgb(255, 246, 222)
 	local black, steel = rgb(58, 44, 59), rgb(194, 177, 188)
 	local glass, gold = rgb(86, 91, 127), rgb(255, 183, 42)
+	if van then
+		-- Two-tone enamel, dark window rubber and warm ivory trim.
+		pink, rose = rgb(255, 171, 198), rgb(187, 56, 104)
+		cream, glass = rgb(255, 245, 211), rgb(78, 70, 101)
+		black, steel = rgb(53, 39, 54), rgb(195, 173, 185)
+	end
 	local function part(name, color, x, y, z, w, h, d, tilt)
 		local p = Instance.new("Part")
 		p.Name = name
@@ -29,11 +39,40 @@ return function(cartonTemplate, manifest, service)
 	local function disc(name, color, x, y, z, width, diameter)
 		part(name, color, x, y, z, width, diameter, diameter).Shape = Enum.PartType.Cylinder
 	end
+	local function lettering(panel, face, text, color)
+		if preview then return end
+		local gui = Instance.new("SurfaceGui")
+		gui.Name = "VanLettering"
+		gui.Face = face
+		gui.MaxDistance = 65
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		gui.PixelsPerStud = 100
+		gui.Parent = panel
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(.94, .86)
+		label.Position = UDim2.fromScale(.03, .07)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamBold
+		label.TextScaled = true
+		label.TextColor3 = color
+		label.Text = text
+		label.Parent = gui
+	end
 	part("Frame", black, 0, 1.12, extension/2, 3.45, .46, 9.4+extension)
+	local passenger = manifest ~= nil and not showroom
 	part("Cab", pink, 0, 2.41, -2.94, 4.5, 1.68, 3.92)
 	part("CabBack", pink, 0, 4.17, -1.04, 4.48, 2.94, .16)
 	part("RearWindow", glass, 0, 4.46, -.95, 3.45, 1.45, .06)
-	part("Windshield", glass, 0, 4.43, -4.64, 4.18, 2.58, .1, 9)
+	local windshield = part("Windshield", glass, 0, 4.43, -4.64, 4.18, 2.58, .1, 9)
+	if passenger then
+		windshield.Transparency = .47
+		-- Keep the passenger door on the side opposite the carton drop area.
+		truck.Cab.Size = Vector3.new(2.25, 1.68, 3.92)
+		truck.Cab.Position -= Vector3.xAxis * 1.125
+		part("Footwell", black, 1.12, 1.66, -2.94, 2.24, .18, 3.92)
+		part("Dash", pink, 1.12, 2.41, -4.72, 2.24, 1.68, .36)
+		part("PassengerSeat", black, 1.05, 2.1, -2.09, 1.84, .72, 1.63)
+	end
 	part("Roof", cream, 0, 5.74, -2.75, 4.58, .23, 3.7)
 	part("Visor", rose, 0, 5.62, -4.56, 4.49, .09, .32)
 	part("FrontBand", rose, 0, 2.21, -4.92, 4.49, .74, .09)
@@ -49,20 +88,130 @@ return function(cartonTemplate, manifest, service)
 		part("TailTrim", rose, 0, 2.66, 5.02, 4.84, .15, .06)
 		part("TailRail", rose, 0, 3.25, 4.92, 4.88, .14, .16)
 	else
-		-- Enclosed bodies use the same cab and carry their manifest out of sight.
+		-- The display box truck has an open rear and two cargo decks.
 		local height = if van then 3.95 else 5.6
 		local width = if van then 4.75 else 5.6
 		local length = 5.85 + extension
 		local center = 2.075 + extension/2
-		part("CargoBody", if van then pink else cream, 0, 1.78 + height/2, center, width, height, length)
+		if detailedVan then
+			-- Leave room for two 2.16-stud cartons across and three rows deep.
+			for _, side in ipairs({-1, 1}) do
+				part("CargoWall", pink, side*2.32, 3.755, center, .11, height, length)
+				part("InnerRail", cream, side*2.24, 4.45, center, .05, .12, length-.3)
+				local door = Instance.new("Model")
+				door.Name = if side < 0 then "LeftRearDoor" else "RightRearDoor"
+				door.Parent = truck
+				local function panel(name, color, x, y, z, w, h, d)
+					part(name, color, side*x, y, z, w, h, d).Parent = door
+				end
+				panel("RearDoor", pink, 1.18, 3.64, rearZ+.08, 2.33, 3.7, .14)
+				panel("DoorStripe", cream, 1.18, 2.52, rearZ+.16, 2.33, .31, .04)
+				panel("DoorLatch", black, .26, 3.05, rearZ+.2, .11, .54, .1)
+				panel("InnerPanel", cream, 1.18, 2.68, rearZ-.01, 2.05, 1.38, .05)
+				panel("PullHandle", black, .52, 3.08, rearZ-.07, .45, .09, .09)
+				for _, face in ipairs({-1, 1}) do
+					panel("RearGlassSeal", black, 1.18, 4.45, rearZ+.08+face*.08, 2.08, 1.76, .05)
+					panel("RearGlass", glass, 1.18, 4.45, rearZ+.08+face*.115, 1.94, 1.62, .04)
+				end
+				for _, y in ipairs({2.15, 5.1}) do
+					panel("Hinge", steel, 2.35, y, rearZ+.08, .11, .38, .16)
+				end
+				local hinge = CFrame.new(side*2.35, 3.64, rearZ+.08)
+				door.WorldPivot = hinge
+				door:SetAttribute("ClosedHinge", hinge)
+				door:SetAttribute("Swing", side * math.rad(108))
+				-- Measure the full open footprint before the showroom chooses a spot.
+				if showroom then door:PivotTo(hinge * CFrame.Angles(0, door:GetAttribute("Swing"), 0)) end
+			end
+			part("RearHeader", pink, 0, 5.61, rearZ-.04, width, .22, .16)
+			local lamp = part("CargoLamp", cream, 0, 5.67, rearZ-2.4, 1.8, .06, .32)
+			lamp.Material = Enum.Material.Neon
+			local light = Instance.new("PointLight")
+			light.Color, light.Range, light.Brightness = cream, 5, 1.1
+			light.Parent = lamp
+		elseif detailedBox then
+			local deckCenter = if showroom then rearZ - 3.5 else rearZ - 4.36
+			part("CargoWall", cream, 0, 1.78 + height/2, -.77, width, height, .15)
+			part("CargoStep", steel, 0, 1.78 + tierHeight - .07, deckCenter, 5.36, .14, if showroom then 6.94 else 8.64)
+			part("RearHeader", rose, 0, 7.26, rearZ, width, .22, .18)
+			for _, side in ipairs({-1, 1}) do
+				part("CargoWall", cream, side*2.74, 1.78 + height/2, center, .12, height, length)
+				local door = Instance.new("Model")
+				door.Name = if side < 0 then "LeftRearDoor" else "RightRearDoor"
+				door.Parent = truck
+				local function panel(name, color, x, y, depth, w, h, d)
+					part(name, color, side*x, y, rearZ + depth, w, h, d).Parent = door
+				end
+				panel("RearDoor", cream, 1.4, 4.47, .12, 2.76, 5.32, .14)
+				panel("DoorStripe", rose, 1.4, 2.52, .2, 2.76, .36, .04)
+				panel("LockRod", steel, .42, 4.47, .24, .09, 4.95, .09)
+				panel("Latch", black, .68, 3.16, .3, .65, .13, .1)
+				for _, y in ipairs({2.22, 4.47, 6.72}) do
+					panel("Hinge", steel, 2.76, y, .12, .16, .36, .21)
+					panel("InsideBrace", steel, 1.4, y, .02, 2.58, .1, .07)
+				end
+				local hinge = CFrame.new(side*2.76, 4.47, rearZ+.12)
+				local swing = side * math.rad(108)
+				door.WorldPivot = hinge
+				door:SetAttribute("ClosedHinge", hinge)
+				door:SetAttribute("Swing", swing)
+				-- Park with clearance for both leaves before the showroom animation.
+				if showroom then door:PivotTo(hinge * CFrame.Angles(0, swing, 0)) end
+				for _, z in ipairs({-.76, rearZ-.06}) do
+					part("CornerPost", cream, side*2.73, 1.78 + height/2, z, .16, height, .17)
+				end
+				part("DeckTrim", rose, side*2.74, 1.78 + tierHeight - .07, center, .17, .16, length)
+				part("Sill", cream, side*2.73, 1.75, center, .16, .21, length)
+			end
+			for tier = 1, 2 do
+				local y = 1.78 + tier * tierHeight - .2
+				local lamp = part("CargoLamp", cream, 0, y, deckCenter, .24, .06, 5.9)
+				lamp.Material = Enum.Material.Neon
+				local light = Instance.new("PointLight")
+				light.Color, light.Range, light.Brightness = cream, 5, .85
+				light.Parent = lamp
+			end
+		else
+			part("CargoBody", if van then pink else cream, 0, 1.78 + height/2, center, width, height, length)
+		end
 		part("CargoRoof", if van then cream else rose, 0, 1.84 + height, center, width+.08, .14, length+.04)
-		part("RearSeam", steel, 0, 1.78 + height/2, 5.02+extension, .06, height, .06)
+		if van then
+			part("CabJoin", pink, 0, 3.72, -.92, 4.56, 3.95, .24)
+			part("RoofJoin", cream, 0, 5.77, -.92, 4.62, .19, .22)
+			for rib = -2, 2 do
+				part("RoofRib", cream, rib*.78, 5.88, center, .09, .055, length-.55)
+			end
+			part("BrakeLamp", rgb(207, 56, 42), 0, 5.52, rearZ+.04, 1.05, .15, .08)
+			if not detailedVan then part("RearTrim", cream, 0, 2.52, rearZ+.04, 4.75, .31, .08) end
+		end
+		if not detailedVan and not detailedBox then part("RearSeam", steel, 0, 1.78 + height/2, 5.02+extension, .06, height, .06) end
 		for _, side in ipairs({-1, 1}) do
 			part("BodyStripe", rose, side*(width/2+.01), 2.52, center, .05, .36, length)
-			part("DoorLatch", black, side*.26, 3.05, 5.06+extension, .11, .54, .1)
+			if not detailedVan and not detailedBox then part("DoorLatch", black, side*.26, 3.05, 5.06+extension, .11, .54, .1) end
 			if van then
-				part("SideGlass", glass, side*2.39, 4.47, center, .06, 1.65, length-.65)
-				part("RearGlass", glass, side*1.15, 4.47, 5.04+extension, 1.94, 1.65, .08)
+				local face = if side < 0 then Enum.NormalId.Left else Enum.NormalId.Right
+				-- Sliding side door and fixed rear panel with a red sun and open book.
+				part("DoorTrack", rose, side*2.4, 3.33, (rearZ+1.1)/2, .08, .09, rearZ-1.36)
+				for _, z in ipairs({-.69, 2.65}) do
+					part("DoorSeal", rose, side*2.4, 3.72, z, .05, 3.7, .044)
+				end
+				part("SlideHandle", cream, side*2.46, 3.04, -.17, .13, .13, .62)
+				part("DoorWindowSeal", black, side*2.41, 4.5, .98, .09, 1.92, 2.97)
+				part("SideGlass", glass, side*2.47, 4.5, .98, .05, 1.73, 2.79)
+				part("WindowDivider", black, side*2.51, 4.5, 1.52, .045, 1.8, .075)
+				local signZ = (2.65 + rearZ) / 2
+				part("SignPanel", cream, side*2.42, 4.5, signZ, .09, 1.96, rearZ-3.05)
+				disc("RisingSun", rgb(213, 66, 48), side*2.49, 5.06, signZ, .06, .62)
+				for _, page in ipairs({-1, 1}) do
+					part("BookPage", rose, side*2.54, 4.83, signZ+page*.32, .045, .2, .64, -page*12)
+				end
+				local sign = part("BookDelivery", cream, side*2.48, 4.07, signZ, .045, .77, 2.72)
+				lettering(sign, face, utf8.char(0x66F8, 0x7C4D, 0x914D, 0x9001), rose)
+				part("IvoryStripe", cream, side*2.43, 2.52, center, .045, .23, length)
+				if not detailedVan then
+					part("RearGlassSeal", black, side*1.15, 4.47, rearZ+.015, 2.08, 1.8, .05)
+					part("RearGlass", glass, side*1.15, 4.47, 5.04+extension, 1.94, 1.65, .08)
+				end
 			else
 				for rib = 1, 8 do
 					part("BoxRib", steel, side*2.82, 5.13, center+rib-4.5, .07, 4.13, .065)
@@ -72,11 +221,21 @@ return function(cartonTemplate, manifest, service)
 	end
 	for _, side in ipairs({-1, 1}) do
 		part("Pillar", cream, side*2.14, 4.43, -4.64, .18, 2.58, .17, 9)
-		part("DoorGlass", glass, side*2.13, 4.42, -2.83, .09, 2.42, 3.31)
-		part("DoorFrame", cream, side*2.16, 4.42, -1.24, .17, 2.46, .23)
-		part("WindowSeal", black, side*2.21, 3.25, -2.96, .1, .09, 3.72)
-		part("DoorStripe", cream, side*2.26, 2.16, -2.95, .05, .37, 3.93)
-		part("Handle", black, side*2.31, 2.94, -1.62, .09, .1, .48)
+		local door = truck
+		if passenger and side == 1 then
+			door = Instance.new("Model")
+			door.Name = "PassengerDoor"
+			door.WorldPivot = CFrame.new(2.2, 2.41, -4.53)
+			door.Parent = truck
+			part("DoorPanel", pink, 2.17, 2.41, -2.76, .16, 1.68, 3.54).Parent = door
+		end
+		local window = part("DoorGlass", glass, side*2.13, 4.42, -2.83, .09, 2.42, 3.31)
+		window.Parent = door
+		if passenger then window.Transparency = .57 end
+		part("DoorFrame", cream, side*2.16, 4.42, -1.24, .17, 2.46, .23).Parent = door
+		part("WindowSeal", black, side*2.21, 3.25, -2.96, .1, .09, 3.72).Parent = door
+		part("DoorStripe", cream, side*2.26, 2.16, -2.95, .05, .37, 3.93).Parent = door
+		part("Handle", black, side*2.31, 2.94, -1.62, .09, .1, .48).Parent = door
 		part("MirrorArm", black, side*2.42, 3.72, -4.31, .57, .09, .1)
 		part("Mirror", pink, side*2.67, 3.96, -4.31, .34, .61, .19)
 		part("MirrorLens", steel, side*2.67, 3.96, -4.2, .28, .53, .04)
@@ -126,7 +285,7 @@ return function(cartonTemplate, manifest, service)
 		label.TextColor3 = black
 		label.Font = Enum.Font.GothamBold
 		label.TextScaled = true
-		label.Text = "東京 480\n  12-04"
+		label.Text = "東京 480\n  " .. (if van then "12-06" else "12-04")
 		label.Parent = gui
 	end
 	-- Display cargo only. Keep these separate from playable delivery inventory.
@@ -134,7 +293,7 @@ return function(cartonTemplate, manifest, service)
 	cargo.Name = "DisplayCargo"
 	cargo.Parent = truck
 	truck.WorldPivot = CFrame.identity
-	if extension > 0 then return truck end
+	if extension > 0 and not detailedVan and not detailedBox then return truck end
 	local bedTop = 1.78
 	if preview then
 		-- Only used in the 60 px vehicle thumbnail.
@@ -162,20 +321,32 @@ return function(cartonTemplate, manifest, service)
 		end
 		table.sort(titles, function(a, b) return a.Name < b.Name end)
 	end
-	local count = if manifest then #manifest else 4
-	for i = 1, count do
+	local count = if manifest then #manifest elseif detailedBox then 12 elseif detailedVan then 6 else 4
+	-- Live box trucks fit four pairs per deck. The showroom displays three.
+	local liveBox = detailedBox and not showroom
+	local pairsPerDeck = if liveBox then 4 else 3
+	for i = 1, math.min(count, 16) do
 		local carton = cartonTemplate:Clone()
 		carton.Name = "Carton" .. i
 		local base = carton.CartonBase
 		local x = if count == 3 and i == 3 then 0
 			else (if i % 2 == 1 then -1 else 1) * (size.X + .06)/2
-		local z = 2 + (if i <= 2 then -1 else 1) * (size.Z + .06)/2
+		local rowIndex = math.floor((i - 1) / 2) % pairsPerDeck
+		local z = if liveBox then rearZ - 4.36 + (rowIndex - 1.5) * 2.16
+			elseif detailedVan or detailedBox then rearZ - 3.42 + (rowIndex - 1) * (size.Z + .06)
+			else 2 + (if i <= 2 then -1 else 1) * (size.Z + .06)/2
+		-- Raise the inner rows so the rear view shows all six stacks.
+		local rise = if detailedBox then math.floor((i - 1) / (pairsPerDeck * 2)) * tierHeight
+			elseif detailedVan and showroom then (2 - rowIndex) * .56 else 0
+		if not detailedBox and rise > 0 and i % 2 == 1 then
+			part("CargoStep", rose, 0, bedTop + rise/2, z, 4.45, rise, size.Z)
+		end
 		for _, piece in ipairs(carton:GetDescendants()) do
 			if piece:GetAttribute("IsCartonGridVisual") then
 				piece:Destroy()
 			elseif piece:IsA("SurfaceGui") then
 				-- Only the outward side and rear labels can be seen over the bed.
-				local visible = (piece.Face == Enum.NormalId.Back and i > 2)
+				local visible = (piece.Face == Enum.NormalId.Back and (detailedVan or i > 2))
 					or (piece.Face == Enum.NormalId.Left and x < 0)
 					or (piece.Face == Enum.NormalId.Right and x > 0)
 				if visible then piece.MaxDistance = 30 else piece:Destroy() end
@@ -185,7 +356,7 @@ return function(cartonTemplate, manifest, service)
 				piece.CanCollide, piece.CanTouch, piece.CanQuery = false, false, false
 			end
 		end
-		carton:PivotTo(CFrame.new(x, bedTop + size.Y/2, z) * pivotOffset)
+		carton:PivotTo(CFrame.new(x, bedTop + rise + size.Y/2, z) * pivotOffset)
 		carton.Parent = cargo
 		local occupied = if manifest then #manifest[i] else rows * columns
 		local width = base.Size.X / rows

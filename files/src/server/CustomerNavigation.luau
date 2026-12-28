@@ -13,8 +13,7 @@ Navigation.bodyWidth = 1.2
 local bodyHeight = 5.2
 local targetBodyHeight = 5
 local doorApproach = 2.55
-local doorQueues = setmetatable({}, { __mode = "k" })
-local customerOpenedDoors = setmetatable({}, { __mode = "k" })
+local doorUsers = setmetatable({}, { __mode = "k" })
 local escapeDirections = {
 	Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis,
 	(Vector3.xAxis + Vector3.zAxis).Unit,
@@ -48,48 +47,22 @@ function Navigation.fitBody(character, root)
 	end
 end
 
-local function releaseDoor(door, ticket, ownsLock)
-	if ownsLock and door.Parent then
-		door:SetAttribute("CustomerUsingDoor", nil)
+-- Customers and staff share the opening, including opposite directions.
+local function enterDoor(nav, door)
+	local group = doorUsers[door]
+	-- A close callback can yield. Let it finish before starting a new group.
+	while group and group.closing and nav.active() and door.Parent do
+		task.wait()
+		group = doorUsers[door]
 	end
-	local queue = doorQueues[door]
-	if not queue then return end
-	local index = table.find(queue, ticket)
-	if index then table.remove(queue, index) end
-	if #queue == 0 then doorQueues[door] = nil end
-end
-
-local function hasWaitingDoorCustomer(door, ticket)
-	local queue = doorQueues[door]
-	local index = queue and table.find(queue, ticket)
-	return index ~= nil and index < #queue
-end
-
-local function acquireDoor(navigation, door)
-	local queue = doorQueues[door]
-	if not queue then
-		queue = {}
-		doorQueues[door] = queue
+	if not nav.active() or not door.Parent then return nil end
+	if not group then
+		group = {count = 0, initiallyOpen = door:GetAttribute("Open") == true}
+		doorUsers[door] = group
+		door:SetAttribute("CustomerUsingDoor", true)
 	end
-	local ticket = {}
-	table.insert(queue, ticket)
-	-- Keep a moving queue intact, but abandon a stalled crossing promptly.
-	local head = queue[1]
-	local deadline = os.clock() + 8
-	while navigation.active() and door.Parent and os.clock() < deadline
-		and (queue[1] ~= ticket or door:GetAttribute("CustomerUsingDoor")) do
-		task.wait(0.1)
-		if head ~= queue[1] then
-			head = queue[1]
-			deadline = os.clock() + 8
-		end
-	end
-	if not navigation.active() or not door.Parent or os.clock() >= deadline then
-		releaseDoor(door, ticket, false)
-		return nil
-	end
-	door:SetAttribute("CustomerUsingDoor", true)
-	return ticket
+	group.count += 1
+	return group
 end
 
 local function contains(area, point)
@@ -504,8 +477,8 @@ function Navigation:cross(door, start, goal, side)
 	local open = door:FindFirstChild("OpenForCustomer")
 	local close = door:FindFirstChild("CloseForCustomer")
 	if not open or not close then return false end
-	local ticket = acquireDoor(self, door)
-	if not ticket then return false end
+	local group = enterDoor(self, door)
+	if not group then return false end
 	local wasOpen = door:GetAttribute("Open")
 	if wasOpen and side then
 		local openSide = tonumber(door:GetAttribute("OpenSide"))
@@ -549,10 +522,7 @@ function Navigation:cross(door, start, goal, side)
 			if not opened and os.clock() < openDeadline then task.wait(0.1) end
 		until opened or os.clock() >= openDeadline
 		if not opened then return false end
-		if not wasOpen then
-			customerOpenedDoors[door] = true
-		end
-		-- Only the first arrival needs to wait for a moving panel.
+		-- Everyone waits for the same sliding panel to clear.
 		local remaining = (door:GetAttribute("DoorOpenReadyAt") or 0) - os.clock()
 		if remaining > 0 then task.wait(remaining) end
 		if not door.Parent or not door:GetAttribute("Open")
@@ -560,22 +530,22 @@ function Navigation:cross(door, start, goal, side)
 		return self:move(goal, side ~= nil, nil, nil, door)
 	end)
 	local cleanupOk, cleanupError = pcall(function()
-		if door.Parent then
-			-- Back out before closing if another shopper blocked the far side.
-			local safeToClose = not opened or crossed == true or not self.active() or (self:position() - start).Magnitude < 0.5
-			if not safeToClose then
-				safeToClose = self:move(start, side ~= nil)
-			end
-			if opened and customerOpenedDoors[door] and not hasWaitingDoorCustomer(door, ticket)
-				and safeToClose and close.Parent then
-				close:Invoke()
-				customerOpenedDoors[door] = nil
-				-- The door controller cancels a closing tween on the next open.
-				-- Release the crossing as soon as the rig is clear.
-			end
+		if not door.Parent or not opened or (ok and crossed) or not self.active() then return end
+		if (self:position() - start).Magnitude >= 0.5 and not self:move(start, side ~= nil) then
+			group.blocked = true
 		end
 	end)
-	releaseDoor(door, ticket, true)
+	if not cleanupOk then group.blocked = true end
+	group.count -= 1
+	if group.count == 0 then
+		group.closing = true
+		if not group.initiallyOpen and not group.blocked and door.Parent and close.Parent and door:GetAttribute("Open") then
+			local closed, err = pcall(function() close:Invoke() end)
+			if not closed then warn("Door close failed:", err) end
+		end
+		doorUsers[door] = nil
+		if door.Parent then door:SetAttribute("CustomerUsingDoor", nil) end
+	end
 	if not ok then warn("Customer door crossing failed:", crossed) end
 	if not cleanupOk then warn("Customer door cleanup failed:", cleanupError) end
 	return ok and crossed
@@ -865,11 +835,18 @@ function Navigation:walkToWorkSpot(home)
 	return self:walk(floors, alternatives)
 end
 
-function Navigation:approachShelfFront(shelf, clearance)
+function Navigation:approachShelfFront(shelf, clearance, spaceFree, reserve)
 	local target, frame = self:shelfFront(shelf, clearance)
 	if not target then return false end
 	local floors = self:floors()
-	if not self:walk(floors, {target}) then
+	local function approach(points)
+		if not reserve then return self:walk(floors, points) end
+		local route = self:route(floors, points)
+		-- Route searches can yield, so claim the final spot before walking.
+		if not route or not reserve(route[#route].point) then return false end
+		return self:follow(floors, route)
+	end
+	if (spaceFree and not spaceFree(target)) or not approach({target}) then
 		if not self.active() or not shelf:IsDescendantOf(self.plot) then return false end
 		local board = shelf:FindFirstChild("Shelf1")
 		if not board then return false end
@@ -880,10 +857,10 @@ function Navigation:approachShelfFront(shelf, clearance)
 				+ board.CFrame.RightVector * (board.Size.X / 2 + 1), self.y)
 			for _, distance in ipairs({0, 1, 2}) do
 				local spot = front + board.CFrame.RightVector * distance
-				if self:canWalk(floors, front, spot) then table.insert(alternatives, spot) end
+				if (not spaceFree or spaceFree(spot)) and self:canWalk(floors, front, spot) then table.insert(alternatives, spot) end
 			end
 		end
-		if #alternatives == 0 or not self:walk(floors, alternatives) then return false end
+		if #alternatives == 0 or not approach(alternatives) then return false end
 	end
 	if not shelf:IsDescendantOf(self.plot) then return false end
 	self:face(frame.Position)
@@ -1062,11 +1039,11 @@ function Navigation:useEntrance(entering)
 			self:recoverFromBlock(area, {if entering then self.inside else self.outside})
 		end
 	end
-	-- Choose a free entrance before joining a line at a different door.
+	-- Prefer less crowded entrances without queuing at a shared door.
 	local position = self:position()
 	for _, entrance in ipairs(entrances) do
-		local queue = doorQueues[entrance.door]
-		entrance.waiting = if queue then #queue else 0
+		local group = doorUsers[entrance.door]
+		entrance.waiting = if group then group.count else 0
 		entrance.used = not entering and entrance.door == self.entryDoor and entrance.side == self.entrySide
 		local approach = if entering then entrance.outside else entrance.inside
 		entrance.distance = (position - approach).Magnitude
@@ -1082,8 +1059,7 @@ function Navigation:useEntrance(entering)
 		local from = if entering then landing else entrance.inside
 		local to = if entering then entrance.inside else landing
 		local approach = if entering then entrance.outside else entrance.inside
-		-- Approach the doorway while the previous visitor crosses. Reserve
-		-- only the last body length and the opening itself.
+		-- Join the shared crossing only when near the doorway.
 		local stopShort = self.bodyWidth
 		if self:walk(area, { approach }, stopShort) and self:cross(entrance.door, from, to, entrance.side) then
 			if not entering and entrance.landing and not self:move(entrance.outside) then
@@ -1136,6 +1112,10 @@ function Navigation:useEntrance(entering)
 		table.remove(goals, table.find(goals, from))
 	end
 	return false
+end
+
+function Navigation:onStreet()
+	return contains(self.streets, self:position())
 end
 
 function Navigation:atExit()

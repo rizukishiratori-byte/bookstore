@@ -28,15 +28,15 @@ local function freeCell(shelf)
 	end
 end
 
--- Reserve the entire shelf model, including both rows, for one carton at a time.
-local cartonWorkers = setmetatable({}, {__mode = "k"})
+-- Cartons and loose returns share one reservation per shelf, including both rows.
+local shelfWorkers = setmetatable({}, {__mode = "k"})
 
-local function nearestShelf(furniture, position, tried, source, fromCarton)
+local function nearestShelf(furniture, position, tried, source)
 	local best, distance = nil, math.huge
 	local grouped = false
 	for _, shelf in ipairs(furniture:GetChildren()) do
 		if tried[shelf] or not shelf:IsA("Model") then continue end
-		if fromCarton and cartonWorkers[shelf] and cartonWorkers[shelf].Parent then continue end
+		if shelfWorkers[shelf] and shelfWorkers[shelf].character.Parent then continue end
 		if shelf.Name ~= "Single Wooden Shelf" and shelf.Name ~= "Double Wooden Shelf" then continue end
 		local d = (shelf:GetPivot().Position - position).Magnitude
 		local matches = false
@@ -185,12 +185,30 @@ function Stocker.stockSelectedShelf(player, box, shelf, sound, session)
 	end
 end
 
-local function shelve(nav, player, base, holding, currentBook, commit, fromCarton)
+local function shelve(nav, player, base, holding, currentBook, commit)
 	local furniture = nav.plot:FindFirstChild("PlacedFurniture")
 	if not furniture then return end
 	local tried = {}
-	local function stockShelf(shelf)
-		if not nav:approachShelfFront(shelf, 3.25) then return end
+	local function stockShelf(shelf, claim)
+		-- Different shelves can share an aisle or the same corner.
+		local function spaceFree(point)
+			for otherShelf, other in pairs(shelfWorkers) do
+				if other ~= claim and otherShelf.Parent == furniture and other.character.Parent then
+					if other.point and (other.point - point).Magnitude < 2.6 then return false end
+					if other.root.Parent then
+						local delta = other.root.Position - point
+						if Vector3.new(delta.X, 0, delta.Z).Magnitude < 2.2 then return false end
+					end
+				end
+			end
+			return true
+		end
+		local function reserve(point)
+			if not spaceFree(point) then return false end
+			claim.point = point
+			return true
+		end
+		if not nav:approachShelfFront(shelf, 3.25, spaceFree, reserve) then return end
 		local lastReach
 		while holding() and shelf.Parent == furniture do
 			-- Finish an in-flight placement, then help before touching the next book.
@@ -199,6 +217,7 @@ local function shelve(nav, player, base, holding, currentBook, commit, fromCarto
 				tried[shelf] = nil
 				break
 			end
+			if not reserve(nav:position()) then return end
 			local book = currentBook()
 			if not book then return end
 			local board, cell = freeCell(shelf)
@@ -210,7 +229,7 @@ local function shelve(nav, player, base, holding, currentBook, commit, fromCarto
 			if math.abs(lateral) > 1.45 and (not lastReach or (slot - lastReach).Magnitude > 1) then
 				lastReach = slot
 				local target = nav:position() + side * math.clamp(lateral + 0.65, -3, 3)
-				if nav:canWalk(nav:floors(), nav:position(), target) then
+				if nav:canWalk(nav:floors(), nav:position(), target) and reserve(target) then
 					nav:move(target)
 					if not holding() or shelf.Parent ~= furniture then return end
 					nav:face(nav:position() - board.CFrame.RightVector)
@@ -230,27 +249,23 @@ local function shelve(nav, player, base, holding, currentBook, commit, fromCarto
 	while holding() and currentBook() do
 		local source = if nav.character:GetAttribute("StaffRole") == "Assistant"
 			then currentBook():GetAttribute("ShelfBookSource") else nil
-		local shelf = nearestShelf(furniture, nav.root.Position, tried, source, fromCarton)
+		local shelf = nearestShelf(furniture, nav.root.Position, tried, source)
 		if not shelf then return end
 		tried[shelf] = true
-		if fromCarton then
-			-- Claim before walking and release even if navigation or placement fails.
-			cartonWorkers[shelf] = nav.character
-			local ok, err = pcall(stockShelf, shelf)
-			if cartonWorkers[shelf] == nav.character then cartonWorkers[shelf] = nil end
-			if not ok then
-				warn("Carton stocking failed", err)
-				return
-			end
-		else
-			stockShelf(shelf)
+		local claim = {character = nav.character, root = nav.root}
+		shelfWorkers[shelf] = claim
+		local ok, err = pcall(stockShelf, shelf, claim)
+		if shelfWorkers[shelf] == claim then shelfWorkers[shelf] = nil end
+		if not ok then
+			warn("Staff stocking failed", err)
+			return
 		end
 	end
 end
 
-function Stocker.hasSpace(nav, fromCarton)
+function Stocker.hasSpace(nav)
 	local furniture = nav.plot:FindFirstChild("PlacedFurniture")
-	return furniture and nearestShelf(furniture, nav.root.Position, {}, nil, fromCarton) ~= nil
+	return furniture and nearestShelf(furniture, nav.root.Position, {}, nil) ~= nil
 end
 
 local function walkToBin(nav, holding)
@@ -279,7 +294,7 @@ function Stocker.handleCarton(nav, player, box, riderWaiting)
 			return nextBook(box)
 		end, function()
 			box:SetAttribute("DeliveryBookCount", math.max(0, box:GetAttribute("DeliveryBookCount") - 1))
-		end, true)
+		end)
 	end
 	if nextBook(box) then return end
 	local bin, target = walkToBin(nav, holding)

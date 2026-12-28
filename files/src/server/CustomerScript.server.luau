@@ -1711,7 +1711,9 @@ local function shop(visit, nav)
 	local firstInspection = true
 	while validCounter() do
 		if not inspectOrder(visit, nav, furniture, counterTop, validCounter, firstInspection) or not validOrder() then return end
-		total = Checkout.waitForPrint(visit, visit.isRenter, counterTop, validOrder)
+		total = Checkout.waitForPrint(visit, visit.isRenter, counterTop, validOrder, function()
+			return CheckoutLine.pickup(visit, nav)
+		end)
 		if total then break end
 		-- A newly flagged copy invalidates the printed prices. Rebuild only
 		-- that order, without another random wear check or retrying cancellations.

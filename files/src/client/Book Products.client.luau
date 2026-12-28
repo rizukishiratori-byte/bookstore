@@ -256,8 +256,10 @@ feedbackText.Parent = feedbackFrame
 
 local cartFeedbackQueue = {}
 local isShowingCartFeedback = false
+local receiverLimitWarning = "Enter a whole yen amount of at least " .. YEN_SYMBOL .. "5,000."
 local function needsWarningSound(message)
-	return message == "Please receive your current delivery before placing another order."
+	return message == receiverLimitWarning
+		or message == "Please receive your current delivery before placing another order."
 		or (type(message) == "string" and message:find("Not enough Yen", 1, true) == 1)
 end
 
@@ -300,9 +302,7 @@ local function showCartFeedback(message, isWarning)
 end
 
 local function showOrderWarning(message)
-	if needsWarningSound(message) then
-		showCartFeedback(message, true)
-	end
+	showCartFeedback(message, true)
 end
 
 local function applyTutorialInputLock()
@@ -678,6 +678,7 @@ local showFullBookDetailsPage
 local cartItems = {}
 local deliveryOrders = {}
 local renderOrdersPage
+local showDeliveryServices
 local orderAccepted
 local currentPageName = "Categories"
 local loadBookCartRemote = ReplicatedStorage:WaitForChild("LoadBookProductCart")
@@ -1085,7 +1086,7 @@ local function showBookPreview(parent, item)
 	if preview then preview:Clone().Parent = parent end
 end
 
-showFullBookDetailsPage = function(item, category, parentProduct)
+showFullBookDetailsPage = function(item, category, parentProduct, initialQuantity)
 	local returnProduct = parentProduct
 	if category and type(category.Products) == "table" then
 		for _, categoryProduct in ipairs(category.Products) do
@@ -1121,7 +1122,7 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 
 	local prices = bookPrices[item.Name]
 	local packQuantity = getBookPackQuantity(item)
-	local quantity = packQuantity
+	local quantity = initialQuantity or packQuantity
 	local detailPage = Instance.new("Frame")
 	detailPage.Name = "BookDetailsPage"
 	detailPage.Size = UDim2.new(0.92, 0, 0, 0)
@@ -1327,28 +1328,11 @@ showFullBookDetailsPage = function(item, category, parentProduct)
 			return
 		end
 
-		orderButton.Active = false
-		orderButton.Interactable = false
-		orderButton.AutoButtonColor = false
-		orderButton.Text = "Ordering..."
-		local ok, success, message = pcall(function()
-			return remote:InvokeServer(item.Name, quantity)
-		end)
-		orderButton.Active = true
-		orderButton.Interactable = true
-		orderButton.AutoButtonColor = true
-		orderButton.Text = "Order"
-
-		if not ok or not success then
-			local failureMessage = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
-			if currentPageName == "Product Details" then
-				subtitle.Text = failureMessage
-			end
-			showOrderWarning(failureMessage)
-			return
-		end
-
-		orderAccepted()
+		showDeliveryServices({
+			remote = remote, items = item.Name, quantity = quantity, books = quantity,
+			backName = "Product Details",
+			back = function() showFullBookDetailsPage(item, category, parentProduct, quantity) end,
+		})
 	end)
 
 	local cartDetails = Instance.new("Frame")
@@ -1607,6 +1591,7 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 	local statusColors = {
 		Preparing = Color3.fromRGB(190, 35, 45),
 		["In Transit"] = Color3.fromRGB(30, 85, 185),
+		Unloading = Color3.fromRGB(126, 70, 158),
 		["Needs to Sign"] = Color3.fromRGB(215, 170, 0),
 		Delivered = Color3.fromRGB(20, 120, 60),
 	}
@@ -1632,6 +1617,10 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 		local timeText = "—"
 		if delivery.DeliveredTime then
 			timeText = "Delivered at " .. delivery.DeliveredTime
+		elseif delivery.Status == "Unloading" then
+			timeText = "At your storefront"
+		elseif delivery.Status == "Needs to Sign" then
+			timeText = "Sign with the courier"
 		elseif delivery.RemainingSeconds then
 			timeText = "Paused"
 		elseif delivery.EstimatedTime and delivery.Status ~= "Cancelled" and delivery.Status ~= "Delivered" then
@@ -1877,38 +1866,30 @@ local function renderCartPage()
 				return
 			end
 			local orderItems = {}
+			local books = 0
 			for _, entry in ipairs(entries) do
 				if entry.Selected == false then continue end
+				books += entry.Quantity
 				table.insert(orderItems, {
 					Name = entry.Item.Name,
 					Quantity = entry.Quantity,
 				})
 			end
 			if #orderItems == 0 then return end
-			cartOrderPending = true
-			refreshSelection()
-			local ok, success, message = pcall(function()
-				return remote:InvokeServer(orderItems)
-			end)
-			cartOrderPending = false
-			if not ok or not success then
-				local failureMessage = tostring(if ok then message or "Order failed." else "Order failed. Try again.")
-				if currentPageName == "Cart" then
-					renderCartPage()
-					subtitle.Text = failureMessage
-				end
-				showOrderWarning(failureMessage)
-				return
-			end
-			for _, ordered in ipairs(orderItems) do
-				local entry = cartItems[ordered.Name]
-				if entry then
-					entry.Quantity -= ordered.Quantity
-					if entry.Quantity <= 0 then cartItems[ordered.Name] = nil end
-				end
-			end
-			saveBookCart()
-			orderAccepted()
+			showDeliveryServices({
+				remote = remote, items = orderItems, books = books,
+				backName = "Cart", back = renderCartPage,
+				onSuccess = function()
+					for _, ordered in ipairs(orderItems) do
+						local entry = cartItems[ordered.Name]
+						if entry then
+							entry.Quantity -= ordered.Quantity
+							if entry.Quantity <= 0 then cartItems[ordered.Name] = nil end
+						end
+					end
+					saveBookCart()
+				end,
+			})
 		end)
 	end
 
@@ -2443,64 +2424,33 @@ local function makeHomeAppButton(name, iconText, titleText, descriptionText, ord
 end
 
 local function showStaffPortrait(parent, person, color)
-	local view = Instance.new("ViewportFrame")
-	view.Name = "ProfilePicture"
-	view.Size = UDim2.fromOffset(68, 68)
-	view.Position = UDim2.fromOffset(10, 9)
-	view.BackgroundColor3 = color:Lerp(PAPER, 0.8)
-	view.BorderSizePixel = 0
-	view.Ambient = Color3.fromRGB(185, 180, 183)
-	view.LightColor = Color3.fromRGB(255, 242, 224)
-	view.LightDirection = Vector3.new(1, -1, 1)
-	Instance.new("UICorner", view).CornerRadius = UDim.new(0, 12)
-	local camera = Instance.new("Camera")
-	camera.FieldOfView = 27
-	camera.CFrame = CFrame.lookAt(Vector3.new(-1.25, 4.15, -7.2), Vector3.new(0, 3.87, 0))
-	camera.Parent = view
-	view.CurrentCamera = camera
-	local world = Instance.new("WorldModel")
-	world.Parent = view
-	local initials = Instance.new("TextLabel")
-	initials.Size = UDim2.fromScale(1, 1)
-	initials.BackgroundTransparency = 1
-	initials.Font = Enum.Font.GothamBold
-	initials.TextSize = 24
-	initials.TextColor3 = color
-	initials.Text = person.name:sub(1, 1) .. (person.name:match(" (%w)") or "")
-	initials.Parent = view
-	view.Parent = parent
-	if not person.template then return end
-	task.spawn(function()
-		local folder = ReplicatedStorage:WaitForChild("BookstoreStaffTemplates", 10)
-		local source = folder and folder:FindFirstChild(person.template)
-		while folder and view.Parent and not source do
-			source = folder:WaitForChild(person.template, 5)
-		end
-		if not source or not view.Parent then return end
-		for _, name in ipairs({"HumanoidRootPart", "Head", "LeftHand", "RightHand", "LeftLowerArm", "RightLowerArm",
-			"UpperTorso", "LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg"}) do
-			if not source:WaitForChild(name, 5) or not view.Parent then return end
-		end
-		local rig = source:Clone()
-		rig.Head.Color, rig.LeftHand.Color, rig.RightHand.Color = person.skin, person.skin, person.skin
-		if rig:GetAttribute("MarketplaceTop") then
-			rig.LeftLowerArm.Color, rig.RightLowerArm.Color = person.skin, person.skin
-		end
-		if rig:GetAttribute("Shorts") then
-			rig.LeftUpperLeg.Color, rig.RightUpperLeg.Color = person.skin, person.skin
-			if not rig:GetAttribute("KneeSocks") then
-				rig.LeftLowerLeg.Color, rig.RightLowerLeg.Color = person.skin, person.skin
-			end
-		end
-		local head = rig.Head
-		local focus = head.Position - Vector3.yAxis * head.Size.Y * 0.32
-		local distance = math.max(head.Size.X * 2, head.Size.Y * 2.9) / (2 * math.tan(math.rad(camera.FieldOfView / 2)))
-		local facing = rig.HumanoidRootPart.CFrame
-		local direction = (facing.LookVector + facing.RightVector * 0.18 + Vector3.yAxis * 0.05).Unit
-		camera.CFrame = CFrame.lookAt(focus + direction * distance, focus)
-		initials:Destroy()
-		rig.Parent = world
-	end)
+	local icon = Instance.new("Frame")
+	icon.Name = "ProfilePicture"
+	icon.Size = UDim2.fromOffset(68, 68)
+	icon.Position = UDim2.fromOffset(10, 9)
+	icon.BackgroundColor3 = color:Lerp(PAPER, 0.8)
+	icon.BorderSizePixel = 0
+	icon.ClipsDescendants = true
+	Instance.new("UICorner", icon).CornerRadius = UDim.new(0, 12)
+	local head = Instance.new("Frame")
+	head.Name = "IconHead"
+	head.AnchorPoint = Vector2.new(0.5, 0.5)
+	head.Position = UDim2.fromScale(0.5, 0.36)
+	head.Size = UDim2.fromScale(0.36, 0.36)
+	head.BackgroundColor3 = color
+	head.BorderSizePixel = 0
+	Instance.new("UICorner", head).CornerRadius = UDim.new(1, 0)
+	head.Parent = icon
+	local body = Instance.new("Frame")
+	body.Name = "IconBody"
+	body.AnchorPoint = Vector2.new(0.5, 0)
+	body.Position = UDim2.fromScale(0.5, 0.58)
+	body.Size = UDim2.fromScale(0.68, 0.56)
+	body.BackgroundColor3 = color
+	body.BorderSizePixel = 0
+	Instance.new("UICorner", body).CornerRadius = UDim.new(1, 0)
+	body.Parent = icon
+	icon.Parent = parent
 end
 
 local function addShiftIcon(button, shift)
@@ -2749,7 +2699,7 @@ local function showStaffProfiles(hiring, returnToSection)
 			local descriptionHeight = if hiring then 0 else 88
 			local priorityTop = if not hiring then descriptionHeight + 202 elseif compact then 170 else 34
 			local limitTop = priorityTop + 136
-			local height = limitTop + (if receiver then 128 else 52)
+			local height = limitTop + (if receiver then 158 else 52)
 			local panel = Instance.new("Frame")
 			panel.Name = "ShiftPicker"
 			panel.Size = UDim2.new(1, -12, 0, height)
@@ -2927,7 +2877,7 @@ local function showStaffProfiles(hiring, returnToSection)
 			selectPriority(selectedPriority)
 			local save = pickerButton("Save", "Save", GREEN, -92, height - 46)
 			local cancel = pickerButton("Cancel", "Cancel", MUTED_INK, -180, height - 46)
-			local amount
+			local amount, displayedBalance, editingLimit
 			local function readLimit()
 				if not amount or amount.Text == "" then return nil end
 				local digits = amount.Text:gsub(",", "")
@@ -2939,7 +2889,7 @@ local function showStaffProfiles(hiring, returnToSection)
 				return value
 			end
 			if receiver then
-				note("LimitLabel", "Spending limit per order   /   " .. YEN_SYMBOL .. "5,000 steps   /   Blank for no limit", limitTop)
+				note("LimitLabel", "8-hour shift limit", limitTop)
 				amount = Instance.new("TextBox")
 				amount.Name = "SpendLimit"
 				amount.Position = UDim2.new(0.5, -78, 0, limitTop + 28)
@@ -2950,7 +2900,7 @@ local function showStaffProfiles(hiring, returnToSection)
 				amount.TextSize = 16
 				amount.ClipsDescendants = true
 				amount.ClearTextOnFocus = false
-				amount.PlaceholderText = "No limit"
+				amount.PlaceholderText = "Min. " .. YEN_SYMBOL .. "5,000"
 				amount.Text = if person.spendLimit then formatYen(person.spendLimit):sub(#YEN_SYMBOL + 1) else ""
 				amount.ZIndex = 6
 				Instance.new("UICorner", amount).CornerRadius = UDim.new(0, 8)
@@ -2958,6 +2908,78 @@ local function showStaffProfiles(hiring, returnToSection)
 				outline.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 				outline.Color = Color3.fromRGB(226, 211, 194)
 				amount.Parent = panel
+				displayedBalance = amount.Text
+				local balance = note("ShiftBalance", "", limitTop + 72)
+				balance.TextScaled = true
+				local model
+				local function refreshBalance()
+					if not panel.Parent then return end
+					local working = model and model:GetAttribute("ClockedIn")
+					local spent = working and model:GetAttribute("ShiftSpent") or 0
+					local cap = (model and model:GetAttribute("SpendLimit")) or person.spendLimit
+					local edited = editingLimit or amount.Text ~= displayedBalance
+					if not edited and not pending and not amount:IsFocused() then
+						displayedBalance = if cap then formatYen(math.max(0, cap - spent)):sub(#YEN_SYMBOL + 1) else ""
+						if amount.Text ~= displayedBalance then amount.Text = displayedBalance end
+					end
+					local input = readLimit()
+					local replacing = edited and input ~= cap
+					local label = if edited then "New shift limit" elseif working then "Remaining balance" else "8-hour shift limit"
+					panel.LimitLabel.Text = label
+					if edited and (not input or input < 5000) then
+						balance.Text = receiverLimitWarning
+						return
+					end
+					local total = if replacing then input else cap
+					local totalText = formatYen(total)
+					if working then
+						local prefix = if replacing then "After save: spent " .. formatYen(0) else "Spent " .. formatYen(spent)
+						balance.Text = prefix .. "  /  Shift limit " .. totalText
+					else
+						balance.Text = "Next shift " .. totalText
+					end
+				end
+				amount:GetPropertyChangedSignal("Text"):Connect(refreshBalance)
+				-- Show the actual cap while editing, even when the balance is lower.
+				amount.Focused:Connect(function()
+					if not editingLimit and amount.Text == displayedBalance then
+						local cap = (model and model:GetAttribute("SpendLimit")) or person.spendLimit
+						editingLimit = true
+						amount.Text = if cap then formatYen(cap):sub(#YEN_SYMBOL + 1) else ""
+						amount.CursorPosition = #amount.Text + 1
+						amount.SelectionStart = 1
+						refreshBalance()
+					end
+				end)
+				amount.FocusLost:Connect(function()
+					local cap = (model and model:GetAttribute("SpendLimit")) or person.spendLimit
+					if readLimit() == cap then
+						editingLimit = false
+						displayedBalance = amount.Text
+					end
+					refreshBalance()
+				end)
+				-- Rebind when a new shift spawns a different rig. Purchases update immediately.
+				task.spawn(function()
+					local connection
+					refreshBalance()
+					while panel.Parent do
+						local land = workspace:FindFirstChild("LandLayout")
+						local plot = land and land:FindFirstChild("Land1Plot" .. tostring(player:GetAttribute("ClaimedPlot")))
+						local folder = plot and plot:FindFirstChild("BookstoreStaff")
+						local current = folder and folder:FindFirstChild(person.name)
+						if current ~= model then
+							if connection then connection:Disconnect() end
+							model = current
+							connection = model and model.AttributeChanged:Connect(function(key)
+								if key == "ShiftSpent" or key == "SpendLimit" or key == "ClockedIn" then refreshBalance() end
+							end)
+							refreshBalance()
+						end
+						task.wait(0.5)
+					end
+					if connection then connection:Disconnect() end
+				end)
 				for _, direction in ipairs({-1, 1}) do
 					local step = pickerButton(if direction < 0 then "Minus" else "Plus",
 						if direction < 0 then utf8.char(0x2212) else "+", PLUM, 0, 0)
@@ -2968,11 +2990,21 @@ local function showStaffProfiles(hiring, returnToSection)
 						if pending then return end
 						local limit = readLimit()
 						if limit == false then
-							showCartFeedback("Enter a whole yen amount of zero or more.", true)
+							showCartFeedback(receiverLimitWarning, true)
 							return
 						end
-						local nextLimit = math.clamp((limit or 0) + direction * 5000, 0, 9007199254740991)
+						-- Step the configured limit because saving a change starts a fresh budget.
+						if not editingLimit and amount.Text == displayedBalance then
+							limit = (model and model:GetAttribute("SpendLimit")) or person.spendLimit
+						end
+						local nextLimit = math.min((limit or 0) + direction * 5000, 9007199254740991)
+						if nextLimit < 5000 then
+							showCartFeedback(receiverLimitWarning, true)
+							return
+						end
+						editingLimit = true
 						amount.Text = formatYen(nextLimit):sub(#YEN_SYMBOL + 1)
+						refreshBalance()
 					end)
 				end
 			end
@@ -2984,8 +3016,9 @@ local function showStaffProfiles(hiring, returnToSection)
 			save.Activated:Connect(function()
 				if pending then return end
 				local limit = readLimit()
-				if limit == false then
-					showCartFeedback("Enter a whole yen amount of zero or more.", true)
+				local replacing = amount and (editingLimit or amount.Text ~= displayedBalance)
+				if replacing and (not limit or limit < 5000) then
+					showCartFeedback(receiverLimitWarning, true)
 					return
 				end
 				pending = true
@@ -2995,6 +3028,7 @@ local function showStaffProfiles(hiring, returnToSection)
 					shift = if selectedShift ~= originalShift then selectedShift else nil,
 					priority = selectedPriority,
 					spendLimit = limit,
+					balanceEdit = if replacing then "Replace" else "Unchanged",
 				}, panel)
 				pending = false
 				if not panel.Parent then return end
@@ -3651,19 +3685,44 @@ local function showExpandPlotPage()
 	applyTutorialInputLock()
 end
 
-local function showDeliveryServices()
-	clearCategoryList()
-	title.Text = "Delivery Services"
-	currentPageName = "Delivery Services"
-	currentPageRenderAction = showDeliveryServices
-	setNavigation("Plot", showPlotPage)
-	subtitle.Text = "Capacity and delivery time in game hours"
+showDeliveryServices = function(order)
 	local services = require(ReplicatedStorage:WaitForChild("DeliveryServices"))
+	local cartons, recommended
+	if order then
+		local capacity = order.remote:GetAttribute("BooksPerCarton")
+		if not capacity then
+			showOrderWarning("Delivery information is loading. Try again.")
+			return
+		end
+		cartons = math.ceil(order.books / capacity)
+		for _, service in ipairs(services) do
+			if cartons <= service.cartons then
+				recommended = service
+				break
+			end
+		end
+		if not recommended then
+			showOrderWarning("Maximum " .. services[#services].cartons .. " cartons per delivery. Split your order.")
+			return
+		end
+	end
+	clearCategoryList()
+	currentPageName = "Delivery Services"
+	title.Text = currentPageName
+	currentPageRenderAction = function() showDeliveryServices(order) end
+	if order then
+		setNavigation(order.backName, order.back)
+		subtitle.Text = string.format("%d books | %d carton%s | Choose a vehicle to place your order",
+			order.books, cartons, if cartons == 1 then "" else "s")
+	else
+		setNavigation("Plot", showPlotPage)
+		subtitle.Text = "Capacity and delivery time in game hours"
+	end
 	for index, service in ipairs(services) do
 		local row = Instance.new("Frame")
 		row.Name = service.name
 		row.LayoutOrder = index
-		row.Size = UDim2.new(1, -12, 0, 88)
+		row.Size = UDim2.new(1, -12, 0, if order then 126 else 88)
 		row.BackgroundColor3 = PAPER
 		row.BorderSizePixel = 0
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 12)
@@ -3694,7 +3753,7 @@ local function showDeliveryServices()
 			preview.Size = UDim2.fromScale(1, 1)
 			local camera = Instance.new("Camera")
 			camera.FieldOfView = 34
-			local truck = require(vehicle)()
+			local truck = require(vehicle)(nil, nil, service)
 			local center = Vector3.new(0, truck:GetExtentsSize().Y / 2, 0)
 			camera.CFrame = CFrame.lookAt(center + Vector3.new(14, 8, -16), center)
 			camera.Parent = preview
@@ -3719,6 +3778,47 @@ local function showDeliveryServices()
 			segment.BorderSizePixel = 0
 			Instance.new("UICorner", segment).CornerRadius = UDim.new(0, 3)
 			segment.Parent = row
+		end
+		if order then
+			local fits = cartons <= service.cartons
+			if service == recommended then
+				local badge = label("Recommended", "Recommended", 15, Color3.new(1, 1, 1))
+				badge.Position = UDim2.new(0, 14, 0, 80)
+				badge.Size = UDim2.new(0.45, -16, 0, 32)
+				badge.BackgroundColor3 = GREEN
+				badge.BackgroundTransparency = 0
+				Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 16)
+			end
+			local button = Instance.new("TextButton")
+			button.Name = if service == recommended then "RecommendedDeliveryButton" else "DeliveryButton"
+			button:SetAttribute("TutorialAllowedButton", service == recommended)
+			button.Position = UDim2.new(0.5, 0, 0, 78)
+			button.Size = UDim2.new(0.5, -14, 0, 36)
+			button.BackgroundColor3 = if fits then PLUM else MUTED_INK
+			button.TextColor3 = Color3.new(1, 1, 1)
+			button.Font = Enum.Font.GothamBold
+			button.TextScaled = true
+			button.Text = if fits then "Place order" else "Too small"
+			button.Interactable = fits
+			Instance.new("UITextSizeConstraint", button).MaxTextSize = 16
+			Instance.new("UICorner", button).CornerRadius = UDim.new(0, 9)
+			button.Parent = row
+			button.Activated:Connect(function()
+				if not fits or cartOrderPending then return end
+				cartOrderPending = true
+				button.Text = "Ordering..."
+				local ok, success, message = pcall(function()
+					return order.remote:InvokeServer(order.items, order.quantity, service.name)
+				end)
+				cartOrderPending = false
+				if not ok or not success then
+					button.Text = "Place order"
+					showOrderWarning(if ok then message or "Order failed." else "Order failed. Try again.")
+					return
+				end
+				if order.onSuccess then order.onSuccess() end
+				orderAccepted()
+			end)
 		end
 	end
 	applyTutorialInputLock()
@@ -3750,7 +3850,7 @@ showPlotPage = function()
 	layout.Parent = grid
 	makeHomeAppButton("HR", "👔", "HR", "Manage staff", 1, showHRPage).Parent = grid
 	makeHomeAppButton("ExpandPlot", "🗺️", "Expand Plot", "Claim more space", 2, showExpandPlotPage).Parent = grid
-	makeHomeAppButton("DeliveryServices", "🚚", "Delivery Services", "Compare vehicle capacities", 3, showDeliveryServices).Parent = grid
+	makeHomeAppButton("DeliveryServices", "🚚", "Delivery Services", "Compare vehicle capacities", 3, function() showDeliveryServices() end).Parent = grid
 	applyTutorialInputLock()
 end
 

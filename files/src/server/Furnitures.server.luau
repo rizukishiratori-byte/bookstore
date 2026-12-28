@@ -6428,41 +6428,104 @@ game:BindToClose(function()
 end)
 
 task.spawn(function()
-	local truck = require(ReplicatedStorage:WaitForChild("MiniTruck"))(japaneseBookCarton)
+	local build = require(ReplicatedStorage:WaitForChild("MiniTruck"))
+	local services = require(ReplicatedStorage:WaitForChild("DeliveryServices"))
 	-- Follow the visible surfaces so the cab roof doesn't extend over the lower bed.
 	local solid = {
 		Frame = true, Cab = true, CabBack = true, Roof = true, Windshield = true,
+		CargoBody = true, CargoRoof = true, CargoWall = true, RearDoor = true, CargoStep = true,
 		DoorGlass = true, Tire = true, Bumper = true, TailBar = true,
 		Bed = true, DropSide = true, BedRail = true, Tailgate = true, TailRail = true,
 		CartonBase = true, CartonFrontWall = true, CartonBackWall = true,
 		CartonLeftWall = true, CartonRightWall = true,
 	}
-	for _, piece in ipairs(truck:GetDescendants()) do
-		if piece:IsA("BasePart") and (solid[piece.Name] or piece.Name:match("^DisplayBook%d+$")) then
-			piece.CanCollide = true
-			piece.CanQuery = true
-		end
-	end
-	local height = truck:GetExtentsSize().Y
 	local params = OverlapParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = {floor, furnitureGridFolder}
 	params.RespectCanCollide = true
 	params.MaxParts = 1
-	for radius = 10, 40, 5 do
-		for x = -radius, radius, 5 do
-			for z = -radius, radius, 5 do
-				if math.max(math.abs(x), math.abs(z)) ~= radius then continue end
-				local base = floor.CFrame * CFrame.new(x, floor.Size.Y/2, z) * furnitureOrientation
-				if #Workspace:GetPartBoundsInBox(base * CFrame.new(0, height/2 + .2, 0), Vector3.new(7, height + .2, 12), params) > 0 then continue end
-				truck:PivotTo(base)
-				truck.Parent = furnitureLand
-				return
+
+	local demo = require(script.Parent:WaitForChild("DeliveryShowroom"))
+	local function openRearDoors(truck, base)
+		local angle = Instance.new("NumberValue")
+		local doors = {truck.LeftRearDoor, truck.RightRearDoor}
+		local function swing(progress)
+			for _, door in ipairs(doors) do
+				local hinge = base * door:GetAttribute("ClosedHinge")
+				door:PivotTo(hinge * CFrame.Angles(0, progress * door:GetAttribute("Swing"), 0))
 			end
 		end
+		swing(0)
+		angle.Parent = truck
+		angle.Name = "RearDoorOpenFraction"
+		angle.Changed:Connect(swing)
+		local motion = TweenInfo.new(1.25, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+		TweenService:Create(angle, motion, {Value = 1}):Play()
 	end
-	truck:Destroy()
-	warn("No clear Mini Truck display space on the furniture floor")
+
+	local function display(service, neighbor)
+		local truck = build(japaneseBookCarton, nil, service, true)
+		for _, piece in ipairs(truck:GetDescendants()) do
+			if piece:IsA("BasePart") and (solid[piece.Name] or piece.Name:match("^DisplayBook%d+$")) then
+				piece.CanCollide = true
+				piece.CanQuery = true
+			end
+		end
+		local bounds, size = truck:GetBoundingBox()
+		local offset = truck:GetPivot():ToObjectSpace(bounds)
+		-- Keep a clear center aisle and two drop rows behind the rear bumper.
+		local rear = truck.TailBar.Position.Z + truck.TailBar.Size.Z / 2
+		local rows = math.ceil(#truck.DisplayCargo:GetChildren() / 2)
+		local back = rear + 8.9 + (rows - 1) * 2.4
+		local front = offset.Z - size.Z/2 - .7
+		local clearance = Vector3.new(math.max(7.4, size.X + 1), size.Y + .1, back - front)
+		offset = CFrame.new(0, offset.Y, (front + back)/2)
+		local function park(base)
+			local center = base * offset
+			local localCenter = floor.CFrame:PointToObjectSpace(center.Position)
+			local sideways = math.abs(base.LookVector:Dot(floor.CFrame.RightVector)) > .5
+			local width = if sideways then clearance.Z else clearance.X
+			local depth = if sideways then clearance.X else clearance.Z
+			if math.abs(localCenter.X) + width/2 > floor.Size.X/2
+				or math.abs(localCenter.Z) + depth/2 > floor.Size.Z/2 then return false end
+			if #Workspace:GetPartBoundsInBox(center + Vector3.yAxis*.1, clearance, params) > 0 then return false end
+			truck:PivotTo(base)
+			truck.Parent = furnitureLand
+			if truck:FindFirstChild("LeftRearDoor") then openRearDoors(truck, base) end
+			demo.attach(truck, base, rear)
+			return true
+		end
+		if neighbor then
+			for _, across in ipairs({9, -9}) do
+				local base = neighbor * CFrame.new(across, 0, 0)
+				if park(base) then return base end
+			end
+		end
+		for radius = 10, 40, 5 do
+			for x = -radius, radius, 5 do
+				for z = -radius, radius, 5 do
+					if math.max(math.abs(x), math.abs(z)) ~= radius then continue end
+					local base = floor.CFrame * CFrame.new(x, floor.Size.Y/2, z) * furnitureOrientation
+					if park(base) then return base end
+				end
+			end
+		end
+		-- Try the other orientations if the full unloading aisle would run off the floor.
+		for turn = 1, 3 do
+			local rotation = furnitureOrientation * CFrame.Angles(0, turn*math.pi/2, 0)
+			for x = -40, 40, 5 do
+				for z = -40, 40, 5 do
+					local base = floor.CFrame * CFrame.new(x, floor.Size.Y/2, z) * rotation
+					if park(base) then return base end
+				end
+			end
+		end
+		truck:Destroy()
+		warn("No clear " .. service.name .. " display space on the furniture floor")
+	end
+	local truckSpot = display(services[2])
+	local vanSpot = display(services[3], truckSpot)
+	display(services[4], vanSpot or truckSpot)
 end)
 
 local bikeAssetId = 10669419850
@@ -6535,6 +6598,11 @@ local bikeLoadOk, bikeLoadError = pcall(function()
 					* CFrame.new(localX, floor.Size.Y / 2, localZ)
 					* bikeOrientation
 				local targetBounds = floorFrame * CFrame.new(0, boundsSize.Y / 2, 0)
+				local forward = if boundsSize.X >= boundsSize.Z then targetBounds.RightVector else -targetBounds.LookVector
+				local aisle = CFrame.lookAt(floorFrame.Position, floorFrame.Position + forward) * CFrame.new(0, 3.1, 6)
+				local localAisle = floor.CFrame:PointToObjectSpace(aisle.Position)
+				if math.abs(localAisle.X) + 7 > floor.Size.X/2 or math.abs(localAisle.Z) + 7 > floor.Size.Z/2 then continue end
+				if #Workspace:GetPartBoundsInBox(aisle, Vector3.new(7.4, 6, 13), overlapParams) > 0 then continue end
 				if #Workspace:GetPartBoundsInBox(targetBounds, querySize, overlapParams) == 0 then
 					bikePlacement = targetBounds * boundsRelativeToPivot:Inverse()
 					break
@@ -6817,9 +6885,10 @@ local bikeLoadOk, bikeLoadError = pcall(function()
 			error("The Japanese book carton template is unavailable")
 		end
 		local carton = japaneseBookCarton:Clone()
-		carton.Name = "BikeRearCarton"
 		for _, descendant in ipairs(carton:GetDescendants()) do
-			if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
+			if descendant:GetAttribute("IsCartonGridVisual") or descendant:GetAttribute("IsCartonBook") then
+				descendant:Destroy()
+			elseif descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
 				descendant:Destroy()
 			elseif descendant:IsA("BasePart") then
 				descendant.Anchored = true
@@ -6874,10 +6943,10 @@ local bikeLoadOk, bikeLoadError = pcall(function()
 		end
 		local targetCartonBounds = CFrame.lookAt(cartonCenter, cartonCenter + bikeForward)
 		carton:PivotTo(targetCartonBounds * cartonBoundsRelativeToPivot:Inverse())
-		carton.Parent = japaneseBike
+		require(script.Parent:WaitForChild("DeliveryShowroom")).stackBike(japaneseBike, carton, shelfBookAssets, floorTopY)
 	end)
 	if not cartonLoadOk then
-		warn("Could not place a carton on the back of the Japanese Bike:", cartonLoadError)
+		warn("Could not stack cartons on the Japanese Bike:", cartonLoadError)
 	end
 
 	print("Loaded Japanese Bike asset " .. tostring(bikeAssetId))

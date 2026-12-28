@@ -75,6 +75,8 @@ local BOOK_PRODUCT_UI_SOUND_IDS = {
 	OrderAccepted = "rbxassetid://135165335432475",
 	OrderWarning = "rbxassetid://138090596", -- Same warning as BookPickupWarningSound.
 	DeliveryArrived = SOUND_IDS.DeliveryArrived,
+	BicycleBell = "rbxassetid://9125390528",
+	MiniTruckDoubleHorn = "rbxassetid://124134291878251",
 }
 
 task.spawn(function()
@@ -406,8 +408,14 @@ soundEvent.OnClientEvent:Connect(function(effectName, data)
 	elseif effectName == "PlotUnclaimed" then
 		makeSound("PlotUnclaimSound", soundId, 0.45, SoundService, 0.8)
 	elseif effectName == "DeliveryArrived" then
-		-- Ring once when the rider stops outside for a signature.
-		makeSound("BookDeliveryDoorbell", soundId, 0.65, SoundService)
+		if data == "Japanese Bike" then
+			makeSound("BicycleBell", BOOK_PRODUCT_UI_SOUND_IDS.BicycleBell, 0.6, SoundService)
+		elseif data == "Mini Truck" then
+			-- The clip already contains two short beeps.
+			makeSound("MiniTruckDoubleHorn", BOOK_PRODUCT_UI_SOUND_IDS.MiniTruckDoubleHorn, 0.5, SoundService)
+		else
+			makeSound("BookDeliveryDoorbell", soundId, 0.65, SoundService)
+		end
 	elseif effectName == "DeliveryComplete" then
 		makeSound("BookDeliveryCompleteSound", BOOK_PRODUCT_UI_SOUND_IDS.Payment, 0.45, SoundService)
 	else

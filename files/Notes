@@ -308,3 +308,43 @@ all book sides resolution = 35%
 but make them invisible in build mode
 - staffs should stand in different spots of the players plot if they are doing nothing, add
 a floating work status above the head of the staff for players to let them know what they are doing.
+- it's hard to tap the object i  wanted to move
+- the bookstore sign of each plot should display accurate Open/Close status (Close if unclaimed)
+- it should contain plot owner profile at the center
+- it should be interactable "Edit" if player wants to name their bookstore (limit word to the maximum
+it can handle)
+
+- can we just focus to the limit spend of the receiver. when players gives 100,000 yen limit this will be applied to the staff 8hr working hours when they punched in. it will updates automatically and players still can edit or  add/decrease balance to the  receiver to spend
+
+- use face hair and half of the body of the staff for their profiles. keep it simple
+
+- let staff fall in line to other available sides of computer if the main side isn't available
+
+Sound Effects
+- when japanese bike arrive to deliver (bike bell) add also bicycle sound effects
+when it is moving/driving
+- when mini truck (peep peep) add also a mini truck sound effects when moving/driving
+
+- update spend/shift limit realtime and accurately (should reset if the spendlimit changed)
+
+- the concerned customers should not get in the way of the customers falling in line in the counter. because the line is moving to other direction
+
+- receiver only has "processing delivery" status in floating label status. but there's no active order in order page
+
+- when i press "order" it shows "order interrupted.please try again"''
+
+- when players order books prompt another page to the main screen showing the available delivery service vehicle . display a recommended sign to what vehicle suits the number of carton to be ordered
+
+- after receiver/player signed the back ride seat of the mini truck, van and box track should go 
+out the vehicle to unload the carton to the ground.
+- the reciever/stocker of a player should also help unload the cartons
+
+- the signing of the ordered books should be after the cartons are unloaded.
+- when the delivery arrives and the receiver go out for it, it's back ride will start the unloading of the carton immediately.
+- receiver/stocker should also help unloading randomly.
+- after that , add interaction to the back ride "Sign" which can be interacted by
+the player or receiver.
+- then the backride will back in the vechicle seat then leave. 
+
+- the delivery services should not face the player's plot, let it just stop in 
+front of it.

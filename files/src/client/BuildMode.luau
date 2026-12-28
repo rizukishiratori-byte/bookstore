@@ -370,6 +370,11 @@ local function wallArrowPosition(camera, button, tip, turn, leftButton)
 end
 
 
+local function mouseScreenPosition()
+	local inset = game:GetService("GuiService"):GetGuiInset()
+	return game:GetService("UserInputService"):GetMouseLocation() - inset
+end
+
 function BuildMode.init(context)
 	local player = context.player
 	local screenGui = context.screenGui
@@ -451,30 +456,7 @@ function BuildMode.init(context)
 	buildModeTextConstraint.Parent = buildModeButtonText
 	addButtonClickSound(buildModeButton)
 
-	local function setFurnitureAreaGridVisible(isVisible)
-		for _, areaName in ipairs({"Furnitures", "Book Products Area"}) do
-			local area = Workspace:FindFirstChild(areaName)
-			local gridFolder = area and area:FindFirstChild("FurnitureAreaGrid")
-			if gridFolder then
-				for _, descendant in ipairs(gridFolder:GetDescendants()) do
-					if descendant:IsA("BasePart") then
-						descendant.Transparency = isVisible and 0.3 or 1
-						descendant.LocalTransparencyModifier = 0
-					end
-				end
-			end
-		end
-		local cartonArea = Workspace:FindFirstChild("Book Products Area")
-		local carton = cartonArea and cartonArea:FindFirstChild("JapaneseBookCarton")
-		if carton then
-			for _, descendant in ipairs(carton:GetDescendants()) do
-				if descendant:IsA("BasePart") and descendant:GetAttribute("IsCartonGridVisual") == true then
-					descendant.Transparency = isVisible and 0.15 or 1
-					descendant.LocalTransparencyModifier = 0
-				end
-			end
-		end
-	end
+
 
 	local buildModePanel = Instance.new("Frame")
 	buildModePanel.Name = "BuildModePanel"
@@ -1283,7 +1265,6 @@ function BuildMode.init(context)
 	local selectedShelfGridCells = {}
 	local selectedShelfPlacementData
 	local windowPreviewWallPanels = {}
-	local isShelfGridVisible
 	local isBuildModeOpen = false
 	player:SetAttribute("BuildModeOpen", false)
 	local buildModeDaylightActive = false
@@ -1836,7 +1817,7 @@ function BuildMode.init(context)
 	moveObjectHandleStroke.Thickness = 2
 	moveObjectHandleStroke.Parent = moveObjectHandle
 
-	local appliedTabletopGridVisibility
+
 	local function setPreviewWallPanelState(wall, isOpen, forDoor)
 		local panelNames = if forDoor
 			then {"DoorOpeningLowerPanel", "WindowOpeningPanel", "DoorOpeningUpperPanel"}
@@ -1905,34 +1886,66 @@ function BuildMode.init(context)
 		toggleCategoryVisibilityButton.Visible = canShowCategoryUi and categoryPage.Visible
 		toggleCategoryVisibilityButton.Text = if isCategoryPanelHidden then "▸" else "◂"
 		ProximityPromptService.Enabled = proximityPromptsWereEnabled and not isBuildModeOpen
-		if appliedTabletopGridVisibility ~= isBuildModeOpen then
-			for _, descendant in ipairs(Workspace:GetDescendants()) do
-			if descendant:IsA("SurfaceGui")
-				and (descendant.Name == "TabletopBuildGrid" or descendant.Name == "FloorTileBuildGrid") then
-					descendant.Enabled = isBuildModeOpen
-				end
-			end
-			appliedTabletopGridVisibility = isBuildModeOpen
-		end
 	end
 	categoryPage:GetPropertyChangedSignal("Visible"):Connect(updateCategoryPanelVisibility)
-
-	Workspace.DescendantAdded:Connect(function(descendant)
-		if descendant:IsA("BasePart") and descendant:GetAttribute("IsCartonGridVisual") == true then
-			descendant.Transparency = isBuildModeOpen and isPlayerInsideFurnitureArea() and 0.15 or 1
-			descendant.LocalTransparencyModifier = 0
-		elseif descendant:IsA("SurfaceGui")
-			and (descendant.Name == "TabletopBuildGrid" or descendant.Name == "FloorTileBuildGrid") then
-			descendant.Enabled = isBuildModeOpen
-		elseif descendant:IsA("BasePart") and string.match(descendant.Name, "^BookFrontRow") then
-			task.defer(function()
-				if descendant.Parent and isShelfGridVisible then
-					descendant.LocalTransparencyModifier = isShelfGridVisible(descendant) and 0 or 1
-				end
-			end)
-		end
-	end)
 	updateCategoryPanelVisibility()
+
+	-- Index the existing grids once and track streamed objects and new previews.
+	local grids = {items = {}, open = false, area = false}
+	function grids.apply(item, kind)
+		local hidden = grids.moving and item:IsDescendantOf(grids.moving)
+		if kind == "surface" then
+			item.Enabled = grids.open and not hidden
+		elseif kind == "shelf" then
+			local visible = grids.open and not hidden and (
+				(grids.preview and item:IsDescendantOf(grids.preview))
+				or (grids.plot and item:IsDescendantOf(grids.plot))
+				or (grids.area and (item:FindFirstAncestor("Furnitures") or item:FindFirstAncestor("Book Products Area"))))
+			item.LocalTransparencyModifier = visible and 0 or 1
+		else
+			item.Transparency = grids.area and (kind == "carton" and 0.15 or 0.3) or 1
+			item.LocalTransparencyModifier = 0
+		end
+	end
+
+	function grids.register(item)
+		local kind
+		if item:IsA("SurfaceGui") and (item.Name == "TabletopBuildGrid" or item.Name == "FloorTileBuildGrid") then
+			kind = "surface"
+		elseif item:IsA("BasePart") then
+			if item:GetAttribute("IsCartonGridVisual") then
+				kind = "carton"
+			elseif item.Name:match("^BookFrontRow") then
+				kind = "shelf"
+			elseif item:FindFirstAncestor("FurnitureAreaGrid") then
+				kind = "area"
+			end
+		end
+		if kind then
+			grids.items[item] = kind
+			grids.apply(item, kind)
+		end
+	end
+	Workspace.DescendantAdded:Connect(grids.register)
+	Workspace.DescendantRemoving:Connect(function(item)
+		grids.items[item] = nil
+	end)
+	for _, item in ipairs(Workspace:GetDescendants()) do
+		grids.register(item)
+	end
+
+	local function updateShelfGridVisibility(insideArea, ownedPlot)
+		local area = isBuildModeOpen and insideArea
+		local plot = isBuildModeOpen and not area and ownedPlot or nil
+		local moving = selectedShelfPlacementData and selectedShelfPlacementData.MovingModel
+		if grids.open == isBuildModeOpen and grids.area == area and grids.plot == plot
+			and grids.preview == selectedShelfPreview and grids.moving == moving then return end
+		grids.open, grids.area, grids.plot = isBuildModeOpen, area, plot
+		grids.preview, grids.moving = selectedShelfPreview, moving
+		for item, kind in pairs(grids.items) do
+			grids.apply(item, kind)
+		end
+	end
 
 	local function clearSelectedShelfPreview(placedSuccessfully)
 		placementFeedbackToken += 1
@@ -1992,33 +2005,7 @@ function BuildMode.init(context)
 		updateCategoryPanelVisibility()
 	end
 
-	isShelfGridVisible = function(gridPart)
-		if not isBuildModeOpen then
-			return false
-		end
-		if selectedShelfPreview and gridPart:IsDescendantOf(selectedShelfPreview) then
-			return true
-		end
-		if isPlayerInsideFurnitureArea() then
-			for _, areaName in ipairs({"Furnitures", "Book Products Area"}) do
-				local area = Workspace:FindFirstChild(areaName)
-				if area and gridPart:IsDescendantOf(area) then
-					return true
-				end
-			end
-			return false
-		end
-		local plot = getOwnedPlot()
-		return plot ~= nil and isPlayerInsidePlot(plot) and gridPart:IsDescendantOf(plot)
-	end
-	local function updateShelfGridVisibility()
-		for _, descendant in ipairs(Workspace:GetDescendants()) do
-			if descendant:IsA("BasePart") and string.match(descendant.Name, "^BookFrontRow") then
-				descendant.LocalTransparencyModifier = isShelfGridVisible(descendant) and 0 or 1
-			end
-		end
-	end
-	updateShelfGridVisibility()
+
 
 	local updateShelfArrowPositions
 	-- Keep the original section as the anchor when extending either end.
@@ -2735,7 +2722,8 @@ function BuildMode.init(context)
 			selectedShelfPlacementData.HiddenOriginalParts = hiddenOriginalParts
 		end
 		preview.Parent = Workspace
-		updateShelfGridVisibility()
+		local currentPlot = getOwnedPlot()
+		updateShelfGridVisibility(isPlayerInsideFurnitureArea(), currentPlot and isPlayerInsidePlot(currentPlot) and currentPlot)
 		refreshSelectedShelfPreview()
 	end
 
@@ -3012,7 +3000,7 @@ function BuildMode.init(context)
 		data.BoundsCenter = Vector3.new(anchor.X, floor.Position.Y + (floor.Size.Y + data.BoundsSize.Y) / 2, anchor.Z)
 	end
 
-	local function updateShelfPreviewFromPointer(pointerPosition)
+	local function updateShelfPreviewFromPointer(pointerPosition, pointerRay)
 		if selectedShelfPlacementData and selectedShelfPlacementData.TutorialLocked then
 			return
 		end
@@ -3023,7 +3011,7 @@ function BuildMode.init(context)
 			return
 		end
 		data.OutsideFloor = false
-		local ray = camera:ScreenPointToRay(pointerPosition.X, pointerPosition.Y)
+		local ray = pointerRay or camera:ScreenPointToRay(pointerPosition.X, pointerPosition.Y)
 		if data.ItemName == "Wooden Tall Wall" and data.WallLength == 4 then
 			local door, side = getDoorAtRay(data, ray)
 			if door and setWallPreviewTargetAtDoor(data, door, side) then
@@ -3466,7 +3454,7 @@ function BuildMode.init(context)
 			local key = data.TurnChoice or (if side < 0 then "Before" else "After")
 			local corner = data.FloorBounds and FloorTiles.corner(data.BoundsCenter, data.FloorBounds, sign)
 			local point = camera:WorldToScreenPoint(corner or data.Path.Tips[key].Point)
-			local position = if touch then input.Position else UserInputService:GetMouseLocation()
+			local position = if touch then input.Position else mouseScreenPosition()
 			data.ArrowDrag = {
 				Sign = sign,
 				Corner = corner,
@@ -3544,13 +3532,19 @@ function BuildMode.init(context)
 		return Workspace:Raycast(ray.Origin, ray.Direction * 1000, raycastParams) ~= nil
 	end
 
-	local function selectPlacedObjectAtPointer(pointerPosition)
+	local function selectPlacedObjectAtPointer(pointerPosition, touch)
 		if not isBuildModeOpen then
 			return false
 		end
 		local playerGui = player:FindFirstChildOfClass("PlayerGui")
-		if playerGui and #playerGui:GetGuiObjectsAtPosition(pointerPosition.X, pointerPosition.Y) > 0 then
-			return false
+		-- Decorative HUD frames and labels should not swallow a world tap.
+		if playerGui then
+			for _, gui in ipairs(playerGui:GetGuiObjectsAtPosition(pointerPosition.X, pointerPosition.Y)) do
+				if gui.Active or gui:IsA("GuiButton") or gui:IsA("TextBox")
+					or gui:IsDescendantOf(buildModePanel) or gui == buildModePanel then
+					return false
+				end
+			end
 		end
 		local furnitureArea = Workspace:FindFirstChild("Furnitures")
 		local currentFurnitureArea = getFurnitureAreaFloor()
@@ -3580,17 +3574,14 @@ function BuildMode.init(context)
 				hitbox.CanQuery = true
 				hitbox.CastShadow = false
 				hitbox.Transparency = 1
-				hitbox.Size = Vector3.new(6, 2, 6)
+				hitbox.Size = Vector3.new(4, 1, 4)
 				hitbox.CFrame = boundsCFrame
 				hitbox.Parent = candidate
 			end
 		end
-		local ray = camera:ScreenPointToRay(pointerPosition.X, pointerPosition.Y)
 		local raycastParams = RaycastParams.new()
 		raycastParams.FilterType = Enum.RaycastFilterType.Include
 		raycastParams.FilterDescendantsInstances = {placedFurniture}
-		raycastParams.RespectCanCollide = false
-		local result = Workspace:Raycast(ray.Origin, ray.Direction * 1000, raycastParams)
 		local function isMovableModel(candidate)
 			if not candidate or not candidate:IsA("Model") then
 				return false
@@ -3607,56 +3598,47 @@ function BuildMode.init(context)
 			return source ~= nil and source:IsA("Model")
 		end
 
-		local selectedModel
-		if result then
-			local hitModel = result.Instance
-			while hitModel and not isMovableModel(hitModel) do
-				hitModel = hitModel.Parent
+		local function pickAt(x, y)
+			local ray = camera:ScreenPointToRay(x, y)
+			local result = Workspace:Raycast(ray.Origin, ray.Direction * 1000, raycastParams)
+			local model = result and result.Instance
+			while model and model ~= placedFurniture do
+				if isMovableModel(model) then return model, result.Distance end
+				model = model.Parent
 			end
-			if isMovableModel(hitModel) then
-				selectedModel = hitModel
-			end
+			return nil, math.huge
 		end
 
-		-- At a distant camera zoom, small placed objects can be only a few pixels
-		-- wide. If the ray misses, allow a generous tap target around their screen bounds.
-		if not selectedModel then
-			local nearestDistance = 52
-			for _, candidate in ipairs(placedFurniture:GetDescendants()) do
-				if candidate:IsA("Model") and isMovableModel(candidate) then
-					local boundsCFrame, boundsSize = candidate:GetBoundingBox()
-					local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
-					local hasFrontCorner = false
-					for _, xSign in ipairs({-1, 1}) do
-						for _, ySign in ipairs({-1, 1}) do
-							for _, zSign in ipairs({-1, 1}) do
-								local corner = boundsCFrame:PointToWorldSpace(Vector3.new(
-									xSign * boundsSize.X / 2,
-									ySign * boundsSize.Y / 2,
-									zSign * boundsSize.Z / 2
-								))
-								local screenPoint = camera:WorldToScreenPoint(corner)
-								if screenPoint.Z > 0 then
-									hasFrontCorner = true
-									minX = math.min(minX, screenPoint.X)
-									maxX = math.max(maxX, screenPoint.X)
-									minY = math.min(minY, screenPoint.Y)
-									maxY = math.max(maxY, screenPoint.Y)
-								end
-							end
-						end
-					end
-					if hasFrontCorner then
-						local distanceX = math.max(minX - pointerPosition.X, 0, pointerPosition.X - maxX)
-						local distanceY = math.max(minY - pointerPosition.Y, 0, pointerPosition.Y - maxY)
-						local screenDistance = Vector2.new(distanceX, distanceY).Magnitude
-						if screenDistance < nearestDistance then
-							nearestDistance = screenDistance
-							selectedModel = candidate
-						end
+		local function isFloor(model)
+			return model and (model.Name == "Tatami Floor" or model.Name == "Straight Planks")
+		end
+
+		local x, y = pointerPosition.X, pointerPosition.Y
+		local selectedModel = pickAt(x, y)
+		-- Sample visible geometry near a miss. A small touch margin lets thin
+		-- objects win over the floor, while a direct furniture hit always wins.
+		if not selectedModel or (touch and isFloor(selectedModel)) then
+			local step = touch and 12 or 6
+			local rings = selectedModel and 1 or 3
+			local nearbyFloor = selectedModel
+			for ring = 1, rings do
+				local nearest, depth = nil, math.huge
+				for i = 0, 7 do
+					local angle = i * math.pi / 4
+					local radius = ring * step
+					local model, distance = pickAt(x + radius * math.cos(angle), y + radius * math.sin(angle))
+					if isFloor(model) then
+						nearbyFloor = nearbyFloor or model
+					elseif model and distance < depth then
+						nearest, depth = model, distance
 					end
 				end
+				if nearest then
+					selectedModel = nearest
+					break
+				end
 			end
+			selectedModel = selectedModel or nearbyFloor
 		end
 		if not selectedModel then
 			return false
@@ -3672,19 +3654,24 @@ function BuildMode.init(context)
 	end
 
 	UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
+		if input.UserInputType == Enum.UserInputType.Touch and pendingObjectSelectionTouch then
+			pendingObjectSelectionTouch, objectSelectionTouchStart = nil, nil
+			return
+		end
 		if gameProcessedEvent or (selectedShelfPlacementData and selectedShelfPlacementData.ArrowDrag) then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			local pointerPosition = input.UserInputType == Enum.UserInputType.Touch and input.Position or UserInputService:GetMouseLocation()
+			local pointerPosition = input.UserInputType == Enum.UserInputType.Touch and input.Position or mouseScreenPosition()
 			if not selectedShelfPreview then
+				if not isBuildModeOpen then return end
 				if input.UserInputType == Enum.UserInputType.Touch then
 					-- Camera orbit also starts with a world touch. Wait until release and
 					-- only treat a stationary touch as an object tap.
 					pendingObjectSelectionTouch = input
 					objectSelectionTouchStart = pointerPosition
 				else
-				selectPlacedObjectAtPointer(pointerPosition)
+					selectPlacedObjectAtPointer(pointerPosition, false)
 				end
 				return
 			end
@@ -3700,21 +3687,22 @@ function BuildMode.init(context)
 	end)
 
 	UserInputService.InputChanged:Connect(function(input)
+		if input == pendingObjectSelectionTouch and (input.Position - objectSelectionTouchStart).Magnitude > 18 then
+			pendingObjectSelectionTouch, objectSelectionTouchStart = nil, nil
+		end
 		local data = selectedShelfPlacementData
 		local drag = data and data.ArrowDrag
 		if drag then
 			if drag.Touch and input == drag.Input then
 				updateArrowDrag(data, input.Position)
 			elseif not drag.Touch and input.UserInputType == Enum.UserInputType.MouseMovement then
-				updateArrowDrag(data, UserInputService:GetMouseLocation())
+				updateArrowDrag(data, mouseScreenPosition())
 			end
 			return
 		end
 		if isDraggingMoveHandle then
 			if isTouchDraggingMoveHandle and input.UserInputType == Enum.UserInputType.Touch then
 				updateShelfPreviewFromPointer(input.Position)
-			elseif not isTouchDraggingMoveHandle and input.UserInputType == Enum.UserInputType.MouseMovement then
-				updateShelfPreviewFromPointer(UserInputService:GetMouseLocation())
 			end
 			return
 		end
@@ -3732,7 +3720,7 @@ function BuildMode.init(context)
 		if drag and (input == drag.Input or (not drag.Touch and input.UserInputType == Enum.UserInputType.MouseButton1)) then
 			local cancelled = input.UserInputState == Enum.UserInputState.Cancel
 			if not cancelled then
-				updateArrowDrag(data, if drag.Touch then input.Position else UserInputService:GetMouseLocation())
+				updateArrowDrag(data, if drag.Touch then input.Position else mouseScreenPosition())
 			end
 			data.ArrowDrag = nil
 			if not cancelled and not drag.Moved then activateArrow(data, drag.Direction, drag.Sign) end
@@ -3753,8 +3741,9 @@ function BuildMode.init(context)
 			local startPosition = objectSelectionTouchStart
 			pendingObjectSelectionTouch = nil
 			objectSelectionTouchStart = nil
-			if startPosition and (input.Position - startPosition).Magnitude <= 12 and not selectedShelfPreview then
-				selectPlacedObjectAtPointer(input.Position)
+			if startPosition and input.UserInputState == Enum.UserInputState.End
+				and (input.Position - startPosition).Magnitude <= 18 and not selectedShelfPreview then
+				selectPlacedObjectAtPointer(startPosition, true)
 			end
 		end
 		if isDraggingMoveHandle and (input == activeMoveHandleInput
@@ -3770,11 +3759,20 @@ function BuildMode.init(context)
 	end)
 
 	RunService.RenderStepped:Connect(function()
-		if isDraggingMoveHandle and not isTouchDraggingMoveHandle then
-			updateShelfPreviewFromPointer(UserInputService:GetMouseLocation())
-		elseif isDraggingSelectedShelf and not isTouchDraggingSelectedShelf then
-			updateShelfPreviewFromPointer(UserInputService:GetMouseLocation())
-		end
+		if not ((isDraggingMoveHandle and not isTouchDraggingMoveHandle)
+			or (isDraggingSelectedShelf and not isTouchDraggingSelectedShelf)) then return end
+		local data = selectedShelfPlacementData
+		local camera = Workspace.CurrentCamera
+		if not data or not camera then return end
+		local pointer = mouseScreenPosition()
+		local ray = camera:ScreenPointToRay(pointer.X, pointer.Y)
+		local now = os.clock()
+		-- Recheck stationary previews periodically for changes by other players.
+		if data.LastDragOrigin == ray.Origin and data.LastDragDirection == ray.Direction
+			and data.LastDragRotation == data.RotationY and now - data.LastDragTime < 0.1 then return end
+		data.LastDragOrigin, data.LastDragDirection = ray.Origin, ray.Direction
+		data.LastDragRotation, data.LastDragTime = data.RotationY, now
+		updateShelfPreviewFromPointer(pointer, ray)
 	end)
 
 	rotateShelfButton.Activated:Connect(function()
@@ -3976,8 +3974,7 @@ function BuildMode.init(context)
 			isCategoryPanelHidden = false
 		end
 		updateCategoryPanelVisibility()
-		setFurnitureAreaGridVisible(isBuildModeOpen and isInsideFurnitureArea)
-		updateShelfGridVisibility()
+
 		if isBuildModeOpen then
 			if isInsideOwnedPlot then
 				createBuildGrid(plot)
@@ -3988,6 +3985,7 @@ function BuildMode.init(context)
 			clearSelectedShelfPreview()
 			clearBuildGrid()
 		end
+		updateShelfGridVisibility(isInsideFurnitureArea, isInsideOwnedPlot and plot)
 	end
 
 	singleWoodenShelfTile.Activated:Connect(function()
@@ -4051,12 +4049,10 @@ function BuildMode.init(context)
 
 	local function updateBuildModePlotVisibility()
 		local insideFurnitureArea = isPlayerInsideFurnitureArea()
-		setFurnitureAreaGridVisible(insideFurnitureArea and isBuildModeOpen)
-		updateShelfGridVisibility()
 		local plot = getOwnedPlot()
 		local isInsideOwnedPlot = plot ~= nil and isPlayerInsidePlot(plot)
-		local isInsideFurniture = isPlayerInsideFurnitureArea()
-		local canBuildHere = isInsideOwnedPlot or isInsideFurniture
+		updateShelfGridVisibility(insideFurnitureArea, isInsideOwnedPlot and plot)
+		local canBuildHere = isInsideOwnedPlot or insideFurnitureArea
 		local hiddenForTutorial = buildModeButton:GetAttribute("HiddenForCleaningTutorial") == true
 		local forceVisibleForTutorial = buildModeButton:GetAttribute("ForceVisibleForTutorial") == true
 		buildModeButton.Visible = (canBuildHere or forceVisibleForTutorial) and not hiddenForTutorial
@@ -4064,7 +4060,7 @@ function BuildMode.init(context)
 		if reason then
 			setBuildModeVisible(false)
 			showBuildWarning(reason)
-		elseif not canBuildHere then
+		elseif isBuildModeOpen and not canBuildHere then
 			setBuildModeVisible(false)
 		elseif isBuildModeOpen then
 			updateHiddenStaff(if isInsideOwnedPlot then plot:FindFirstChild("BookstoreStaff") else nil)

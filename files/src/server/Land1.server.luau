@@ -598,7 +598,7 @@ local function makeStoreStatusSign(plotModel, xSign, doorCenterZ, number)
 		display.Name = "StoreStatusDisplay"
 		display.Face = face
 		display.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-		display.PixelsPerStud = 60
+		display.PixelsPerStud = 100
 		display.Parent = board
 
 		local panel = Instance.new("Frame")
@@ -611,8 +611,9 @@ local function makeStoreStatusSign(plotModel, xSign, doorCenterZ, number)
 
 		local title = Instance.new("TextLabel")
 		title.Name = "StoreName"
-		title.Position = UDim2.fromScale(0.08, 0.09)
-		title.Size = UDim2.fromScale(0.84, 0.18)
+		title.Position = UDim2.fromScale(0.04, 0.035)
+		title.Size = UDim2.fromScale(0.92, 0.25)
+		title.TextWrapped = true
 		title.BackgroundTransparency = 1
 		title.Font = Enum.Font.GothamBold
 		title.Text = "BOOKSHOP"
@@ -620,33 +621,19 @@ local function makeStoreStatusSign(plotModel, xSign, doorCenterZ, number)
 		title.TextScaled = true
 		title.Parent = panel
 
-		local leftPage = Instance.new("Frame")
-		leftPage.Name = "BookIconLeftPage"
-		leftPage.Position = UDim2.fromScale(0.29, 0.36)
-		leftPage.Size = UDim2.fromScale(0.2, 0.15)
-		leftPage.BackgroundColor3 = Color3.fromRGB(255, 239, 218)
-		leftPage.BorderSizePixel = 0
-		leftPage.Parent = panel
-
-		local rightPage = Instance.new("Frame")
-		rightPage.Name = "BookIconRightPage"
-		rightPage.Position = UDim2.fromScale(0.51, 0.36)
-		rightPage.Size = UDim2.fromScale(0.2, 0.15)
-		rightPage.BackgroundColor3 = Color3.fromRGB(255, 239, 218)
-		rightPage.BorderSizePixel = 0
-		rightPage.Parent = panel
-
-		local bookSpine = Instance.new("Frame")
-		bookSpine.Name = "BookIconSpine"
-		bookSpine.Position = UDim2.fromScale(0.495, 0.36)
-		bookSpine.Size = UDim2.new(0.01, 0, 0.15, 0)
-		bookSpine.BackgroundColor3 = Color3.fromRGB(83, 40, 27)
-		bookSpine.BorderSizePixel = 0
-		bookSpine.Parent = panel
+		local portrait = Instance.new("ImageLabel")
+		portrait.Name = "OwnerPortrait"
+		portrait.AnchorPoint = Vector2.new(0.5, 0.5)
+		portrait.Position = UDim2.fromScale(0.5, 0.5)
+		portrait.Size = UDim2.fromScale(0.56, 0.36)
+		portrait.BackgroundColor3 = title.TextColor3
+		portrait.Parent = panel
+		Instance.new("UICorner", portrait).CornerRadius = UDim.new(1, 0)
+		Instance.new("UIAspectRatioConstraint", portrait)
 
 		local status = Instance.new("TextLabel")
 		status.Name = "StoreStatus"
-		status.Position = UDim2.fromScale(0.08, 0.63)
+		status.Position = UDim2.fromScale(0.08, 0.72)
 		status.Size = UDim2.fromScale(0.84, 0.23)
 		status.BackgroundTransparency = 1
 		status.Font = Enum.Font.GothamBold
@@ -695,19 +682,24 @@ local function makeStoreStatusSign(plotModel, xSign, doorCenterZ, number)
 		}, signModel)
 	end
 
-	local function updateStatus()
-		local isOpen = plotModel:GetAttribute("ShopOpen") == true
-		local text = if isOpen then "OPEN" else "CLOSED"
-		local color = if isOpen
-			then Color3.fromRGB(91, 231, 129)
-			else Color3.fromRGB(255, 100, 110)
-		frontStatus.Text = text
-		frontStatus.TextColor3 = color
-		backStatus.Text = text
-		backStatus.TextColor3 = color
+	local function refresh()
+		local owner = tonumber(plotModel:GetAttribute("OwnerUserId")) or 0
+		local claimed = owner ~= 0
+		local open = claimed and plotModel:GetAttribute("ShopOpen") == true
+		for _, status in ipairs({frontStatus, backStatus}) do
+			local panel = status.Parent
+			panel.StoreName.Text = claimed and plotModel:GetAttribute("BookstoreName") or "BOOKSHOP"
+			panel.OwnerPortrait.Visible = claimed
+			panel.OwnerPortrait.Image = claimed and ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(owner) or ""
+			status.Text = open and "OPEN" or "CLOSED"
+			status.TextColor3 = open and Color3.fromRGB(91, 231, 129) or Color3.fromRGB(255, 100, 110)
+		end
 	end
-	updateStatus()
-	plotModel:GetAttributeChangedSignal("ShopOpen"):Connect(updateStatus)
+	plotModel:GetAttributeChangedSignal("ShopOpen"):Connect(refresh)
+	plotModel:GetAttributeChangedSignal("BookstoreName"):Connect(refresh)
+	plotModel:GetAttributeChangedSignal("OwnerUserId"):Connect(refresh)
+	refresh()
+	frontBoard:AddTag("BookstoreEditBoard")
 end
 
 	local function removedSideGate()

@@ -59,7 +59,7 @@ local function handIK(humanoid, name, upperArm, hand, handTarget)
 end
 
 -- The same arm solver used for individual books follows two side grips during the lift.
-function BookCarry.cartonPose(character, base)
+function BookCarry.cartonPose(character, base, reversed)
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	local controls, shoulders = {}, {}
 	for _, side in ipairs({"Left", "Right"}) do
@@ -69,7 +69,8 @@ function BookCarry.cartonPose(character, base)
 		if arm and hand then
 			local target = Instance.new("Attachment")
 			target.Name = side .. "CartonGrip"
-			target.Position = Vector3.new(sign * (base.Size.X / 2 + 0.19), 0.24, base.Size.Z * 0.22)
+			local facing = if reversed then -1 else 1
+			target.Position = Vector3.new(facing * sign * (base.Size.X / 2 + 0.19), 0.24, facing * base.Size.Z * 0.22)
 			target.Parent = base
 			table.insert(controls, target)
 			table.insert(controls, handIK(humanoid, side .. "CartonIK", arm, hand, target))
