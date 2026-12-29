@@ -23,7 +23,7 @@ local jobs = {
 		"Handled lunch rushes at a bakery.", "Balanced the till at a cinema.",
 		"Processed returns at a gift shop.", "Ran checkout at a stationery store.",
 	}},
-	Stocker = {priorities = {"Stocking Books", "Returning Books"}, rate = 1400, experience = {
+	Stocker = {priorities = {"Stocking Books"}, rate = 1400, experience = {
 		"Restocked the morning papers at a kiosk.", "Sorted library returns by shelf code.",
 		"Counted inventory at a craft store.", "Organized new arrivals at a comic shop.",
 	}},
@@ -31,11 +31,16 @@ local jobs = {
 		"Hosted a neighborhood reading club.", "Recommended picture books to families.",
 		"Curated a mystery shelf at a used bookstore.", "Helped students choose study guides.",
 	}},
-	Receiver = {priorities = {"Ordering & Receiving Books", "Stocking Books"}, rate = 1800, experience = {
+	Receiver = {priorities = {"Ordering & Receiving Books"}, rate = 1800, experience = {
 		"Checked publisher invoices against deliveries.", "Inspected parcels for transit damage.",
 		"Logged shipments at a print shop.", "Sorted incoming cartons at a warehouse.",
 	}},
 }
+local function workPriority(person)
+	local options = jobs[person.role].priorities
+	return if table.find(options, person.priority) then person.priority else options[1]
+end
+
 local first = {"Aiko", "Ren", "Yui", "Sora", "Hana", "Kaito", "Emi", "Riku", "Nao", "Haru",
 	"Mei", "Akira", "Yuna", "Kenji", "Mio", "Jun", "Rin", "Daichi", "Kaori", "Rei"}
 local last = {"Sato", "Aoki", "Ito", "Tanaka", "Mori", "Yamada", "Saito", "Kimura", "Abe", "Kato",
@@ -317,6 +322,7 @@ local function dress(base, style, role, variant, attempt)
 			end
 		end
 	end
+	rig:SetAttribute("StaffGender", if style == styles[2] then "Female" else "Male")
 	rig.Parent = templates
 end
 
@@ -439,25 +445,25 @@ local function accrue(session)
 	end
 end
 
-local function stockCarton(nav, player, interruptForDelivery)
+local function availableCarton(plot, player, box)
+	return box.Parent == plot and CartonCarry.loaded(box, player.UserId) and not CartonCarry.holder(box)
+end
+
+local function stockCarton(nav, player)
 	local model, plot = nav.character, nav.plot
-	local space = Stocker.hasSpace(nav)
-	local function available(box)
-		return box.Parent == plot and CartonCarry.received(box, player.UserId) and not interruptForDelivery()
-			and not CartonCarry.holder(box) and (space or box:GetAttribute("DeliveryBookCount") == 0)
-	end
 	local choices = {}
 	for _, box in ipairs(plot:GetChildren()) do
-		if available(box) then table.insert(choices, box) end
+		if availableCarton(plot, player, box) then table.insert(choices, box) end
 	end
+	if #choices == 0 then return false, "No available cartons" end
+	if not Stocker.hasSpace(nav) then return false, "Shelves full" end
 	table.sort(choices, function(a, b)
-		local aEmpty, bEmpty = a:GetAttribute("DeliveryBookCount") == 0, b:GetAttribute("DeliveryBookCount") == 0
-		if aEmpty ~= bEmpty then return bEmpty end
 		return (a.CartonBase.Position - nav.root.Position).Magnitude < (b.CartonBase.Position - nav.root.Position).Magnitude
 	end)
 	for _, box in ipairs(choices) do
 		if not nav.active() then return end
-		if not available(box) then continue end
+		if not availableCarton(plot, player, box) then continue end
+		model:SetAttribute("CartonActivity", "Going to carton")
 		-- Received orders are owned by the plot but normally placed on the road.
 		local position = box.CartonBase.Position
 		local outside = false
@@ -470,80 +476,93 @@ local function stockCarton(nav, player, interruptForDelivery)
 		end
 		if outside and not nav:atExit() and not nav:leave() then continue end
 		if not outside and not nav.inShop and not nav:useEntrance(true) then continue end
-		if not nav.active() or not available(box) then continue end
+		if not nav.active() or not availableCarton(plot, player, box) then continue end
 		local goals = nav:approachGoals(box)
 		local area = if outside then nav.streets else nav:floors()
-		if #goals == 0 or not nav:walk(area, goals) or not nav.active() or not available(box) then continue end
+		if #goals == 0 or not nav:walk(area, goals) or not nav.active() or not availableCarton(plot, player, box) then continue end
 		if (box.CartonBase.Position - nav.root.Position).Magnitude > 6 then continue end
-		if box:GetAttribute("DeliveryBookCount") ~= 0 and not Stocker.hasSpace(nav) then continue end
+		if not Stocker.hasSpace(nav) then return false, "Shelves full" end
 		nav:face(box.CartonBase.Position)
 		if CartonCarry.lift(model, box) then
 			local count = box:GetAttribute("DeliveryBookCount")
-			model:SetAttribute("CartonActivity", if count == 0 then "Clearing cartons" else "Stocking books")
-			Stocker.handleCarton(nav, player, box, interruptForDelivery)
+			model:SetAttribute("CartonActivity", "Stocking books")
+			Stocker.handleCarton(nav, player, box)
 			CartonCarry.release(model)
 			model:SetAttribute("CartonActivity", nil)
 			-- Try the remaining cartons if this one couldn't be shelved or discarded.
 			if not box.Parent or box:GetAttribute("DeliveryBookCount") ~= count then return true end
 		end
 	end
-	return false
+	return false, "Checking cartons"
 end
 
 local function workStockShift(nav, model, player, waitingSpot)
-	local receiver = model:GetAttribute("StaffRole") == "Receiver"
-	if not receiver then model:SetAttribute("LooseBookCapacity", Stocker.capacity) end
-	local retrySignatureAt = 0
-	local function signatureReady()
-		return receiver and os.clock() >= retrySignatureAt and Receiver.canSign(player, nav)
+	while nav.active() do
+		local worked, status = stockCarton(nav, player)
+		if not nav.active() then break end
+		model:SetAttribute("CartonActivity", status)
+		if worked then continue end
+		if status == "No available cartons" then
+			-- Stop the idle walk when an order lands or the player drops a carton.
+			local walk = table.clone(nav)
+			local nextCheck = 0
+			local found = false
+			walk.active = function()
+				if not nav.active() or found then return false end
+				if os.clock() >= nextCheck then
+					nextCheck = os.clock() + .4
+					for _, box in ipairs(nav.plot:GetChildren()) do
+						if availableCarton(nav.plot, player, box) then
+							found = true
+							return false
+						end
+					end
+				end
+				return true
+			end
+			if not nav.inShop then nav:useEntrance(true) end
+			if nav.inShop and walk.active() and (nav:position() - waitingSpot).Magnitude > 2.5 then
+				walk:walkToWorkSpot(waitingSpot)
+			end
+			if found then continue end
+		end
+		task.wait(.5)
 	end
-	local function interruptForDelivery()
-		return Unload.pending(player, model)
-			or (model:GetAttribute("WorkPriority") ~= "Stocking Books" and signatureReady())
+end
+
+local function workReceiverShift(nav, model, player, waitingSpot)
+	local retryDeliveryAt = 0
+	local function deliveryReady()
+		return os.clock() >= retryDeliveryAt and Receiver.pendingAction(player, nav)
 	end
-	local function signDelivery()
-		model:SetAttribute("ReceiverAction", "Signing delivery")
-		local signed = Receiver.signDelivery(nav, player)
+	local function handleDelivery()
+		local receiving = Receiver.pendingAction(player, nav) == "Receive"
+		model:SetAttribute("ReceiverAction", if receiving then "Receiving delivery" else "Signing delivery")
+		local handled = Receiver.handleDelivery(nav, player)
 		model:SetAttribute("ReceiverAction", nil)
-		if not signed and not Receiver.canSign(player, nav) then
-			-- The owner or another receiver signed while this employee approached.
+		if not handled and not Receiver.pendingAction(player, nav) then
+			-- The owner or another receiver responded while this employee approached.
 			model:SetAttribute("ReceiverStatus", nil)
 			return true
 		end
-		model:SetAttribute("ReceiverStatus", if signed then "Delivery signed" else "Cannot reach rider")
-		if signed then return true end
-		-- A blocked route to the rider should still allow stocking.
-		retrySignatureAt = os.clock() + 5
+		model:SetAttribute("ReceiverStatus", if handled then (if receiving then "Delivery received" else "Delivery signed") else "Cannot reach rider")
+		if handled then return true end
+		-- A blocked route to the rider should allow other work.
+		retryDeliveryAt = os.clock() + 5
 		return false
 	end
 	local function otherTask()
 		if not nav.active() or Unload.pending(player, model) then return false end
-		if not receiver then return Stocker.returnBooks(nav, player) end
-		if signatureReady() then return signDelivery() end
+		if deliveryReady() then return handleDelivery() end
 		return Receiver.reorder(nav, player)
 	end
 	while nav.active() do
 		if Unload.tryWork(player, nav) then
 			-- Finish receiving at the curb before starting another stocking task.
-			if nav.active() and signatureReady() then signDelivery() end
+			if nav.active() and deliveryReady() then handleDelivery() end
 			continue
 		end
-		local stockFirst = model:GetAttribute("WorkPriority") == "Stocking Books"
-		local worked = not interruptForDelivery() and Stocker.cleanDamaged(nav, player)
-		if worked then
-			task.wait(2)
-			continue
-		end
-		if stockFirst then
-			worked = stockCarton(nav, player, interruptForDelivery) or otherTask()
-		else
-			worked = otherTask()
-			if not worked and nav.active() then
-				worked = stockCarton(nav, player, interruptForDelivery)
-				-- A rider may have arrived during stocking. Sign before walking back to idle.
-				if nav.active() and signatureReady() then worked = signDelivery() end
-			end
-		end
+		local worked = otherTask()
 		if Unload.pending(player, model) then continue end
 		if not worked and nav.active() and (nav.inShop or nav:useEntrance(true)) then
 			if (nav:position() - waitingSpot).Magnitude > 2.5 then nav:walkToWorkSpot(waitingSpot) end
@@ -555,6 +574,11 @@ end
 -- Queue in desk-local coordinates so rotating the computer rotates all four lanes.
 local function walkToPunchSpot(nav, top, frame, rank, queue, slots, unchanged)
 	local floors = nav:floors()
+	local start = nav:position()
+	if not nav:clear(start, start) then
+		nav:recoverFromBlock(floors, {Vector3.new(frame.X, nav.y, frame.Z)})
+		if not unchanged() then return false end
+	end
 	local function point(x, z)
 		local world = frame:PointToWorldSpace(Vector3.new(x, 0, z))
 		return Vector3.new(world.X, nav.y, world.Z)
@@ -607,7 +631,7 @@ local function walkToPunchSpot(nav, top, frame, rank, queue, slots, unchanged)
 end
 
 -- Both shift changes share one FIFO per shop. A moved desk invalidates the walk and timer.
-local function punch(nav, session, entering)
+local function punch(nav, session, entering, deadline)
 	local model = nav.character
 	local caption = if entering then "Punching In" else "Punching Out"
 	session.punchQueue = session.punchQueue or {}
@@ -617,6 +641,7 @@ local function punch(nav, session, entering)
 	table.insert(queue, model)
 	local function valid()
 		return nav.active() and (not entering or not model:GetAttribute("Leaving"))
+			and (not deadline or os.clock() < deadline)
 	end
 	while valid() do
 		local furniture = nav.plot:FindFirstChild("PlacedFurniture")
@@ -681,6 +706,7 @@ local function punch(nav, session, entering)
 		end
 	end
 	table.remove(queue, table.find(queue, model))
+	slots[model] = nil
 	return false
 end
 
@@ -722,7 +748,9 @@ local function arrive(player, session, plot, model, feet)
 		work.active = function()
 			return active() and not model:GetAttribute("Leaving")
 		end
-		if role == "Stocker" or role == "Receiver" then
+		if role == "Receiver" then
+			workReceiverShift(work, model, player, goal)
+		elseif role == "Stocker" then
 			workStockShift(work, model, player, goal)
 		elseif role == "Cashier" then
 			Cashier.work(work, goal, CheckoutLine.canAssist)
@@ -730,18 +758,24 @@ local function arrive(player, session, plot, model, feet)
 			Assistant.work(work, goal, player)
 		end
 		if not active() then return end
-		while active() and work:atExit() do
+		-- Bound the entire return trip, including a queue stalled by new arrivals.
+		local deadline = os.clock() + 60
+		while active() and nav:atExit() and os.clock() < deadline do
 			if nav:useEntrance(true) then break end
 			task.wait(2)
 		end
-		if not punch(nav, session, false) then return end
+		if not punch(nav, session, false, deadline) then
+			if not active() then return end
+			-- A missing or inaccessible computer must not keep a finished shift open.
+			accrue(session)
+			model:SetAttribute("ClockedIn", false)
+		end
 	end
 	if not active() then return end
 	model:SetAttribute("PunchStatus", "Leaving")
-	-- Finish at the sidewalk. The road center can be outside staff navigation bounds.
-	exitDeadline = os.clock() + 30
-	while active() and not nav:onStreet() do
-		if nav:leave() or nav:onStreet() then break end
+	exitDeadline = os.clock() + 50
+	while active() do
+		if nav:depart() then break end
 		task.wait(1)
 	end
 end
@@ -756,7 +790,7 @@ local function effectiveSpendLimit(person)
 end
 
 local function applyPreferences(model, person)
-	model:SetAttribute("WorkPriority", person.priority or jobs[person.role].priorities[1])
+	model:SetAttribute("WorkPriority", workPriority(person))
 	local limit = effectiveSpendLimit(person)
 	-- Roster refreshes reapply preferences. Reset only on a real cap change.
 	if person.role == "Receiver" and model:GetAttribute("SpendLimit") ~= limit then
@@ -938,6 +972,12 @@ do
 	local demo = {name = "Showroom Receiver", role = "Receiver"}
 	templates:SetAttribute("ShowroomReceiver", (identity(demo)))
 	requestTemplate(demo)
+	local driver = {name = "Delivery Driver", role = "Stocker"}
+	templates:SetAttribute("DeliveryDriver", (identity(driver)))
+	requestTemplate(driver)
+	local girl = {name = "Delivery Girl", role = "Assistant"}
+	templates:SetAttribute("DeliveryGirl", (identity(girl)))
+	requestTemplate(girl)
 end
 
 local function draw(pool)
@@ -1078,7 +1118,7 @@ local function profile(person, hired)
 	return {name = person.name, role = person.role, background = person.background,
 		age = rng:NextInteger(18, 35), gender = gender,
 		template = template, skin = skin, workMinutes = math.floor(person.workMinutes or 0),
-		priorities = job.priorities, priority = person.priority or job.priorities[1],
+		priorities = job.priorities, priority = workPriority(person),
 		spendLimit = effectiveSpendLimit(person), rate = job.rate, shift = person.shift, hired = hired}
 end
 
@@ -1101,14 +1141,14 @@ local function staffActivity(session, person)
 	if model:GetAttribute("FetchingReplacement") then return "Fetching replacement book" end
 	if model:GetAttribute("HelpingCustomer") then return "Assisting customer" end
 	if model:FindFirstChild("DamagedReturns") then return "Cleaning damaged books" end
-	if model:FindFirstChild("StockerReturns") then return "Returning books" end
+	if model:FindFirstChild("StockerReturns") then return model:GetAttribute("ReturnStatus") or "Returning books" end
 	if model:GetAttribute("CartonActivity") then return model:GetAttribute("CartonActivity") end
 	if person.role == "Cashier" then return CheckoutLine.cashierActivity(model) end
-	if person.role == "Assistant" then return "Available to help" end
+	if person.role == "Assistant" then return model:GetAttribute("ReturnStatus") or "Available to help" end
 	if person.role == "Receiver" then
 		return model:GetAttribute("ReceiverAction") or model:GetAttribute("ReceiverStatus") or "Checking orders"
 	end
-	return "Waiting for books"
+	return "Checking cartons"
 end
 
 -- Register activity lives in CheckoutLine, so sample it alongside the other roles.

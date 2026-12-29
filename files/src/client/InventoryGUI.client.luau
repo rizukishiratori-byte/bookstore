@@ -30,6 +30,8 @@ end)
 
 local playerGui = player:WaitForChild("PlayerGui")
 local slotCount = 6
+local boardRemote = ReplicatedStorage:WaitForChild("SetSkateboarding")
+local boardTemplate = ReplicatedStorage:WaitForChild("Skateboard")
 
 local PLUM = Color3.fromRGB(129, 45, 78)
 local PINK = Color3.fromRGB(238, 160, 185)
@@ -42,6 +44,7 @@ local LIGHT_TEXT = Color3.fromRGB(255, 247, 231)
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "InventoryGUI"
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 15
 gui.IgnoreGuiInset = false
@@ -61,10 +64,12 @@ noticeFrame.Name = "BookPickupNotice"
 noticeFrame.AnchorPoint = Vector2.new(0.5, 0)
 noticeFrame.Position = UDim2.new(0.5, 0, 0, 76)
 noticeFrame.Size = UDim2.new(0.9, 0, 0, 54)
+noticeFrame.BackgroundColor3 = Color3.new(0, 0, 0)
 noticeFrame.BackgroundTransparency = 1
 noticeFrame.BorderSizePixel = 0
 noticeFrame.Visible = false
 noticeFrame.Parent = noticeGui
+Instance.new("UICorner", noticeFrame).CornerRadius = UDim.new(0, 10)
 
 local noticeText = Instance.new("TextLabel")
 noticeText.Name = "NoticeText"
@@ -87,7 +92,7 @@ noticeSound.Parent = SoundService
 local noticeId = 0
 local lastNoticeType = nil
 local lastNoticeAt = 0
-local function showNoticeMessage(message)
+local function showNoticeMessage(message, buildWarning)
 	if type(message) ~= "string" then
 		return
 	end
@@ -100,6 +105,7 @@ local function showNoticeMessage(message)
 	noticeId += 1
 	local currentNoticeId = noticeId
 	noticeText.Text = message
+	noticeFrame.BackgroundTransparency = if buildWarning == true then 0.35 else 1
 	noticeFrame.Visible = true
 	if noticeSound.IsPlaying then
 		noticeSound:Stop()
@@ -218,7 +224,7 @@ local bar = Instance.new("Frame")
 bar.Name = "InventoryBar"
 bar.AnchorPoint = Vector2.new(0.5, 1)
 bar.Position = UDim2.new(0.5, 0, 1, -18)
-bar.Size = UDim2.fromOffset(448, 70)
+bar.Size = UDim2.fromOffset(478, 70)
 bar.BackgroundColor3 = BAR_BLACK
 bar.BackgroundTransparency = 0.22
 bar.BorderSizePixel = 0
@@ -226,6 +232,7 @@ bar.Parent = gui
 
 local function updateInventoryBarVisibility()
 	bar.Visible = player:GetAttribute("BuildModeOpen") ~= true
+	if not bar.Visible then boardRemote:FireServer(false) end
 end
 
 player:GetAttributeChangedSignal("BuildModeOpen"):Connect(updateInventoryBarVisibility)
@@ -294,6 +301,38 @@ local toolOrder = {}
 local watchedToolConnections = {}
 local characterConnections = {}
 local currentCharacter
+local function boardEquipped()
+	return currentCharacter and currentCharacter:FindFirstChild("Skateboard") ~= nil
+end
+
+local function toggleBoard()
+	if not currentCharacter or not bar.Visible or not gui.Enabled then return end
+	boardRemote:FireServer(not boardEquipped())
+end
+
+local function boardIcon(button)
+	local view = Instance.new("Frame")
+	view.Name = "SkateboardPreview"
+	view.BackgroundTransparency = 1
+	view.Size = UDim2.fromScale(1, 1)
+	for index, name in ipairs({"GuitarPrint", "SkullPrint"}) do
+		local art = boardTemplate:WaitForChild(name):WaitForChild("Artwork"):WaitForChild("Print"):Clone()
+		art.Size = UDim2.fromOffset(46 * art.ImageRectSize.X / art.ImageRectSize.Y, 46)
+		art.Position = UDim2.fromOffset(17 + (index - 1) * 18, 4)
+		art.Parent = view
+	end
+	view.Parent = button
+	local key = Instance.new("TextLabel")
+	key.Name = "Shortcut"
+	key.Size = UDim2.fromOffset(16, 16)
+	key.BackgroundTransparency = 1
+	key.Font = Enum.Font.GothamBold
+	key.TextSize = 12
+	key.TextColor3 = LIGHT_TEXT
+	key.Text = "R"
+	key:SetAttribute("IgnoreResolutionTextScale", true)
+	key.Parent = button
+end
 
 local function getTools()
 	local discoveredTools = {}
@@ -642,6 +681,15 @@ local function refreshSlots()
 	local tools = getTools()
 	local equippedTitle
 	for index, button in ipairs(slotButtons) do
+		if index == slotCount + 1 then
+			local equipped = boardEquipped()
+			button.BackgroundColor3 = if equipped then EQUIPPED_FILL else PLUM
+			button.UIStroke.Color = if equipped then EQUIPPED_BORDER else PINK
+			button.UIStroke.Thickness = if equipped then 3 else 1
+			button.UIStroke.Transparency = 0
+			if equipped then equippedTitle = "Skateboard" end
+			continue
+		end
 		local tool = tools[index]
 		slotTools[index] = tool
 		button.DamageBadge.Visible = tool ~= nil and tool:GetAttribute("Damaged") == true
@@ -726,6 +774,14 @@ local function makeSlot(index)
 	stroke.Transparency = 0.48
 	stroke.Thickness = 1
 	stroke.Parent = button
+	if index == slotCount + 1 then
+		button.Name = "SkateboardSlot"
+		button.AutoButtonColor = true
+		boardIcon(button)
+		button.Activated:Connect(toggleBoard)
+		slotButtons[index] = button
+		return
+	end
 	makeCartonIcon(button)
 	local badge = Instance.new("TextLabel")
 	badge.Name = "DamageBadge"
@@ -782,7 +838,7 @@ local function makeSlot(index)
 	slotButtons[index] = button
 end
 
-for index = 1, slotCount do
+for index = 1, slotCount + 1 do
 	makeSlot(index)
 end
 
@@ -920,14 +976,21 @@ do
 		local plot = land and land:FindFirstChild("Land1Plot" .. tostring(player:GetAttribute("ClaimedPlot")))
 		local wanted = {}
 		local damagedTool
+		local cartonTool
+		local bookCount = 0
 		if character and plot and tonumber(plot:GetAttribute("OwnerUserId")) == player.UserId
 			and not player:GetAttribute("BuildModeOpen") then
 			local tool = character:FindFirstChildOfClass("Tool")
 			if tool and tool:GetAttribute("Damaged") then damagedTool = tool end
-			if damagedTool or (character:GetAttribute("HoldingCarton") and tool and tool:GetAttribute("DeliveryBookCount") == 0) then
+			if character:GetAttribute("HoldingCarton") and tool and tool:GetAttribute("IsDeliveryCarton") then
+				cartonTool = tool
+				bookCount = tool:GetAttribute("DeliveryBookCount") or 0
+			end
+			if damagedTool or cartonTool then
 				local bin = plot:FindFirstChild("TrashCan")
 				if bin and bin.Value then wanted[bin.Value] = bin.Value:FindFirstChild("Opening") end
-			elseif character:GetAttribute("HoldingCarton") then
+			end
+			if cartonTool and bookCount > 0 then
 				local furniture = plot:FindFirstChild("PlacedFurniture")
 				local root = character:FindFirstChild("HumanoidRootPart")
 				if furniture then
@@ -955,13 +1018,13 @@ do
 		for model, prompt in pairs(prompts) do
 			if not wanted[model] or prompt.Parent ~= wanted[model]
 				or (prompt.Name == "DiscardDamagedBook" and trashBook ~= damagedTool)
-				or (prompt.Name == "DiscardEmptyCarton" and damagedTool) then
+				or (prompt.Name == "DiscardEmptyCarton" and (trashBook ~= cartonTool or prompt:GetAttribute("BookCount") ~= bookCount)) then
 				stop(prompt, model)
 				prompt:Destroy()
 				prompts[model] = nil
 			end
 		end
-		trashBook = damagedTool
+		trashBook = damagedTool or cartonTool
 		for model, anchor in pairs(wanted) do
 			if prompts[model] or not anchor:IsA("BasePart") then continue end
 			local pickup = model:GetAttribute("IsDeliveryCarton")
@@ -973,6 +1036,11 @@ do
 			if trash and damagedTool then
 				prompt.Name = "DiscardDamagedBook"
 				prompt.ActionText = "Throw Away Book"
+			elseif trash then
+				prompt:SetAttribute("BookCount", bookCount)
+				if bookCount > 0 then
+					prompt.ActionText = "Throw Away Box + " .. bookCount .. (if bookCount == 1 then " Book" else " Books")
+				end
 			end
 			prompt.ObjectText = if shelf then model.Name else ""
 			prompt.KeyboardKeyCode = if shelf then Enum.KeyCode.Unknown else Enum.KeyCode.E
@@ -990,7 +1058,7 @@ do
 				if pickup then
 					carryCartonRemote:FireServer(model)
 				elseif trash then
-					discard:FireServer(damagedTool)
+					discard:FireServer(damagedTool, cartonTool, bookCount)
 				else
 					stop(prompt, model)
 				end
@@ -1205,6 +1273,10 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		-- TouchTapInWorld handles pickup once, after the finger is released.
 	end
 	if gameProcessed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.R or input.KeyCode == Enum.KeyCode.Seven then
+		toggleBoard()
 		return
 	end
 	for index, keyCode in ipairs(keyCodes) do

@@ -260,3 +260,19 @@ it. add "Clean" interaction to the book.
 
 - use the delivery services animation to the actual delivery of carton of books to the player's 
 plot
+
+- Signing should also have progress bar and a writing to notepad animation
+
+"the warning "Clear Space beside the delivery..." should not vanish until it resolved
+- staffs should not walk through the carton of books
+- assistants get stuck like the other assistan is just standing.
+- i noticed that assistants are not returning books from table to shelf immediately when doing
+nothing.
+
+- no matter what happens , keep the book that staff carrying because it is vanishing. allow assistance 
+to be interrupted while holding a book, after assisting it should continue to return or collect book 
+from the table. allow assistant to be available to help while holding a book 
+and waiting for an available shelf where it can return the 
+- assistant should get the book from the shelf and hand it to the concerned.
+add this animation
+- 

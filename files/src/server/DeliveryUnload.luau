@@ -8,14 +8,15 @@ local jobs = {}
 local function eligible(player, folder, model)
 	local role = model:GetAttribute("StaffRole")
 	return model.Parent == folder and model:GetAttribute("StaffOwnerId") == player.UserId
-		and (role == "Receiver" or role == "Stocker") and model:GetAttribute("ClockedIn")
+		and role == "Receiver" and model:GetAttribute("ClockedIn")
 		and not model:GetAttribute("Leaving") and model:FindFirstChild("HumanoidRootPart") ~= nil
 		and model:FindFirstChild("Humanoid") ~= nil and model.Humanoid.Health > 0
 end
 
 Unload.boardPassenger = Worker.boardPassenger
+Unload.createRider = Worker.createRider
 
--- Reserve one place per role. Staff keep their normal navigation and finish
+-- Reserve one place for a Receiver. Staff keep their normal navigation and finish
 -- any held stock before walking to the rear of the delivery vehicle.
 function Unload.pending(player, model)
 	local job = jobs[player]
@@ -38,7 +39,7 @@ function Unload.tryWork(player, nav)
 			return Vector3.new(pos.X, nav.y, pos.Z)
 		end
 		-- Walk alongside the body instead of crossing through the cargo bay.
-		local offset = if role == "Receiver" then 3.7 else 6.7
+		local offset = 3.7
 		local goal = point(offset, 3.4)
 		local route = table.clone(nav)
 		route.active = function() return jobs[player] == job and nav.active() end
@@ -72,11 +73,8 @@ local function requestStaff(player, plot, base, rear, home, side)
 end
 
 local function nextHelper(player, job)
-	local available = {}
-	for _, model in pairs(job.ready) do
-		if eligible(player, job.folder, model) then table.insert(available, model) end
-	end
-	if #available > 0 then return available[math.random(#available)] end
+	local model = job.ready.Receiver
+	if model and eligible(player, job.folder, model) then return model end
 end
 
 local function doors(vehicle, base, opening, active)
@@ -107,14 +105,16 @@ function Unload.prepareVisual(box)
 	end
 end
 
-function Unload.play(vehicle, cargo, crew, slots, active, makeVisual, landed, player, plot, unloaded)
+function Unload.play(vehicle, cargo, crew, slots, active, makeVisual, landed, player, plot, unloaded, beginUnloading, pathBlocked)
 	local bike = crew.bikeSeat ~= nil
 	local base = vehicle:GetPivot()
 	local rear = 0
 	if bike then
 		local rack = vehicle.RearBasket:GetPivot()
-		local ground = Vector3.new(rack.X, slots[1].Y, rack.Z)
-		base = CFrame.lookAt(ground, ground + rack.LookVector)
+		local road = plot.Parent.MainRoad
+		local ground = Vector3.new(rack.X, road.Position.Y + road.Size.Y / 2, rack.Z)
+		-- Align the walking aisle with the road, independent of the basket mesh.
+		base = CFrame.lookAt(ground, ground + Vector3.zAxis * plot:GetAttribute("PlotXSign"))
 	else
 		local bumper = vehicle.TailBar
 		rear = base:PointToObjectSpace(bumper.Position).Z + bumper.Size.Z/2
@@ -138,8 +138,7 @@ function Unload.play(vehicle, cargo, crew, slots, active, makeVisual, landed, pl
 	end
 	cargo:Destroy()
 
-	-- The worker removes the highest numbered box first. Fill each curb lane
-	-- from the front of the vehicle back toward the worker's approach.
+	-- The worker removes the highest numbered box first, filling the far end first.
 	table.sort(slots, function(a, b)
 		local left = base:PointToObjectSpace(a.Position)
 		local right = base:PointToObjectSpace(b.Position)
@@ -150,13 +149,17 @@ function Unload.play(vehicle, cargo, crew, slots, active, makeVisual, landed, pl
 	local side = if base:PointToObjectSpace(slots[1].Position).X < 0 then -1 else 1
 	local job = if unloaded then nil else requestStaff(player, plot, base, rear, home, side)
 	local delivery = {slots = slots, active = active, landed = landed, crew = crew, unloaded = unloaded}
+	local waiting = {}
+	function delivery.blocked(worker, blocked)
+		waiting[worker] = blocked or nil
+		pathBlocked(next(waiting) ~= nil)
+	end
 	function delivery.openDoors()
+		beginUnloading()
 		if vehicle:FindFirstChild("LeftRearDoor") then doors(vehicle, base, true, active) end
 	end
 	function delivery.helper(lastCarton)
-		-- The courier sometimes carries a carton all the way. Otherwise draw
-		-- from the employees actually at the vehicle, independently per carton.
-		if not job or math.random(4) == 1 then return end
+		if not job then return end
 		local model = nextHelper(player, job)
 		-- Give staff already walking out a short chance to help with small orders.
 		local deadline = os.clock() + 4

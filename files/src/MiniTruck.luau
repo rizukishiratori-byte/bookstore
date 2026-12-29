@@ -59,19 +59,28 @@ return function(cartonTemplate, manifest, service, showroom)
 		label.Parent = gui
 	end
 	part("Frame", black, 0, 1.12, extension/2, 3.45, .46, 9.4+extension)
-	local passenger = manifest ~= nil and not showroom
+	local passenger = manifest ~= nil or showroom
 	part("Cab", pink, 0, 2.41, -2.94, 4.5, 1.68, 3.92)
 	part("CabBack", pink, 0, 4.17, -1.04, 4.48, 2.94, .16)
 	part("RearWindow", glass, 0, 4.46, -.95, 3.45, 1.45, .06)
 	local windshield = part("Windshield", glass, 0, 4.43, -4.64, 4.18, 2.58, .1, 9)
 	if passenger then
 		windshield.Transparency = .47
-		-- Keep the passenger door on the side opposite the carton drop area.
-		truck.Cab.Size = Vector3.new(2.25, 1.68, 3.92)
-		truck.Cab.Position -= Vector3.xAxis * 1.125
-		part("Footwell", black, 1.12, 1.66, -2.94, 2.24, .18, 3.92)
-		part("Dash", pink, 1.12, 2.41, -4.72, 2.24, 1.68, .36)
-		part("PassengerSeat", black, 1.05, 2.1, -2.09, 1.84, .72, 1.63)
+		-- The cab faces -Z. Leave both footwells clear beneath the dashboard.
+		truck.Cab.Size = Vector3.new(4.5, .18, 3.92)
+		truck.Cab.Position = Vector3.new(0, 1.66, -2.94)
+		part("Dash", pink, 0, 2.41, -4.72, 4.5, 1.68, .36)
+		part("DriverDoor", pink, -2.17, 2.41, -2.76, .16, 1.68, 3.54)
+		for _, side in ipairs({-1, 1}) do
+			part(if side < 0 then "DriverSeat" else "PassengerSeat", black, side*1.05, 2.1, -2.09, 1.84, .72, 1.63)
+		end
+		part("SteeringColumn", steel, -1.05, 3, -4, .16, .16, 1.25, -18)
+		local hub = CFrame.new(-1.05, 3.19, -3.4) * CFrame.Angles(-.55, 0, 0)
+		for i = 1, 12 do
+			local rim = part("SteeringWheel", black, 0, 0, 0, .32, .09, .09)
+			rim.CFrame = hub * CFrame.Angles(0, 0, math.rad(i*30)) * CFrame.new(0, .51, 0)
+		end
+		part("WheelSpoke", black, -1.05, 3.19, -3.4, 1, .12, .12)
 	end
 	part("Roof", cream, 0, 5.74, -2.75, 4.58, .23, 3.7)
 	part("Visor", rose, 0, 5.62, -4.56, 4.49, .09, .32)

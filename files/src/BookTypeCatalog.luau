@@ -26,4 +26,15 @@ for name, entry in pairs(types) do
 		byId[entry.ProductId] = name
 	end
 end
-return {Types = types, ById = byId}
+-- Share the purchase ledger and receipt routing without adding vehicles to book menus.
+local unlocks = table.clone(types)
+for _, service in ipairs(require(script.Parent:WaitForChild("DeliveryServices"))) do
+	if service.key then
+		unlocks[service.key] = service
+		if service.ProductId > 0 then
+			assert(not byId[service.ProductId], "Duplicate vehicle product ID")
+			byId[service.ProductId] = service.key
+		end
+	end
+end
+return {Types = types, Unlocks = unlocks, ById = byId}

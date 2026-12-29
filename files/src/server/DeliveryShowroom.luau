@@ -16,6 +16,16 @@ function Showroom.attach(truck, base, rear, rack)
 	prompt.RequiresLineOfSight = false
 	prompt.HoldDuration = .25
 	prompt.Parent = anchor
+	local crew
+	if not rack then
+		prompt.Enabled = false
+		-- Let the remaining vehicles park while staff templates load.
+		task.defer(function()
+			local ok, result = pcall(Worker.boardPassenger, truck)
+			if ok then crew = result else warn("Showroom crew unavailable", result) end
+			if truck.Parent then prompt.Enabled = true end
+		end)
+	end
 	local busy = false
 	prompt.Triggered:Connect(function(player)
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -23,9 +33,12 @@ function Showroom.attach(truck, base, rear, rack)
 		busy = true
 		prompt.Enabled = false
 		local worker
+		local seatedPose = crew and crew.worker.HumanoidRootPart.CFrame
+		local door = truck:FindFirstChild("PassengerDoor")
+		local closedPose = door and door:GetPivot()
 		local originals, solids, boxes = {}, {}, {}
 		local ok, err = pcall(function()
-			worker = Worker.create()
+			worker = if crew then crew.worker else Worker.createRider()
 			for i = 1, #truck.DisplayCargo:GetChildren() do
 				local box = truck.DisplayCargo["Carton" .. i]
 				boxes[i] = box
@@ -37,10 +50,15 @@ function Showroom.attach(truck, base, rear, rack)
 					end
 				end
 			end
-			Worker.run(truck, base, rear, boxes, worker, player)
+			Worker.run(truck, base, rear, boxes, worker, player, nil, crew)
 		end)
-		if worker then worker:Destroy() end
+		if worker and not crew then worker:Destroy() end
 		if not truck.Parent then return end
+		if not ok and crew then
+			if door then door:PivotTo(closedPose) end
+			crew.worker.HumanoidRootPart.CFrame = seatedPose
+			crew.seated(true, 0)
+		end
 		for box, pose in pairs(originals) do box:PivotTo(pose) end
 		for part in pairs(solids) do part.CanCollide = true end
 		local fraction = truck:FindFirstChild("RearDoorOpenFraction")

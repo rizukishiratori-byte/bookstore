@@ -1,12 +1,14 @@
 -- Shared by the interactive showroom and plot deliveries.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local PhysicsService = game:GetService("PhysicsService")
 local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
+local Navigation = require(script.Parent:WaitForChild("CustomerNavigation"))
 local Worker = {}
 
-function Worker.create()
+function Worker.create(templateKey)
 	local templates = ReplicatedStorage:WaitForChild("BookstoreStaffTemplates", 5)
 	if templates then
-		local key = templates:GetAttribute("ShowroomReceiver")
+		local key = templates:GetAttribute(templateKey or "ShowroomReceiver")
 		local source = key and templates:WaitForChild(key, 4)
 		if source then return source:Clone() end
 		for _, rig in ipairs(templates:GetChildren()) do
@@ -34,6 +36,60 @@ function Worker.animate(truck, duration, update, active)
 	error("Unloading interrupted")
 end
 
+function Worker.createRider()
+	return Worker.create(if math.random(2) == 1 then "ShowroomReceiver" else "DeliveryGirl")
+end
+
+local function crewLabel(worker, isDriver, visible)
+	local head = worker.Head
+	local tag = Instance.new("BillboardGui")
+	tag.Name = "StaffLabel"
+	tag.Adornee = head
+	tag.StudsOffsetWorldSpace = Vector3.new(0, head.Size.Y / 2 + 1.85, 0)
+	tag.Size = UDim2.fromOffset(182, 48)
+	tag.MaxDistance = 55
+	tag.LightInfluence = 0
+	tag.Enabled = visible
+
+	local role = Instance.new("TextLabel")
+	role.Name = "StaffRole"
+	role.AnchorPoint = Vector2.new(0.5, 0)
+	role.Position = UDim2.fromScale(0.5, 0)
+	role.Size = UDim2.fromOffset(124, 22)
+	role.BackgroundColor3 = Color3.fromRGB(132, 78, 175)
+	role.BorderSizePixel = 0
+	role.Font = Enum.Font.GothamBold
+	role.TextSize = 14
+	role.Text = if isDriver then "Driver" elseif worker:GetAttribute("StaffGender") == "Female" then "Delivery Girl" else "Delivery Boy"
+	role.TextColor3 = Color3.new(1, 1, 1)
+	Instance.new("UICorner", role).CornerRadius = UDim.new(0.5, 0)
+	role.Parent = tag
+	local status = role:Clone()
+	status.Name = "WorkStatus"
+	status.Position = UDim2.new(0.5, 0, 0, 26)
+	status.Size = UDim2.fromOffset(182, 22)
+	status.BackgroundColor3 = Color3.fromRGB(24, 28, 42)
+	status.BackgroundTransparency = 0.55
+	status.Font = Enum.Font.GothamMedium
+	status.TextSize = 13
+	status.Text = if isDriver then "Driving" else "Unloading books"
+	status.Visible = false
+	status:AddTag("StaffWorkStatus")
+	status.Parent = tag
+	tag.Parent = head
+	return tag, status
+end
+
+local function protectCrewPart(part)
+	if not part:IsA("BasePart") then return end
+	part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
+	-- Use the same player collision exclusions as shop staff, even if an
+	-- avatar update restores collision on a body part.
+	if PhysicsService:IsCollisionGroupRegistered("BookstoreCustomers") then
+		part.CollisionGroup = "BookstoreCustomers"
+	end
+end
+
 local function prepareRig(worker, name)
 	worker.Archivable = false
 	worker.Name = name
@@ -42,11 +98,12 @@ local function prepareRig(worker, name)
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	humanoid.AutoRotate = false
 	humanoid.EvaluateStateMachine = false
-	for _, part in ipairs(worker:GetDescendants()) do
-		if part:IsA("BasePart") then
-			part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
-		end
-	end
+	local shield = Instance.new("ForceField")
+	shield.Name = "DeliveryProtection"
+	shield.Visible = false
+	shield.Parent = worker
+	worker.DescendantAdded:Connect(protectCrewPart)
+	for _, part in ipairs(worker:GetDescendants()) do protectCrewPart(part) end
 end
 
 local function loopAnimation(worker, id)
@@ -62,36 +119,90 @@ local function loopAnimation(worker, id)
 	end
 end
 
-local seat = CFrame.new(1.04, 2.81, -2.19)
+local seatOffset = CFrame.new(0, .71, -.1)
+local sitAnimation = "rbxassetid://2506281703"
 function Worker.boardPassenger(vehicle, rider, bikeSeat, setBikePose)
 	local worker = rider or Worker.create()
+	local driverStatus
+	if not bikeSeat then
+		local driver = Worker.create(if math.random(2) == 1 then "DeliveryDriver" else "DeliveryGirl")
+		prepareRig(driver, "DeliveryDriver")
+		driver.HumanoidRootPart.CFrame = vehicle.DriverSeat.CFrame * seatOffset
+		local driverTag
+		driverTag, driverStatus = crewLabel(driver, true, false)
+		local driverRoot, seat = driver.HumanoidRootPart, vehicle.DriverSeat
+		-- This rig is positioned directly, so Humanoid.SeatPart is never set.
+		driverRoot:GetPropertyChangedSignal("CFrame"):Connect(function()
+			driverTag.Enabled = (driverRoot.Position - seat.Position).Magnitude > 3
+		end)
+		driver.Parent = vehicle
+		local drive = loopAnimation(driver, sitAnimation)
+		if drive then drive:Play(0) end
+	end
 	prepareRig(worker, if rider then "BookDeliveryPerson" else "DeliveryPassenger")
+	local label, status = crewLabel(worker, false, bikeSeat ~= nil)
+	local function setStatus(activity, driving)
+		status.Text = activity
+		if driverStatus then driverStatus.Text = driving or activity end
+	end
 	local root = worker.HumanoidRootPart
-	root.CFrame = if bikeSeat then bikeSeat.CFrame * CFrame.new(0, 2, 0) else vehicle:GetPivot() * seat
+	root.CFrame = if bikeSeat then bikeSeat.CFrame * CFrame.new(0, 2, 0) else vehicle.PassengerSeat.CFrame * seatOffset
 	worker.Parent = vehicle
-	local sit = loopAnimation(worker, "rbxassetid://2506281703")
+	local sit = loopAnimation(worker, sitAnimation)
 	local function seated(sitting, fade)
+		label.Enabled = bikeSeat ~= nil or not sitting
 		if setBikePose then setBikePose(sitting) end
 		if not sit then return end
 		if sitting then sit:Play(fade) else sit:Stop(fade) end
 	end
 	seated(true, 0)
-	return {worker = worker, seated = seated, bikeSeat = bikeSeat}
+	return {worker = worker, seated = seated, bikeSeat = bikeSeat, setStatus = setStatus}
 end
 
 local grip = CFrame.new(0, -.32, -1.85)
-local function motion(worker, truck, active, hold)
+local function motion(worker, truck, active, hold, delivery)
 	hold = hold or grip
 	local root = worker.HumanoidRootPart
 	local walk = loopAnimation(worker, "rbxassetid://507777826")
 	local function travel(goal, box)
 		local start = root.CFrame
 		local distance = (start.Position - goal.Position).Magnitude
-		if walk and distance > .5 then walk:Play(.1) end
-		Worker.animate(truck, math.max(.26, distance/(if active then 9 else 6)), function(t)
-			root.CFrame = start:Lerp(goal, t)
+		local duration = math.max(.26, distance/(if active then 9 else 6))
+		local elapsed, last = 0, os.clock()
+		local function ground(point)
+			return Vector3.new(point.X, delivery.slots[1].Y, point.Z)
+		end
+		local blocked = false
+		while elapsed < duration do
+			if not truck.Parent or (active and not active()) then
+				if blocked then delivery.blocked(worker, false) end
+				error("Unloading interrupted")
+			end
+			local now = os.clock()
+			-- Scripted rigs are anchored. Check the remaining walk even if a
+			-- player sets down a carton after the courier has started moving.
+			if delivery and distance > .01 and not Navigation.cartonsClear(ground(root.Position), ground(goal.Position)) then
+				if not blocked then
+					blocked = true
+					if walk and walk.IsPlaying then walk:Stop(.1) end
+					delivery.blocked(worker, true)
+				end
+				task.wait(.2)
+				last = os.clock()
+				continue
+			end
+			if blocked then
+				blocked = false
+				delivery.blocked(worker, false)
+			end
+			if walk and distance > .5 and not walk.IsPlaying then walk:Play(.1) end
+			elapsed = math.min(duration, elapsed + now - last)
+			last = now
+			local t = elapsed / duration
+			root.CFrame = start:Lerp(goal, t*t*(3-2*t))
 			if box then box:PivotTo(root.CFrame * hold) end
-		end, active)
+			if elapsed < duration then task.wait(1/30) end
+		end
 		if walk and walk.IsPlaying then walk:Stop(.1) end
 	end
 	return travel, walk
@@ -110,7 +221,7 @@ local function changeSeat(truck, base, home, travel, leaving, animate, crew)
 	end
 	local root = crew.worker.HumanoidRootPart
 	local bikeSeat = crew.bikeSeat
-	local sitting = if bikeSeat then bikeSeat.CFrame * CFrame.new(0, 2, 0) else base * seat
+	local sitting = if bikeSeat then bikeSeat.CFrame * CFrame.new(0, 2, 0) else truck.PassengerSeat.CFrame * seatOffset
 	local height = base:PointToObjectSpace(home.Position).Y
 	local sideX = if bikeSeat then 2.7 else 4.8
 	local side = base * CFrame.new(sideX, height, base:PointToObjectSpace(sitting.Position).Z)
@@ -146,11 +257,16 @@ local function changeSeat(truck, base, home, travel, leaving, animate, crew)
 	end
 end
 
+local function markLanded(box)
+	box.CartonBase.CanQuery = true
+	box.CartonBase:AddTag("StaffCartonObstacle")
+end
+
 local function landingPose(box, slot)
 	return slot * CFrame.new(0, box.CartonBase.Size.Y/2, 0)
 end
 
-function Worker.run(truck, base, rear, boxes, worker, player, delivery)
+function Worker.run(truck, base, rear, boxes, worker, player, delivery, demoCrew)
 	local function animate(vehicle, duration, update)
 		Worker.animate(vehicle, duration, update, delivery and delivery.active)
 	end
@@ -159,14 +275,16 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 	local bike = truck:FindFirstChild("RearBasket") ~= nil
 	local pickupZ = if bike then 2.25 else rear + 4.7
 	local home = base * CFrame.new(0, height, pickupZ)
-	if not delivery then
+	if not delivery and not demoCrew then
 		prepareRig(worker, "Demo Receiver")
+		crewLabel(worker, false, true)
 		worker:SetAttribute("StaffRole", "Receiver")
 		root.CFrame = home
 		worker.Parent = truck
 	end
-	local travel, walk = motion(worker, truck, delivery and delivery.active)
+	local travel, walk = motion(worker, truck, delivery and delivery.active, nil, delivery)
 	local function awaitSignature()
+		delivery.crew.setStatus("Waiting for signature", "Waiting for delivery")
 		-- No inventory or seat changes here. The order owns the signature and
 		-- calls this return trip only after it has released the signed cartons.
 		local signing = home * CFrame.new(-1.3, 0, 1) * CFrame.Angles(0, 2.1, 0)
@@ -176,6 +294,7 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 			travel(signing)
 		end
 		return function()
+			delivery.crew.setStatus("Returning to vehicle", "Waiting for crew")
 			travel(home)
 			changeSeat(truck, base, home, travel, false, animate, delivery.crew)
 			if walk then walk:Destroy() end
@@ -185,11 +304,18 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 		if delivery.unloaded then
 			-- Rejoining after unloading restores the handoff without replaying it.
 			delivery.crew.seated(false, 0)
-			for i, box in ipairs(boxes) do box:PivotTo(landingPose(box, delivery.slots[i])) end
+			for i, box in ipairs(boxes) do
+				box:PivotTo(landingPose(box, delivery.slots[i]))
+				markLanded(box)
+			end
 			return awaitSignature()
 		end
+		delivery.crew.setStatus("Unloading books", "Waiting for unloading")
 		changeSeat(truck, base, home, travel, true, animate, delivery.crew)
 		delivery.openDoors()
+	elseif demoCrew then
+		demoCrew.setStatus("Unloading books", "Waiting for unloading")
+		changeSeat(truck, base, home, travel, true, animate, demoCrew)
 	end
 	local function slide(box, goal, seconds, lift)
 		local origin = box:GetPivot()
@@ -215,11 +341,13 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 
 	local staged
 	-- Only the passenger works inside the door swing. Hand off behind the
-	-- vehicle, then approach each curb position from the unfilled end of its row.
+	-- vehicle, then use the sidewalk beside the entire row, including old deliveries.
 	local function carryToCurb(box, slot, release, index)
 		local position = base:PointToObjectSpace(slot.Position)
 		local floorSpot = landingPose(box, slot)
 		local side = if position.X < 0 then -1 else 1
+		-- Walk between the curb and the cartons, then face the storefront to drop.
+		local aisleX = position.X - side * 2.65
 		local backZ = math.max(if bike then 4.25 else pickupZ, position.Z + 2.25)
 		local back = base * CFrame.new(0, height, backZ)
 		local turn = CFrame.Angles(0, -side*math.pi/2, 0)
@@ -228,14 +356,16 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 		travel(back * turn, box)
 		local dropped = false
 		local function dropOff(move, h, letGo, start)
-			local corner = base * CFrame.new(position.X, h, backZ)
-			local drop = base * CFrame.new(position.X, h, position.Z + 2.1)
+			local corner = base * CFrame.new(aisleX, h + position.Y, backZ)
+			local drop = base * CFrame.new(aisleX, h + position.Y, position.Z)
 			move(corner * turn, box)
 			move(corner, box)
 			move(drop, box)
+			move(drop * turn, box)
 			slide(box, floorSpot, .42, .08)
 			letGo()
 			dropped = true
+			markLanded(box)
 			delivery.landed(floorSpot.Position)
 			move(drop * returning)
 			move(corner * returning)
@@ -244,6 +374,19 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 		end
 
 		local helper = delivery.helper(index == 1)
+		if helper then
+			-- The handoff uses scripted motion. Leave it to the courier if the aisle is blocked.
+			local rootPos = helper.HumanoidRootPart.Position
+			local start = Vector3.new(rootPos.X, base.Y, rootPos.Z)
+			local meet = base * Vector3.new(side * 3.7, 0, backZ)
+			local corner = base * Vector3.new(aisleX, 0, backZ)
+			local drop = base * Vector3.new(aisleX, 0, position.Z)
+			if not Navigation.cartonsClear(start, meet) or not Navigation.cartonsClear(meet, corner)
+				or not Navigation.cartonsClear(corner, drop) then
+				delivery.finished(helper, true)
+				helper = nil
+			end
+		end
 		if helper then
 			local body = helper.HumanoidRootPart
 			local origin = body.CFrame
@@ -267,7 +410,7 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 				-- Opposite grips keep the same carton facing throughout the exchange.
 				local hold = grip * returning
 				local move
-				move, helperWalk = motion(helper, truck, working, hold)
+				move, helperWalk = motion(helper, truck, working, hold, delivery)
 				move(meet)
 				letGo = BookCarry.cartonPose(helper, box.CartonBase, true)
 				slide(box, meet * hold, .32, .06)
@@ -377,6 +520,11 @@ function Worker.run(truck, base, rear, boxes, worker, player, delivery)
 	end
 	local fraction = truck:FindFirstChild("RearDoorOpenFraction")
 	if fraction then animate(truck, 1, function(t) fraction.Value = 1-t end) end
+	if demoCrew then
+		demoCrew.setStatus("Returning to vehicle", "Waiting for crew")
+		changeSeat(truck, base, home, travel, false, animate, demoCrew)
+	end
+	if walk then walk:Destroy() end
 	task.wait(1.5)
 end
 

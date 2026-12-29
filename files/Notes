@@ -348,3 +348,70 @@ the player or receiver.
 
 - the delivery services should not face the player's plot, let it just stop in 
 front of it.
+
+- Receiver = receive carton from the backride
+- Stocker = takes the carton on the ground
+
+Delivery Service UI
+- make this a table
+DETAILS:
+- vehicle image
+- type
+- carton qty
+- delivery time
+- fee
+- status (Available, Unavailable, On it's way)
+- buttons
+
+Buttons:
+Japanese Bike = free
+Mini Truck = 25,000 yen / robux unlock button
+Van = 50,000 yen / robux unlock button
+Box Truck = robux button
+
+- each delivery should wait for the first delivery to be signed and leave the area so they can go next and unload their delivery cartons
+- sometime assistants are only standing. they don't return books right away when doing nothing
+
+Bike = 3min delivery time
+Mini truck = 3min delivery time
+Van = 2min delivery time
+Box Truck = 12 cartons/ 1min delivery time .
+
+- Spawn/Exit staff/customer to the nearest pathwalk end (cobblestone)
+
+Bicycle = Unisex 
+- Boy = Delivery Boy
+- Girl = Delivery Girl
+
+Other Vehicles
+Driver = Unisex
+- Boy/Girl = Driver
+Delivery Assistant (Boy Only)
+- Boy = Delivery Boy
+
+Skateboard
+
+- make an equipable and ridable skateboard. add it to the right of current inventory UI. that slot would only be for the skateboard and every players should have that
+- equipping skateboard will make the players handle the skateboard, once players starts moving they will use the skateboard with animation
+- players should only be at the standing at skateboard pose when riding it
+- also their right foot will be the one to push the ground for them to move
+- add a random tricks animation everytime players jump
+- add sound effects when riding/handling the skateboard
+- is it also possible to resize players personal skateboard depending on the height of their avatar. when players holding their skateboard i want them to touch the end of the skateboard and the other end of it touch the floor/ground
+- bend players elbow when holding the skateboard instead of stetching it causing the skateboard far from the player
+- add width for each player's skateboard
+
+
+
+LAND 1 RECREATION
+
+- tell me the parts used for the central road
+- MainRoad = 26studs
+- MainRoadSideWalk = 8studs
+- delivery cartons should now be unload to the players front red sidewalk rather than to the MainRoad
+- tell me the pathwalk cobblestone info
+* try this plot set up:
+Vacant 2 ---- Plot 2
+Plot 1 ------ Vacant 1
+and so on...
+

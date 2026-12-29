@@ -481,7 +481,7 @@ local function applyBookTypes(player, record)
 		return
 	end
 	local owned = type(record) == "table" and type(record.BookTypes) == "table" and record.BookTypes or {}
-	for name, entry in pairs(catalog.Types) do
+	for name, entry in pairs(catalog.Unlocks) do
 		player:SetAttribute(entry.Attribute, owned[name] == true)
 	end
 end
@@ -513,8 +513,9 @@ local function saveYen(player, refundId, bookType, receiptId)
 	local refundNotice = RentalPayments.snapshot(player)
 	local charge = 0
 	if bookType then
-		local entry = catalog.Types[bookType]
+		local entry = catalog.Unlocks[bookType]
 		if not receiptId and player:GetAttribute(entry.Attribute) then return true end
+		if not receiptId and not entry.Yen then return false, "Robux unlock required." end
 		charge = if receiptId then 0 else entry.Yen
 		if yen < charge then return false, "Not enough Yen." end
 	end
@@ -571,7 +572,7 @@ local function unlockType(player, name, receiptId)
 		return false, "Your data is still loading."
 	end
 	if not catalog then return false, "Book types are still loading." end
-	if type(name) ~= "string" or not catalog.Types[name] then return false, "Unknown book type." end
+	if type(name) ~= "string" or not catalog.Unlocks[name] then return false, "Unknown book type." end
 	local ok, reason = saveYen(player, nil, name, receiptId)
 	if ok then return true end
 	return false, if type(reason) == "string" then reason else "Could not save this unlock. Try again."

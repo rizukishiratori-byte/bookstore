@@ -1969,12 +1969,13 @@ end)
 	end
 end
 
-addUnclaimedPlotItem(96257169, "Dumpster", -15, 7, 36)
-addUnclaimedPlotItem(16085915741, "Dumpster2", -5, 9, 36, "Garbage Dump")
-addUnclaimedPlotItem(16058547817, "Trash1", 5, 7, 36, "Trash")
-addUnclaimedPlotItem(13349422796, "Trashcans1", 15, 14, 36, "Trash Cans")
-addUnclaimedPlotItem(9709506883, "Dirt1", 0, 7, 36, "Dirt")
-addUnclaimedPlotItem(71682090051513, "DirtyBasket", 8, 7, 36)
+-- Showroom props can arrive after shelves and shop services are ready.
+task.defer(addUnclaimedPlotItem, 96257169, "Dumpster", -15, 7, 36)
+task.defer(addUnclaimedPlotItem, 16085915741, "Dumpster2", -5, 9, 36, "Garbage Dump")
+task.defer(addUnclaimedPlotItem, 16058547817, "Trash1", 5, 7, 36, "Trash")
+task.defer(addUnclaimedPlotItem, 13349422796, "Trashcans1", 15, 14, 36, "Trash Cans")
+task.defer(addUnclaimedPlotItem, 9709506883, "Dirt1", 0, 7, 36, "Dirt")
+task.defer(addUnclaimedPlotItem, 71682090051513, "DirtyBasket", 8, 7, 36)
 
 -- Build helpers ship alongside this script. Missing helpers must never block
 -- creation of the shelf, shop and customer services later in this file.
@@ -2170,7 +2171,7 @@ registerLabelText.TextStrokeColor3 = Color3.fromRGB(35, 35, 40)
 registerLabelText.TextStrokeTransparency = 0.15
 registerLabelText.Parent = registerLabel
 
-addUnclaimedPlotItem(96617131292779, "Hammer", 39, 3, -8)
+task.defer(addUnclaimedPlotItem, 96617131292779, "Hammer", 39, 3, -8)
 
 local drawerTable = Instance.new("Model")
 drawerTable.Name = "Computer Table"
@@ -6432,7 +6433,7 @@ task.spawn(function()
 	local services = require(ReplicatedStorage:WaitForChild("DeliveryServices"))
 	-- Follow the visible surfaces so the cab roof doesn't extend over the lower bed.
 	local solid = {
-		Frame = true, Cab = true, CabBack = true, Roof = true, Windshield = true,
+		Frame = true, Cab = true, Dash = true, DriverDoor = true, DoorPanel = true, CabBack = true, Roof = true, Windshield = true,
 		CargoBody = true, CargoRoof = true, CargoWall = true, RearDoor = true, CargoStep = true,
 		DoorGlass = true, Tire = true, Bumper = true, TailBar = true,
 		Bed = true, DropSide = true, BedRail = true, Tailgate = true, TailRail = true,

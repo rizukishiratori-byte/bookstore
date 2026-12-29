@@ -1,9 +1,24 @@
 local Workspace = game:GetService("Workspace")
+local CollectionService = game:GetService("CollectionService")
 
 local Navigation = {}
 Navigation.__index = Navigation
 Navigation.groundGroup = "BookstoreGround"
 Navigation.routeGroup = "BookstoreRouteChecks"
+
+-- Curb cartons are non-colliding until signed. Query their bases separately
+-- so staff also see them below the normal floor-trim clearance.
+local cartonParams = OverlapParams.new()
+cartonParams.FilterType = Enum.RaycastFilterType.Include
+local hasCartons = false
+local function refreshCartons()
+	local bases = CollectionService:GetTagged("StaffCartonObstacle")
+	cartonParams.FilterDescendantsInstances = bases
+	hasCartons = #bases > 0
+end
+CollectionService:GetInstanceAddedSignal("StaffCartonObstacle"):Connect(refreshCartons)
+CollectionService:GetInstanceRemovedSignal("StaffCartonObstacle"):Connect(refreshCartons)
+refreshCartons()
 
 local streetNames = { MainRoad = true, MainRoadSidewalk = true }
 local unlocks = { Square1 = 0, Square3 = 1, Square2 = 2, Square4 = 3 }
@@ -124,12 +139,24 @@ function Navigation.new(plot, character, humanoid, root, active)
 	self.active = active
 	self.origin = plot.Parent:GetAttribute("LandOrigin")
 	self.y = self.origin.Y
+	local sign = plot:GetAttribute("PlotXSign")
+	self.frontCenterZ = plot:GetAttribute("PlotCenterZ")
+	self.frontHalfDepth = plot:GetAttribute("PlotDepth") / 2
 	self.streets = {}
+	self.pathEnds = {}
 	for _, part in ipairs(plot.Parent:GetChildren()) do
-		if part:IsA("BasePart") and streetNames[part.Name] then
-			part.CollisionGroup = Navigation.groundGroup
-			table.insert(self.streets, part)
+		if not part:IsA("BasePart") then continue end
+		if part.Name == "StreetRoad" and part.Material == Enum.Material.Cobblestone then
+			-- Only the two cross streets touching this plot on its side of the main road.
+			local gap = math.abs(part.Position.Z - self.frontCenterZ) - part.Size.Z / 2
+			if (part.Position.X - self.origin.X) * sign <= 0 or math.abs(gap - self.frontHalfDepth) > 0.5 then continue end
+			local x = part.Position.X + sign * (part.Size.X / 2 - 2)
+			table.insert(self.pathEnds, Vector3.new(x, self.y, part.Position.Z))
+		elseif not streetNames[part.Name] then
+			continue
 		end
+		part.CollisionGroup = Navigation.groundGroup
+		table.insert(self.streets, part)
 	end
 	self.params = OverlapParams.new()
 	-- Plan around walls and furniture even though they cannot push the rig.
@@ -139,13 +166,10 @@ function Navigation.new(plot, character, humanoid, root, active)
 	self.params.RespectCanCollide = true
 	self.params.MaxParts = 1
 
-	local sign = plot:GetAttribute("PlotXSign")
 	-- The plot's road-facing coordinates also position deliveries and mailboxes.
 	local threshold = self.origin + Vector3.new(plot:GetAttribute("PlotGateFrontX"), 0, plot:GetAttribute("PlotGateCenterZ"))
 	self.outside = threshold - Vector3.xAxis * sign * 6
 	self.inside = threshold + Vector3.xAxis * sign * 3
-	self.frontCenterZ = plot:GetAttribute("PlotCenterZ")
-	self.frontHalfDepth = plot:GetAttribute("PlotDepth") / 2
 	return self
 end
 
@@ -231,6 +255,20 @@ end
 
 -- Sweep the full walking corridor, including both ends. Low furniture and
 -- seats count as obstacles even when a Humanoid could step up onto them.
+function Navigation.cartonsClear(a, b)
+	if not hasCartons then return true end
+	local delta = b - a
+	local center = (a + b) / 2 + Vector3.yAxis * 1.5
+	local frame = if delta.Magnitude < 0.001 then CFrame.new(center) else CFrame.lookAt(center, center + delta)
+	-- Include the road below the sidewalk and the stopping tolerance on both sides.
+	local width = Navigation.bodyWidth + 0.6
+	local bounds = Vector3.new(width, 5, delta.Magnitude + width)
+	for _, cartonBase in ipairs(Workspace:GetPartBoundsInBox(frame, bounds, cartonParams)) do
+		if cartonBase.Anchored and not cartonBase.Parent:GetAttribute("CarryHome") then return false end
+	end
+	return true
+end
+
 function Navigation:clear(a, b, crossingDoor, steppingAway, ignoredDoor)
 	if self.staffRegions and not Navigation.staffPathAllowed(self.staffRegions,
 		self.plot:GetAttribute("Land1SpaceProgress") or 0, a, b) then return false end
@@ -258,7 +296,8 @@ function Navigation:clear(a, b, crossingDoor, steppingAway, ignoredDoor)
 		params.RespectCanCollide = true
 		params.MaxParts = 1
 	end
-	return #Workspace:GetPartBoundsInBox(frame, size, params) == 0
+	if #Workspace:GetPartBoundsInBox(frame, size, params) > 0 then return false end
+	return not self.staffRegions or Navigation.cartonsClear(a, b)
 end
 
 function Navigation:canWalk(area, a, b, ignoredDoor)
@@ -353,9 +392,52 @@ local function buildRoute(node, goal)
 	return route
 end
 
+-- Share search time across all NPCs. Short slices let other routes progress
+-- even while one character searches a disconnected area.
+local searchTime = 0
+game:GetService("RunService").Heartbeat:Connect(function()
+	searchTime = 0
+end)
+
+-- Keep the cheapest A* node at the root. Improved paths push a new node;
+-- the old one is discarded when popped.
+local function pushNode(heap, node)
+	local i = #heap + 1
+	while i > 1 do
+		local parent = math.floor(i / 2)
+		if heap[parent].score <= node.score then break end
+		heap[i] = heap[parent]
+		i = parent
+	end
+	heap[i] = node
+end
+
+local function popNode(heap)
+	local node = heap[1]
+	local last = table.remove(heap)
+	if #heap == 0 then return node end
+	local i = 1
+	while i * 2 <= #heap do
+		local child = i * 2
+		if child < #heap and heap[child + 1].score < heap[child].score then child += 1 end
+		if last.score <= heap[child].score then break end
+		heap[i] = heap[child]
+		i = child
+	end
+	heap[i] = last
+	return node
+end
+
 -- Land1 is flat. Search the street or unlocked shop floor in X/Z so no
 -- path can use the tops of chairs, cartons, counters, or other plots.
 function Navigation:route(area, targets, access)
+	if self.pauseForCustomer then return nil end
+	while searchTime >= .003 do
+		task.wait()
+		if not self.active() or self.pauseForCustomer then return nil end
+	end
+	local tickStart = os.clock()
+	local sliceStart = tickStart
 	local start = self:position()
 	local goals = {}
 	for _, target in ipairs(targets) do
@@ -368,49 +450,70 @@ function Navigation:route(area, targets, access)
 	table.sort(goals, function(a, b) return (a - start).Magnitude < (b - start).Magnitude end)
 	local links = self:doorLinks(area)
 	local step = if area == self.streets then 3 else 1
+	-- A second pickup attempt can use a grid aligned to the worker's aisle.
+	local origin = if access and access.alignToStart then start else self.origin
 	local frontier, costs, visited = {}, {}, {}
 	local function offer(point, cost, parent, link)
 		if visited[point] or (costs[point] and costs[point] <= cost) then return end
 		costs[point] = cost
-		frontier[point] = {
-			point = point, parent = parent, link = link,
+		pushNode(frontier, {
+			point = point, cost = cost, parent = parent, link = link,
 			score = cost + nearestDistance(point, destinations),
-		}
+		})
 	end
 	offer(start, 0)
-	local expanded = 0
-	while next(frontier) do
-		expanded += 1
-		if expanded % 80 == 0 then
-			task.wait()
-			if not self.active() then return nil end
+	while #frontier > 0 do
+		local now = os.clock()
+		searchTime += now - tickStart
+		tickStart = now
+		if searchTime >= .003 or now - sliceStart >= .00075 then
+			repeat
+				task.wait()
+				if not self.active() or self.pauseForCustomer then return nil end
+			until searchTime < .003
+			tickStart = os.clock()
+			sliceStart = tickStart
 		end
-		local node
-		for _, candidate in pairs(frontier) do
-			if not node or candidate.score < node.score then node = candidate end
-		end
+		local node = popNode(frontier)
 		local point = node.point
-		frontier[point] = nil
+		if visited[point] or costs[point] ~= node.cost then continue end
 		visited[point] = true
 		for _, goal in ipairs(goals) do
-			if self:canWalk(area, point, goal) then
+			-- For large sets of entrance or waiting spots, test distant
+			-- shortcuts only at the start. Nearby goals remain reachable.
+			if (#goals <= 3 or not node.parent or (point - goal).Magnitude <= step * 4)
+				and self:canWalk(area, point, goal) then
+				searchTime += os.clock() - tickStart
 				return buildRoute(node, goal)
 			end
 		end
-		if access and contains(area, point) and access.canReachFrom(point) then return buildRoute(node) end
+		if access and contains(area, point) and access.canReachFrom(point) then
+			searchTime += os.clock() - tickStart
+			return buildRoute(node)
+		end
 
 		for _, link in ipairs(links) do
 			local distance = (point - link.from).Magnitude
 			if distance <= 4 and not visited[link.to] and self:canWalk(area, point, link.from, link.door) then
-				offer(link.to, costs[point] + distance + doorApproach * 2, node, link)
+				offer(link.to, node.cost + distance + doorApproach * 2, node, link)
 			end
 		end
-		local relative = (point - self.origin) / step
-		local grid = self.origin + Vector3.new(math.round(relative.X), 0, math.round(relative.Z)) * step
+		local relative = (point - origin) / step
+		local grid = origin + Vector3.new(math.round(relative.X), 0, math.round(relative.Z)) * step
+		-- Near a wall, the diagonal to a rounded neighbor can clip the wall.
+		-- Let the rig step straight out first, then join the regular grid.
+		if not node.parent and (grid - point).Magnitude > .1 then
+			for _, direction in ipairs(directions) do
+				local exit = point + direction * step
+				if self:canWalk(area, point, exit) then offer(exit, step, node) end
+			end
+		end
 		for _, direction in ipairs(directions) do
 			local neighbor = grid + direction * step
-			if not visited[neighbor] and self:canWalk(area, point, neighbor) then
-				offer(neighbor, costs[point] + (point - neighbor).Magnitude, node)
+			local cost = node.cost + (point - neighbor).Magnitude
+			if not visited[neighbor] and (not costs[neighbor] or cost < costs[neighbor])
+				and self:canWalk(area, point, neighbor) then
+				offer(neighbor, cost, node)
 			end
 		end
 	end
@@ -564,7 +667,7 @@ function Navigation:follow(area, route, stopShort)
 				and self:canWalk(area, from, route[index + 1].point) do
 				index += 1
 			end
-			if not self:move(route[index].point, false, if index == #route then stopShort else nil, nil, nil, true) then return false end
+			if not self:move(route[index].point, false, if index == #route then stopShort else .1, nil, nil, true) then return false end
 		end
 		index += 1
 	end
@@ -835,6 +938,28 @@ function Navigation:walkToWorkSpot(home)
 	return self:walk(floors, alternatives)
 end
 
+function Navigation:shelfAlternatives(shelf, floors, spaceFree, staff)
+	local board = shelf:FindFirstChild("Shelf1")
+	if not board then return {} end
+	local alternatives = {}
+	local side = math.clamp(board.Size.Z / 2 - 0.75, 0, 2)
+	local offsets = {0, side, -side}
+	-- Staff sharing a narrow aisle can work from the far end of a wide shelf.
+	if staff and board.Size.Z / 2 > side + .5 then
+		table.insert(offsets, board.Size.Z / 2)
+		table.insert(offsets, -board.Size.Z / 2)
+	end
+	for _, offset in ipairs(offsets) do
+		local front = flat(board.Position + board.CFrame.LookVector * offset
+			+ board.CFrame.RightVector * (board.Size.X / 2 + 1), self.y)
+		for _, distance in ipairs(if staff then {0, .5, 1, 1.5, 2} else {0, 1, 2}) do
+			local spot = front + board.CFrame.RightVector * distance
+			if (not spaceFree or spaceFree(spot)) and self:canWalk(floors, front, spot) then table.insert(alternatives, spot) end
+		end
+	end
+	return alternatives
+end
+
 function Navigation:approachShelfFront(shelf, clearance, spaceFree, reserve)
 	local target, frame = self:shelfFront(shelf, clearance)
 	if not target then return false end
@@ -848,18 +973,7 @@ function Navigation:approachShelfFront(shelf, clearance, spaceFree, reserve)
 	end
 	if (spaceFree and not spaceFree(target)) or not approach({target}) then
 		if not self.active() or not shelf:IsDescendantOf(self.plot) then return false end
-		local board = shelf:FindFirstChild("Shelf1")
-		if not board then return false end
-		local alternatives = {}
-		local side = math.clamp(board.Size.Z / 2 - 0.75, 0, 2)
-		for _, offset in ipairs({0, side, -side}) do
-			local front = flat(board.Position + board.CFrame.LookVector * offset
-				+ board.CFrame.RightVector * (board.Size.X / 2 + 1), self.y)
-			for _, distance in ipairs({0, 1, 2}) do
-				local spot = front + board.CFrame.RightVector * distance
-				if (not spaceFree or spaceFree(spot)) and self:canWalk(floors, front, spot) then table.insert(alternatives, spot) end
-			end
-		end
+		local alternatives = self:shelfAlternatives(shelf, floors, spaceFree, reserve ~= nil)
 		if #alternatives == 0 or not approach(alternatives) then return false end
 	end
 	if not shelf:IsDescendantOf(self.plot) then return false end
@@ -983,27 +1097,28 @@ function Navigation.bindWalk(humanoid, staffNav)
 	return animator, walkTrack
 end
 
+function Navigation:orderedPathEnds(from)
+	local ends = table.clone(self.pathEnds)
+	table.sort(ends, function(a, b) return (a - from).Magnitude < (b - from).Magnitude end)
+	return ends
+end
+
 function Navigation:spawn(isTutorial, staffFolder)
-	local start = self.outside
-	local surfaces = self.streets
-	if staffFolder then
-		local road = self.plot.Parent:FindFirstChild("MainRoad")
-		if not road then return false end
-		local sign = self.plot:GetAttribute("PlotXSign")
-		start = Vector3.new(road.Position.X + sign * road.Size.X / 4, self.y, self.outside.Z)
-		surfaces = {road}
-	end
-	local candidates = {}
-	-- Stay on this shop's side of the road, with room around deliveries.
-	for _, offset in ipairs({0, 4, -4, 8, -8, 12, -12, 16, -16, 20, -20}) do
-		local point = start + Vector3.zAxis * offset
-		if math.abs(point.Z - self.frontCenterZ) <= self.frontHalfDepth - self.bodyWidth / 2
-			and contains(surfaces, point) and self:clear(point, point) then
-			table.insert(candidates, point)
+	local spawnPoint
+	for _, endpoint in ipairs(self:orderedPathEnds(self.outside)) do
+		local candidates = {}
+		for _, offset in ipairs({0, 2.5, -2.5, 5, -5}) do
+			local point = endpoint + Vector3.zAxis * offset
+			if contains(self.streets, point) and self:clear(point, point) then
+				table.insert(candidates, point)
+			end
+		end
+		if #candidates > 0 then
+			spawnPoint = if isTutorial then candidates[1] else candidates[math.random(#candidates)]
+			break
 		end
 	end
-	if #candidates == 0 then return false end
-	local spawnPoint = if isTutorial then candidates[1] else candidates[math.random(#candidates)]
+	if not spawnPoint then return false end
 	self.groundParts = table.clone(self.streets)
 	for _, floor in ipairs(self:floors()) do table.insert(self.groundParts, floor) end
 	-- Recalculate the minimum R15 hip height after scaling the friend rig.
@@ -1017,7 +1132,7 @@ function Navigation:spawn(isTutorial, staffFolder)
 	end
 	self.humanoid.HipHeight = height - halfRoot
 	self.standingHeight = height
-	if not self:placeOnGround(spawnPoint, self.inside - self.outside) then return false end
+	if not self:placeOnGround(spawnPoint, Vector3.xAxis * -self.plot:GetAttribute("PlotXSign")) then return false end
 	self.character.Parent = staffFolder or Workspace
 	self.root:SetNetworkOwner(nil)
 	task.spawn(function()
@@ -1120,8 +1235,7 @@ end
 
 function Navigation:atExit()
 	local point = self:position()
-	-- Staff need to stay beside their own plot for deliveries. A departing
-	-- customer who is already on the street has completed the trip.
+	-- Delivery trips need the curb beside the staff member's own plot.
 	return contains(self.streets, point) and not contains(self:floors(), point)
 		and (not self.staffRegions or math.abs(point.Z - self.frontCenterZ) <= self.frontHalfDepth + 0.5)
 end
@@ -1133,6 +1247,33 @@ function Navigation:leave()
 	self:stepAway(floors)
 	self:useEntrance(false)
 	return self:atExit()
+end
+
+-- Work trips still use leave() to reach the curb. Only final departures walk to the boundary.
+function Navigation:depart()
+	if not self:onStreet() then
+		self:leave()
+		if not self:onStreet() then return false end
+	end
+	local point = self:position()
+	if not self:clear(point, point) then
+		self:stepAway(self.streets)
+		if not self.active() then return false end
+	end
+	-- Search both street ends together. A blocked center point should not
+	-- strand customers when the same road still has clear spawn lanes.
+	local goals = {}
+	for _, endpoint in ipairs(self:orderedPathEnds(self:position())) do
+		for _, offset in ipairs({0, 2.5, -2.5, 5, -5}) do
+			local point = endpoint + Vector3.zAxis * offset
+			if contains(self.streets, point) and self:clear(point, point) then
+				table.insert(goals, point)
+				break
+			end
+		end
+	end
+	if #goals == 0 or not self.active() then return false end
+	return self:walk(self.streets, goals, .5)
 end
 
 return Navigation

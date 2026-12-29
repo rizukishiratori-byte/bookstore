@@ -29,6 +29,28 @@ message.ZIndex = 2
 message.Visible = false
 message.Parent = gui
 
+-- Keep delivery obstructions independent of timed notices.
+local warningGui = Instance.new("ScreenGui")
+warningGui.Name = "DeliverySpaceGui"
+warningGui.ResetOnSpawn = false
+warningGui.DisplayOrder = 79 -- Just behind the computer screen (80).
+warningGui.Parent = gui.Parent
+local spaceWarning = message:Clone()
+spaceWarning.Name = "DeliverySpaceWarning"
+spaceWarning.Position = message.Position + UDim2.fromOffset(0, 56)
+spaceWarning.TextScaled = true
+local sizeLimit = Instance.new("UITextSizeConstraint")
+sizeLimit.MaxTextSize = 32
+sizeLimit.Parent = spaceWarning
+spaceWarning.Parent = warningGui
+local function updateSpaceWarning()
+	local warning = player:GetAttribute("DeliverySpaceWarning")
+	spaceWarning.Text = warning or ""
+	spaceWarning.Visible = warning ~= nil
+end
+player:GetAttributeChangedSignal("DeliverySpaceWarning"):Connect(updateSpaceWarning)
+updateSpaceWarning()
+
 local noticeVersion = 0
 local function showNotice(text, duration)
 	noticeVersion += 1

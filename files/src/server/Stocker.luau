@@ -5,6 +5,7 @@ local CartonCarry = require(script.Parent:WaitForChild("CartonCarry"))
 local Grid = require(script.Parent:WaitForChild("ShelfGrid"))
 local Stocker = {}
 local BookCarry = require(script.Parent:WaitForChild("BookCarry"))
+local TableBooks = require(script.Parent:WaitForChild("TableBooks"))
 Stocker.capacity = 3
 
 local function nextBook(box)
@@ -211,12 +212,8 @@ local function shelve(nav, player, base, holding, currentBook, commit)
 		if not nav:approachShelfFront(shelf, 3.25, spaceFree, reserve) then return end
 		local lastReach
 		while holding() and shelf.Parent == furniture do
-			-- Finish an in-flight placement, then help before touching the next book.
-			if nav.pauseForCustomer then
-				nav.pauseForCustomer()
-				tried[shelf] = nil
-				break
-			end
+			-- Release the shelf claim before starting an escort.
+			if nav.pauseForCustomer then return end
 			if not reserve(nav:position()) then return end
 			local book = currentBook()
 			if not book then return end
@@ -247,6 +244,13 @@ local function shelve(nav, player, base, holding, currentBook, commit)
 	end
 
 	while holding() and currentBook() do
+		-- A request can interrupt the walk as well as the gap between books.
+		-- Keep the carrier alive and retry from the end of the escort.
+		if nav.pauseForCustomer then
+			nav.pauseForCustomer()
+			table.clear(tried)
+			continue
+		end
 		local source = if nav.character:GetAttribute("StaffRole") == "Assistant"
 			then currentBook():GetAttribute("ShelfBookSource") else nil
 		local shelf = nearestShelf(furniture, nav.root.Position, tried, source)
@@ -361,7 +365,7 @@ local function collect(stack, base, book, height)
 		visual:SetAttribute(key, book:GetAttribute(key))
 	end
 	slot.Parent = book.Parent
-	table.insert(stack, {book = book, visual = visual, slot = slot})
+	table.insert(stack, {book = book, visual = visual, slot = slot, origin = book.Parent})
 	book.Parent = nil
 	local weld = attach(visual, base, base.CFrame:ToObjectSpace(book.CFrame))
 	visual.Parent = base.Parent
@@ -372,7 +376,7 @@ end
 
 -- A table may be against a locked edge with chairs on its remaining sides.
 -- Search the walkable aisle for a position within reach of an actual book.
-local function approachReturns(nav, model, books)
+local function approachReturns(nav, model, books, alignToStart)
 	if #books == 0 then return end
 	if books[1]:GetAttribute("IsPlacedShelfBook") then
 		if not nav:approachShelfFront(model) then return end
@@ -407,25 +411,33 @@ local function approachReturns(nav, model, books)
 	end
 	local access = {
 		center = Vector3.new(top.Position.X, nav.y, top.Position.Z),
+		alignToStart = alignToStart,
 		canReachFrom = canReachFrom,
 	}
+	if canReachFrom(nav:position(), true) then return reachable end
 	if nav:walk(nav:floors(), {}, 0.2, access) then return reachable end
 end
 
-local function collectReturns(nav, player, capacity, beforeShelving, cleaning)
+-- Claim before pathfinding, since route searches and pickup animations yield.
+local returnWorkers = setmetatable({}, {__mode = "k"})
+local function collectReturns(nav, player, capacity, cleaning, reposition)
 	capacity = capacity or Stocker.capacity
 	local active = nav.active
 	local furniture = nav.plot:FindFirstChild("PlacedFurniture")
 	if not furniture then return false end
 	local tables = {}
 	for _, model in ipairs(furniture:GetChildren()) do
-		if model:IsA("Model") and (model:FindFirstChild("ReturnedBook") or (cleaning and model:FindFirstChild("DamagedShelfBook")))
+		if not returnWorkers[model] and model:IsA("Model") and (model:FindFirstChild("ReturnedBook") or (cleaning and model:FindFirstChild("DamagedShelfBook")))
 			and #availableReturns(model, cleaning) > 0 then
 			table.insert(tables, model)
 		end
 	end
-	if #tables == 0 or (not cleaning and not Stocker.hasSpace(nav)) then return false end
-	if not nav.inShop and not nav:useEntrance(true) then return false end
+	if #tables == 0 then return false end
+	local origin = nav.root.Position
+	table.sort(tables, function(a, b)
+		return (a:GetPivot().Position - origin).Magnitude < (b:GetPivot().Position - origin).Magnitude
+	end)
+	if not nav.inShop and not nav:useEntrance(true) then return false, "Trying to enter store" end
 	local chest = nav.character:FindFirstChild("UpperTorso") or nav.character:FindFirstChild("Torso")
 	if not chest or not active() then return false end
 	-- The hand targets sit 0.24 studs above the base. Rest the stack above the palms.
@@ -438,31 +450,51 @@ local function collectReturns(nav, player, capacity, beforeShelving, cleaning)
 	base.Transparency = 1
 	local carryGrip = attach(base, chest, CFrame.new(0, -0.6, -chest.Size.Z / 2 - 0.9))
 	base.Parent = carrier
-	carrier.Parent = nav.character
+	if not cleaning and not nav.character:GetAttribute("ReturnStatus") then
+		nav.character:SetAttribute("ReturnStatus", "Finding table")
+	end
 	local cleanupPose
 	local function holding()
 		return active() and carrier.Parent == nav.character and #stack > 0
-			and stack[#stack].slot:IsDescendantOf(furniture) and furniture.Parent == nav.plot
+			and furniture.Parent == nav.plot
+			and (not cleaning or stack[#stack].slot:IsDescendantOf(furniture))
+	end
+	local claimed
+	local function releaseTable()
+		if claimed then
+			returnWorkers[claimed] = nil
+			claimed = nil
+		end
 	end
 	local function run()
 		for _, model in ipairs(tables) do
+			releaseTable()
 			if not active() or #stack >= capacity then break end
-			if model.Parent ~= furniture then continue end
-			local reachable = approachReturns(nav, model, availableReturns(model, cleaning))
+			if model.Parent ~= furniture or returnWorkers[model] then continue end
+			claimed = model
+			returnWorkers[model] = true
+			local reachable = approachReturns(nav, model, availableReturns(model, cleaning), nav.alignReturnRoute)
 			if not reachable or not active() then continue end
 			for _, book in ipairs(availableReturns(model, cleaning)) do
 				if nav.pauseForCustomer then
+					releaseTable()
 					nav.pauseForCustomer()
 					break
 				end
 				if not active() or #stack >= capacity then break end
 				if model.Parent ~= furniture or not reachable(book, nav.root.Position, 6) then continue end
 				nav:face(book.Position)
-				if not cleanupPose then cleanupPose = BookCarry.cartonPose(nav.character, base) end
+				if not cleanupPose then
+					carrier.Parent = nav.character
+					cleanupPose = BookCarry.cartonPose(nav.character, base)
+				end
 				collect(stack, base, book, height)
 				height += book.Size.Z
 			end
+			-- Deliver this table's stack promptly instead of touring every table.
+			if #stack > 0 and nav.character:GetAttribute("StaffRole") == "Assistant" then break end
 		end
+		releaseTable()
 		if not holding() then return false end
 		if cleaning then
 			local bin, target = walkToBin(nav, holding)
@@ -479,23 +511,78 @@ local function collectReturns(nav, player, capacity, beforeShelving, cleaning)
 			queueSave(player, nav.plot)
 			return true
 		end
-		local collected = #stack
-		if beforeShelving then beforeShelving(2) end
-		shelve(nav, player, base, holding, function()
+		local function currentBook()
 			return stack[#stack].visual
-		end, function()
+		end
+		local function commit()
 			local item = table.remove(stack)
 			item.slot:Destroy()
 			item.book:Destroy()
-		end)
-		-- Unplaced books go back to the table. Let the worker try another task.
-		return #stack < collected
+		end
+		-- Keep the live carrier, hand pose and table reservations across
+		-- partial batches, full shelves, route failures and customer escorts.
+		local failures = 0
+		local nextPositionCheck = 0
+		while holding() do
+			if nav.pauseForCustomer then
+				nav.pauseForCustomer()
+				nextPositionCheck = 0
+				continue
+			end
+			local before = #stack
+			local space = Stocker.hasSpace(nav)
+			if space then
+				nav.character:SetAttribute("ReturnStatus", nil)
+				shelve(nav, player, base, holding, currentBook, commit)
+				if not holding() then break end
+				if #stack < before then failures = 0 end
+			end
+			local blocked = space and Stocker.hasSpace(nav)
+			failures = if blocked then failures + 1 else 0
+			if reposition and (failures >= 3 or (not blocked and os.clock() >= nextPositionCheck)) then
+				reposition(nav, blocked)
+				nextPositionCheck = os.clock() + 6
+				failures = 0
+				if not holding() then break end
+				if nav.pauseForCustomer then continue end
+			end
+			nav.waitingForShelf = true
+			nav.character:SetAttribute("ReturnStatus", if blocked then "Finding shelf access" else "Waiting for shelf space")
+			local retryAt = os.clock() + (if blocked then 2 + failures else 1) + math.random() * .3
+			repeat task.wait(.15) until nav.pauseForCustomer or not holding() or os.clock() >= retryAt
+			nav.waitingForShelf = nil
+		end
+		return #stack == 0
 	end
 	local ok, result = pcall(run)
+	nav.waitingForShelf = nil
+	releaseTable()
 	for _, item in ipairs(stack) do
 		if item.slot.Parent then
 			item.book.CFrame = item.slot.CFrame
 			item.book.Parent = item.slot.Parent
+		elseif not cleaning and furniture.Parent == nav.plot
+			and tonumber(nav.plot:GetAttribute("OwnerUserId")) == player.UserId then
+			-- If a reservation was removed during the shift, restore the
+			-- original copy to a free layer instead of discarding it.
+			local model = item.origin
+			if model.Parent ~= furniture then
+				for _, candidate in ipairs(furniture:GetChildren()) do
+					if candidate:FindFirstChild("TableTop") or candidate:FindFirstChild("CounterTop") then
+						model = candidate
+						break
+					end
+				end
+			end
+			local top = model:FindFirstChild("TableTop") or model:FindFirstChild("CounterTop")
+			if top and model.Parent == furniture then
+				TableBooks.place(model, item.book, item.book:GetAttribute("ShelfBookSource"),
+					TableBooks.stackFrame(top, Vector3.xAxis), 0)
+				queueSave(player, nav.plot)
+			else
+				item.book.Parent = furniture
+				warn("No return table remains for", item.book:GetAttribute("ShelfBookSource"))
+			end
 		else
 			item.book:Destroy()
 		end
@@ -504,15 +591,23 @@ local function collectReturns(nav, player, capacity, beforeShelving, cleaning)
 	if cleanupPose then cleanupPose() end
 	carrier:Destroy()
 	if not ok then warn("Stocker return failed", result) end
+	if not cleaning and (not ok or not result) then
+		for _, model in ipairs(tables) do
+			if model.Parent == furniture and not returnWorkers[model] and #availableReturns(model, false) > 0 then
+				if #stack > 0 then return false, "Cannot reach shelf" end
+				return false, "Cannot reach table"
+			end
+		end
+	end
 	return ok and result
 end
 
-function Stocker.returnBooks(nav, player, capacity, beforeShelving)
-	return collectReturns(nav, player, capacity, beforeShelving, false)
+function Stocker.returnBooks(nav, player, capacity, reposition)
+	return collectReturns(nav, player, capacity, false, reposition)
 end
 
 function Stocker.cleanDamaged(nav, player)
-	return collectReturns(nav, player, Stocker.capacity, nil, true)
+	return collectReturns(nav, player, Stocker.capacity, true)
 end
 
 return Stocker

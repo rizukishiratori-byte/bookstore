@@ -91,7 +91,7 @@ local extraPurchaseChance = 25
 local assistantPatience = 6
 local tutorialInterval = 12
 local emptyShopDelay = 12
-local customerExitTimeout = 30
+local customerExitTimeout = 50
 local sessions = {}
 local reservations = {}
 local CheckoutLine = require(script.Parent:WaitForChild("CheckoutLine"))
@@ -809,13 +809,13 @@ local function releaseSeat(visit)
 	end
 end
 
-local function holdBook(visit, item)
+local function holdBook(visit, item, handedTool)
 	local character = visit.character
 	if visit.carried then
 		BookCarry.detach(visit.carried, character)
 		visit.carried:Destroy()
 	end
-	local tool = BookCarry.makeTool(item.book, "CustomerBook")
+	local tool = handedTool or BookCarry.makeTool(item.book, "CustomerBook")
 	visit.carried = tool
 	tool.BookVisual.Transparency = item.transparency
 	tool.BookVisual:SetAttribute("CustomerHoldingBook", nil)
@@ -1065,7 +1065,7 @@ local function stockedShelves(visit, furniture)
 			end
 		end
 	end
-	if #shelves == 0 then
+	if #shelves == 0 and #visit.items == 0 then
 		if hasStock and not visit.tutorial then
 			addCustomerBubble(visit.character, "CustomerNoBooksBubble", {"I'll browse again another time."})
 		else
@@ -1229,6 +1229,19 @@ local function askAtCounter(visit, nav, furniture, source, title, failedGuide)
 	return if #visit.items > 0 then "given" else "soldOut"
 end
 
+local function takeShelfCopy(visit, shelf, book)
+	local item = {
+		book = book, shelf = shelf, prices = bookPrices[book:GetAttribute("ShelfBookSource")],
+		transparency = book.Transparency, canQuery = book.CanQuery, acquired = true,
+		shelfLocalCFrame = shelf:GetPivot():ToObjectSpace(book.CFrame),
+	}
+	reservations[book] = visit
+	book:SetAttribute("CustomerHoldingBook", true)
+	book.Parent = nil
+	book.CanQuery = false
+	return item
+end
+
 local function askAssistant(visit, nav, furniture)
 	if not visit.hasConcern then return end
 	local guide = Assistant.nearest(nav)
@@ -1260,11 +1273,31 @@ local function askAssistant(visit, nav, furniture)
 			for _, book in ipairs(shelf:GetChildren()) do
 				if available(book) and book:GetAttribute("ShelfBookSource") == source then
 					visit.requestedBook = book
+					book:SetAttribute("ReplacementReserved", true)
 					reservations[book] = visit
 					return book
 				end
 			end
 		end
+	end
+	local function handoff(worker, book, shelf)
+		local item
+		local tool = BookCarry.handoff(worker, nav, book, function()
+			if visit.released or reservations[book] ~= visit or book.Parent ~= shelf
+				or shelf.Parent ~= furniture or book:GetAttribute("Damaged") then return false end
+			-- From this point normal checkout and interrupted-visit cleanup own the copy.
+			book:SetAttribute("ReplacementReserved", nil)
+			item = takeShelfCopy(visit, shelf, book)
+			table.insert(visit.items, item)
+			visit.requestedBook = nil
+			return true
+		end)
+		if item and nav.active() and not visit.released then
+			holdBook(visit, item, tool)
+		else
+			tool:Destroy()
+		end
+		return item ~= nil
 	end
 	local waited = false
 	local failedGuide
@@ -1276,7 +1309,7 @@ local function askAssistant(visit, nav, furniture)
 			if guide == "given" or guide == "soldOut" then return guide end
 		end
 		visit.assistant = guide
-		local result = Assistant.guide(nav, guide, title, findBook, addCustomerBubble)
+		local result = Assistant.guide(nav, guide, title, findBook, addCustomerBubble, handoff)
 		if result then return result end
 		releaseRequest(visit)
 		failedGuide, guide = guide, nil
@@ -1309,21 +1342,14 @@ local function recommendBook(visit, nav, shelves)
 	end
 end
 
-local function takeShelfCopy(visit, shelf, book)
-	local item = {
-		book = book, shelf = shelf, prices = bookPrices[book:GetAttribute("ShelfBookSource")],
-		transparency = book.Transparency, canQuery = book.CanQuery, acquired = true,
-		shelfLocalCFrame = shelf:GetPivot():ToObjectSpace(book.CFrame),
-	}
-	reservations[book] = visit
-	book:SetAttribute("CustomerHoldingBook", true)
-	book.Parent = nil
-	book.CanQuery = false
-	return item
-end
-
 local function collectBooks(visit, nav, furniture, shelves, count, requested, guided, browsed)
+	if #visit.items >= count then return end
 	local rentedTitles = if visit.isRenter then {} else nil
+	if rentedTitles then
+		for _, item in ipairs(visit.items) do
+			rentedTitles[bookNames[item.book:GetAttribute("ShelfBookSource")]] = true
+		end
+	end
 	local function selectable(book)
 		if not available(book, true) or not wantsBook(visit, book) then return false end
 		local source = book:GetAttribute("ShelfBookSource")
@@ -1333,7 +1359,7 @@ local function collectBooks(visit, nav, furniture, shelves, count, requested, gu
 		local preferred = requested and table.find(shelves, requested.Parent)
 		if not preferred and browsed then preferred = table.find(shelves, browsed) end
 		local shelf = table.remove(shelves, preferred or math.random(#shelves))
-		local alreadyHere = shelf == browsed or (guided and requested and requested.Parent == shelf)
+		local alreadyHere = shelf == browsed or (guided == true and requested and requested.Parent == shelf)
 		browsed = nil
 		if rentedTitles and #visit.items > 0 then
 			local hasNewTitle = false
@@ -1653,7 +1679,7 @@ local function shop(visit, nav)
 	if not nav.active() then return end
 	local guided = askAssistant(visit, nav, furniture)
 	if guided ~= nil then browsed = nil end
-	local requested = visit.requestedBook
+	local requested = if guided == "handed" and visit.items[1] then visit.items[1].book else visit.requestedBook
 	releaseRequest(visit)
 	if guided == "soldOut" or not nav.active() then return end
 	local shelves = if guided == "given" then {} else stockedShelves(visit, furniture)
@@ -1799,14 +1825,13 @@ local function runVisit(visit, session, plot)
 	exitDeadline = os.clock() + customerExitTimeout
 	local warnedExitFailure = false
 	while active() do
-		-- The navigation module only reports success after reaching a street.
-		local moved, result = pcall(nav.leave, nav)
+		local moved, result = pcall(nav.depart, nav)
 		if moved and result then
 			humanoid:Move(Vector3.zero)
 			return
 		elseif not warnedExitFailure then
 			warnedExitFailure = true
-			warn("Customer exit failed for " .. player.Name .. ":", if moved then "No route to the street." else result)
+			warn("Customer exit failed for " .. player.Name .. ":", if moved then "No route to the cobblestone path end." else result)
 		end
 		if not active() then break end
 		task.wait(math.min(retryDelay, math.max(0, exitDeadline - os.clock())))

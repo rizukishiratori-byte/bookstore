@@ -1307,8 +1307,8 @@ function BuildMode.init(context)
 	placementInstruction.AnchorPoint = Vector2.new(0.5, 0)
 	placementInstruction.Position = UDim2.new(0.5, 0, 0, 14)
 	placementInstruction.Size = UDim2.fromOffset(300, 44)
-	placementInstruction.BackgroundColor3 = Color3.fromRGB(240, 113, 170)
-	placementInstruction.BackgroundTransparency = 0.05
+	placementInstruction.BackgroundColor3 = Color3.new(0, 0, 0)
+	placementInstruction.BackgroundTransparency = 0.35
 	placementInstruction.BorderSizePixel = 0
 	placementInstruction.Font = Enum.Font.GothamBold
 	placementInstruction.Text = ""
@@ -3943,7 +3943,7 @@ function BuildMode.init(context)
 		local notices = screenGui.Parent:FindFirstChild("BookPickupNoticeGUI")
 		local warning = notices and notices:FindFirstChild("ShowWarning")
 		if warning then
-			warning:Fire(message)
+			warning:Fire(message, true)
 		else
 			-- Keep the reason visible even while the inventory UI is loading.
 			showPlacementFeedback(message)

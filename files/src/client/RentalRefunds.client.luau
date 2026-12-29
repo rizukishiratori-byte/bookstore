@@ -34,6 +34,10 @@ card.Size = UDim2.fromOffset(400, 312)
 card.BackgroundColor3 = Color3.fromRGB(255, 250, 233)
 card.Parent = gui
 Instance.new("UICorner", card).CornerRadius = UDim.new(0, 16)
+local border = Instance.new("UIStroke")
+border.Color = Color3.fromRGB(240, 113, 170)
+border.Thickness = 3
+border.Parent = card
 local scale = Instance.new("UIScale", card)
 local function resize()
 	scale.Scale = math.min(1, shade.AbsoluteSize.X / 428, shade.AbsoluteSize.Y / 336)

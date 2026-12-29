@@ -231,18 +231,22 @@ local plotOuterWidth = 66
 local plotOuterDepth = 68
 local outerWallBuildGridWidth = 2
 local plotWidth = plotOuterWidth - outerWallBuildGridWidth
-local plotRoadExtension = 3
 local plotDepth = plotOuterDepth - outerWallBuildGridWidth * 2
-local roadWidth = 15
-local mainRoadWidth = 30
-local centralGapWidth = mainRoadWidth - plotRoadExtension * 2
+local roadWidth = 30 -- Width of each cobblestone StreetRoad
+local laneWidth = 26
+local sidewalkWidth = 8
+local centralGapWidth = laneWidth + sidewalkWidth * 2
 local rowSpacing = plotDepth + roadWidth
-local plotX = mainRoadWidth / 2 + plotWidth / 2 - plotRoadExtension
+local plotX = (centralGapWidth + plotWidth) / 2
 -- The last buildable row extends beyond the original plot on both road sides.
 local boundaryX = plotX + plotWidth / 2 + outerWallBuildGridWidth
-local plotZs = {-rowSpacing, 0, rowSpacing}
+local plotCount = 6
+local plotZs = {}
+for row = 1, plotCount do
+	plotZs[row] = (row - (plotCount + 1) / 2) * rowSpacing
+end
 map:SetAttribute("LandOrigin", origin)
-map:SetAttribute("Plot1Center", origin + Vector3.new(-plotX, 0, plotZs[3]))
+map:SetAttribute("Plot1Center", origin + Vector3.new(-plotX, 0, plotZs[plotCount]))
 map:SetAttribute("PlotWidth", plotWidth)
 map:SetAttribute("PlotBoundaryX", boundaryX)
 local plotColor = Color3.fromRGB(190, 185, 170)
@@ -254,10 +258,7 @@ local sidewalkColor = Color3.fromRGB(158, 137, 130)
 local edgeLineColor = Color3.fromRGB(190, 145, 25)
 local roadTopOffset = -0.2
 local roadThickness = 0.3
--- Preserve the original 3-stud sidewalks while widening the central lane.
-local laneWidth = centralGapWidth - 6
 local edgeLineWidth = 0.5
-local sidewalkWidth = (centralGapWidth - laneWidth) / 2
 local sidewalkHeight = 0.2
 local lowWallHeight = 6.5
 -- Match the one-cell (2-stud) footprint used by the plot perimeter grid.
@@ -449,12 +450,18 @@ local function addSpaceClaimSign(spaceModel, spaceNumber, signAnchor, plotModel)
 		templates.Name = "Land1WallTemplates"
 		templates.Parent = ServerStorage
 	end
-	if templates:GetAttribute("TemplateVersion") ~= 2
+	if templates:GetAttribute("TemplateVersion") ~= 3
+		or templates:GetAttribute("PlotCount") ~= plotCount
+		or templates:GetAttribute("CentralGapWidth") ~= centralGapWidth
+		or templates:GetAttribute("RowSpacing") ~= rowSpacing
 		or templates:GetAttribute("InnerWallThickness") ~= innerWallThickness
 		or templates:GetAttribute("PlotWidth") ~= plotWidth
 		or templates:GetAttribute("PlotDepth") ~= plotDepth then
 		templates:ClearAllChildren()
-		templates:SetAttribute("TemplateVersion", 2)
+		templates:SetAttribute("TemplateVersion", 3)
+		templates:SetAttribute("PlotCount", plotCount)
+		templates:SetAttribute("CentralGapWidth", centralGapWidth)
+		templates:SetAttribute("RowSpacing", rowSpacing)
 		templates:SetAttribute("InnerWallThickness", innerWallThickness)
 		templates:SetAttribute("PlotWidth", plotWidth)
 		templates:SetAttribute("PlotDepth", plotDepth)
@@ -899,7 +906,6 @@ end
 end
 
 -- Three plots on each side of the central road.
-local mailboxNumber = 0
 
 local function makePlotFloatingLabel(number, x, z)
 	local anchor = makePart({
@@ -952,11 +958,68 @@ local function makePlotFloatingLabel(number, x, z)
 	label.Parent = billboard
 end
 
+local function makeVacantOne(center)
+	local lot = Instance.new("Model")
+	lot.Name = "Land1Vacant1"
+	local side = plotDepth / 2
+	local pathWidth = boundaryX - centralGapWidth / 2 - 2 * side
+	makePart({
+		Name = "GardenPath",
+		Size = Vector3.new(pathWidth, 1, plotDepth),
+		Position = center,
+		Color = Color3.fromRGB(165, 150, 129),
+		Material = Enum.Material.Pebble,
+	}, lot)
+	-- Vacant 1 is on the positive X side. Number inward from the road
+	-- on the negative Z end, matching the adjacent shop grid convention.
+	for index = 1, 4 do
+		local square = Instance.new("Model")
+		square.Name = "Square" .. index
+		square:SetAttribute("SquareNumber", index)
+		square.Parent = lot
+		local x = if index % 2 == 1 then -1 else 1
+		local z = if index <= 2 then -1 else 1
+		local floor = makePart({
+			Name = "SquareFloor",
+			Size = Vector3.new(side, 1, side),
+			Position = center + Vector3.new(x * (side + pathWidth) / 2, 0, z * side / 2),
+			Color = if x == z then Color3.fromRGB(140, 166, 113) else Color3.fromRGB(128, 155, 102),
+			Material = Enum.Material.Grass,
+		}, square)
+		if index == 1 then
+			require(script.Parent:WaitForChild("CedarMachiya"))(floor)
+		elseif index == 2 then
+			require(script.Parent:WaitForChild("JapaneseHouse"))(floor)
+		elseif index == 3 then
+			require(script.Parent:WaitForChild("JapaneseTownhouse"))(floor)
+		elseif index == 4 then
+			require(script.Parent:WaitForChild("NorenHouse"))(floor)
+		end
+	end
+	lot.Parent = map
+end
+
 local plotsBySide = {[-1] = {}, [1] = {}}
 for zIndex, z in ipairs(plotZs) do
+	-- Facing away from spawn, odd shops are on the left and even shops on the right.
+	local plotNumber = #plotZs - zIndex + 1
+	local shopSide = if plotNumber % 2 == 1 then -1 else 1
 	for _, xSign in ipairs({1, -1}) do
-		-- Number from the spawn end, with the first plot on the player's left.
-		local plotNumber = (3 - zIndex) * 2 + (xSign == -1 and 1 or 2)
+		if xSign ~= shopSide then
+			local center = origin + Vector3.new(xSign * (boundaryX + centralGapWidth / 2) / 2, -0.5, z)
+			if plotNumber == 1 then
+				makeVacantOne(center)
+				continue
+			end
+			makePart({
+				Name = "Land1Vacant" .. plotNumber,
+				Size = Vector3.new(boundaryX - centralGapWidth / 2, 1, plotDepth),
+				Position = center,
+				Color = Color3.fromRGB(140, 166, 113),
+				Material = Enum.Material.Grass,
+			})
+			continue
+		end
 		local plotModel = Instance.new("Model")
 		plotModel.Name = "Land1Plot" .. plotNumber
 		plotModel:SetAttribute("PlotXSign", xSign)
@@ -1106,11 +1169,10 @@ for zIndex, z in ipairs(plotZs) do
 			-- Skip the plot's outer x edge because the tall perimeter wall is there.
 			if sideSign ~= xSign then
 				local doorCenterZ = z - xSign * (plotDepth / 2 - gateWidth / 2 - 4)
-				mailboxNumber += 1
-				local mailbox = makePlotMailbox(xSign, doorCenterZ, mailboxNumber)
+				local mailbox = makePlotMailbox(xSign, doorCenterZ, plotNumber)
 				mailbox:SetAttribute("PlotNumber", plotNumber)
 				mailbox.Parent = plotModel
-				makeStoreStatusSign(plotModel, xSign, doorCenterZ, mailboxNumber)
+				makeStoreStatusSign(plotModel, xSign, doorCenterZ, plotNumber)
 			end
 		end
 		for _, sideSign in ipairs({-1, 1}) do
@@ -1144,7 +1206,7 @@ local function makeRoadEdges(length, centerZ, namePrefix)
 end
 
 -- Asphalt lane with light edge lines and paved sidewalks.
-local roadLength = plotDepth * 3 + roadWidth * 2
+local roadLength = plotDepth * plotCount + roadWidth * (plotCount - 1)
 local tunnelApproachLength = roadWidth
 local mainRoadLength = roadLength + tunnelApproachLength * 2
 local tunnelLength = 20
@@ -1270,6 +1332,7 @@ local makePlotTrashCan = require(script.Parent.PlotTrashCan)
 local streetLightNumber = 0
 for _, xSign in ipairs({-1, 1}) do
 	for _, z in ipairs(plotZs) do
+		if not plotsBySide[xSign][z] then continue end
 		streetLightNumber += 1
 		local rightCornerZ = z + xSign * (plotDepth / 2 - 1.5)
 		makeStreetLight(xSign, rightCornerZ, streetLightNumber)
@@ -1654,7 +1717,8 @@ end
 
 -- Each cross street is split at the central road. Edges meet exactly,
 -- with no overlap between road parts.
-for _, z in ipairs({-rowSpacing / 2, rowSpacing / 2}) do
+for row = 1, plotCount - 1 do
+	local z = (plotZs[row] + plotZs[row + 1]) / 2
 	for _, xSign in ipairs({-1, 1}) do
 		makePart({
 			Name = "StreetRoad",
@@ -1667,4 +1731,4 @@ for _, z in ipairs({-rowSpacing / 2, rowSpacing / 2}) do
 end
 
 map:SetAttribute("Land1Ready", true)
-print("6 plots and intersecting streets generated at spawn.")
+print(plotCount .. " shops and " .. plotCount .. " vacant lots generated along the main road.")

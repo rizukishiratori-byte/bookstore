@@ -210,6 +210,77 @@ function BookCarry.makeTool(displayPart, toolName)
 	return tool
 end
 
+-- Use the actual customer tool throughout the pass. The assistant's left
+-- arm and the weld supporting any table returns remain untouched.
+function BookCarry.handoff(guide, customer, book, pickup)
+	local tweenService = game:GetService("TweenService")
+	local tool = BookCarry.makeTool(book, "CustomerBook")
+	local visual = tool.BookVisual
+	local controls = {}
+	local function reach(nav, target)
+		local arm = nav.character:FindFirstChild("RightUpperArm")
+		local hand = nav.character:FindFirstChild("RightHand")
+		if not arm or not hand then return end
+		local ik = handIK(nav.humanoid, "HandoffIK", arm, hand, target)
+		ik.Priority = 20
+		ik.SmoothTime = .07
+		table.insert(controls, ik)
+		return ik
+	end
+	local function move(frame, seconds)
+		local tween = tweenService:Create(visual, TweenInfo.new(seconds, Enum.EasingStyle.Sine,
+			Enum.EasingDirection.InOut), {CFrame = frame})
+		tween:Play()
+		task.wait(seconds)
+		return guide.active() and customer.active()
+	end
+	local function animate()
+		guide:face(book.Position)
+		customer:face(guide:position())
+		local start = book.CFrame
+		local outward = -start.RightVector
+		local grip = Instance.new("Attachment")
+		grip.Position = Vector3.new(-book.Size.X * .42, 0, 0)
+		grip.Parent = book
+		table.insert(controls, grip)
+		local giving = reach(guide, grip)
+		task.wait(.32)
+		if not guide.active() or not customer.active() or not pickup() then return end
+		visual.CFrame = start
+		visual.Parent = workspace
+		grip.Parent = visual
+		if not move(start + outward * (book.Size.X + .12), .3) then return end
+		-- Shift to the opposite edge so the reader can grasp the free side.
+		tweenService:Create(grip, TweenInfo.new(.32), {
+			Position = Vector3.new(visual.Size.X * .42, -visual.Size.Y * .14, 0),
+		}):Play()
+		local chest = guide.character:FindFirstChild("UpperTorso") or guide.root
+		if not move(chest.CFrame * CFrame.new(.85, .25, -1.15) * CFrame.Angles(0, math.pi, -.12), .32) then return end
+		-- Carry the copy around the torso when the reader is behind the assistant.
+		local towardReader = customer:position() - guide:position()
+		if chest.CFrame.LookVector:Dot(towardReader) < 0 then
+			local side = if chest.CFrame.RightVector:Dot(towardReader) < 0 then -1 else 1
+			if not move(chest.CFrame * CFrame.new(side * 1.45, .4, -.15)
+				* CFrame.Angles(0, side * math.pi / 2, 0), .2) then return end
+		end
+		guide:face(customer:position())
+		local recipient = customer.character:FindFirstChild("UpperTorso") or customer.root
+		local finish = recipient.CFrame * CFrame.new(0, .16, -recipient.Size.Z / 2 - visual.Size.Z / 2 - .7)
+			* CFrame.Angles(math.rad(-14), 0, 0) * CFrame.Angles(0, math.pi, 0)
+		local middle = chest.Position:Lerp(recipient.Position, .5) + Vector3.yAxis * .38
+		if not move(CFrame.new(middle) * finish.Rotation, .38) then return end
+		reach(customer, visual.RightHandHoldPoint)
+		task.wait(.22)
+		if giving then giving.Enabled = false end
+		move(finish, .3)
+	end
+	local ok, err = pcall(animate)
+	for _, instance in ipairs(controls) do instance:Destroy() end
+	visual.Parent = tool
+	if not ok then warn("Book handoff animation failed", err) end
+	return tool
+end
+
 function BookCarry.readingPose(character, tool, chairName)
 	local originals = {}
 	local angles = if chairName == "Sitting Cushion" then {

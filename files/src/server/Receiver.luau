@@ -2,21 +2,20 @@
 local Receiver = {}
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
-local signatures = {}
+local deliveryActions = {}
 local stockByPlayer = setmetatable({}, {__mode = "k"})
 local services
-local maxCartons = 4
 local taskDurationMultiplier = 2
 
 function Receiver.configure(api)
 	services = api
 end
 
-function Receiver.awaitSignature(player, plot, root, sign, price)
-	local job = {plot = plot, root = root, sign = sign, price = price}
-	signatures[player] = job
+function Receiver.awaitDeliveryAction(player, plot, root, perform, price, action)
+	local job = {plot = plot, root = root, perform = perform, price = price, action = action}
+	deliveryActions[player] = job
 	return function()
-		if signatures[player] == job then signatures[player] = nil end
+		if deliveryActions[player] == job then deliveryActions[player] = nil end
 	end
 end
 
@@ -30,20 +29,20 @@ function Receiver.recordSpend(model, cost)
 	model:SetAttribute("ShiftSpent", (model:GetAttribute("ShiftSpent") or 0) + cost)
 end
 
-function Receiver.canSign(player, nav)
-	local job = signatures[player]
+function Receiver.pendingAction(player, nav)
+	local job = deliveryActions[player]
 	return job ~= nil and job.plot == nav.plot and job.root:IsDescendantOf(workspace)
 		and job.price <= spendLimit(nav)
-		and (player:GetAttribute("Yen") or 0) >= job.price
+		and (player:GetAttribute("Yen") or 0) >= job.price and job.action
 end
 
 -- The delivery service drops off the cartons. Stocking is scheduled separately.
-function Receiver.signDelivery(nav, player)
-	local job = signatures[player]
-	if not Receiver.canSign(player, nav) then return end
+function Receiver.handleDelivery(nav, player)
+	local job = deliveryActions[player]
+	if not Receiver.pendingAction(player, nav) then return end
 	if not nav:atExit() and not nav:leave() then return end
 	local function active()
-		return nav.active() and signatures[player] == job and Receiver.canSign(player, nav)
+		return nav.active() and deliveryActions[player] == job and Receiver.pendingAction(player, nav)
 	end
 	if not active() then return end
 	local target = job.root.Position
@@ -57,10 +56,7 @@ function Receiver.signDelivery(nav, player)
 	if (nav.root.Position - target).Magnitude > 8 then nav:walk(nav.streets, goals) end
 	if not active() or (nav.root.Position - target).Magnitude > 10 then return end
 	nav:face(target)
-	task.wait(0.5 * taskDurationMultiplier)
-	if active() and (nav.root.Position - job.root.Position).Magnitude <= 10 then
-		return job.sign(player, nav.character)
-	end
+	return job.perform(player, nav.character, active)
 end
 
 function Receiver.workProgress(character, caption)
@@ -102,6 +98,113 @@ function Receiver.workProgress(character, caption)
 		fill.Size = UDim2.fromScale(fraction, 1)
 		label.Text = string.format("%s  %d%%", caption, math.floor(fraction * 100))
 	end
+end
+
+function Receiver.writeSignature(character, valid, isPlayer)
+	local torso = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not torso or not humanoid then return false end
+	local props = Instance.new("Folder")
+	props.Name = "DeliveryNotepad"
+	-- The torso weld carries the props without adding every ink stroke to the avatar.
+	props.Parent = workspace
+	local controls, rest = {}, {}
+	local progress, update = Receiver.workProgress(character, "Signing delivery")
+	local function piece(name, base, offset, size, color)
+		local part = Instance.new("Part")
+		part.Name = name
+		part.Size = size
+		part.Color = color
+		part.Material = Enum.Material.SmoothPlastic
+		part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
+		part.Massless, part.CastShadow = true, false
+		part.CFrame = base.CFrame * offset
+		local weld = Instance.new("Weld")
+		weld.Part0, weld.Part1, weld.C0 = base, part, offset
+		weld.Parent = part
+		part.Parent = props
+		return part, weld
+	end
+	local function grip(side, base, point)
+		local arm = character:FindFirstChild(side .. "UpperArm")
+		local hand = character:FindFirstChild(side .. "Hand")
+		local target = Instance.new("Attachment")
+		target.Position = point
+		target.Parent = base
+		if arm and hand then
+			local ik = Instance.new("IKControl")
+			ik.Name = side .. "SigningGrip"
+			ik.Type = Enum.IKControlType.Position
+			ik.ChainRoot, ik.EndEffector, ik.Target = arm, hand, target
+			ik.Priority, ik.SmoothTime = 20, .05
+			table.insert(controls, ik)
+			ik.Parent = humanoid
+			return function() end
+		end
+		-- Classic rigs have a single rigid arm per shoulder.
+		local shoulder = torso:FindFirstChild(side .. " Shoulder")
+		if not shoulder then return function() end end
+		rest[shoulder] = shoulder.C0
+		return function()
+			local origin = rest[shoulder].Position
+			local goal = torso.CFrame:PointToObjectSpace(target.WorldPosition)
+			local direction = CFrame.lookAt(origin, goal) * CFrame.Angles(math.pi/2, 0, 0)
+			shoulder.C0 = direction * shoulder.C1.Rotation
+		end
+	end
+	local function write()
+		local ink = Color3.fromRGB(36, 64, 124)
+		local pad = piece("Notepad", torso, CFrame.new(-.18, -.38, -torso.Size.Z/2 - .92)
+			* CFrame.Angles(math.rad(23), 0, 0), Vector3.new(1.24, .07, 1.36), Color3.fromRGB(95, 46, 62))
+		piece("Paper", pad, CFrame.new(0, .05, 0), Vector3.new(1.16, .035, 1.28), Color3.fromRGB(255, 249, 227))
+		piece("Binding", pad, CFrame.new(0, .09, -.56), Vector3.new(1.2, .06, .13), Color3.fromRGB(229, 166, 66))
+		for i = 1, 3 do
+			piece("Rule", pad, CFrame.new(0, .07, -.54 + i*.27), Vector3.new(.98, .01, .012), Color3.fromRGB(152, 171, 191))
+		end
+		local tilt = CFrame.Angles(.32, 0, -.52) * CFrame.new(0, .39, 0)
+		local pen, joint = piece("Pen", pad, CFrame.new(-.44, .08, .2) * tilt, Vector3.new(.075, .78, .075), ink)
+		piece("PenBand", pen, CFrame.new(0, .24, 0), Vector3.new(.085, .07, .085), Color3.fromRGB(250, 188, 70))
+		local left = grip("Left", pad, Vector3.new(-.57, -.15, .17))
+		local right = grip("Right", pen, Vector3.new(.06, -.04, 0))
+		-- Leave player head and accessory positioning to the avatar animator.
+		if not isPlayer then
+			local neck = torso:FindFirstChild("Neck") or character.Head:FindFirstChild("Neck")
+			if neck and neck:IsA("Motor6D") then
+				rest[neck] = neck.C0
+				neck.C0 *= CFrame.Angles(-.27, 0, 0)
+			end
+		end
+		local function stroke(t)
+			local phase = t * math.pi * 10
+			return Vector3.new(-.44 + .88*t + .045*math.sin(phase), .082, .17 + (.16-.09*t)*math.cos(phase))
+		end
+		local start, drawn = os.clock(), 0
+		while valid() do
+			local fraction = math.min(1, (os.clock() - start)/2.5)
+			local t = math.clamp((fraction - .1)/.82, 0, 1)
+			joint.C0 = CFrame.new(stroke(t)) * tilt
+			left()
+			right()
+			while drawn < math.floor(t*40) do
+				local a, b = stroke(drawn/40), stroke((drawn+1)/40)
+				piece("Ink", pad, CFrame.lookAt((a+b)/2, b), Vector3.new(.022, .012, (b-a).Magnitude+.01), ink)
+				drawn += 1
+			end
+			update(fraction)
+			if fraction == 1 then return true end
+			task.wait(1/30)
+		end
+		return false
+	end
+	local ok, completed = pcall(write)
+	for _, control in ipairs(controls) do control:Destroy() end
+	for joint, original in pairs(rest) do
+		if joint.Parent then joint.C0 = original end
+	end
+	progress:Destroy()
+	props:Destroy()
+	if not ok then warn("Delivery signing interrupted", completed) end
+	return ok and completed
 end
 
 local function gesture(nav, valid, orderMinutes, missingBooks)
@@ -243,12 +346,13 @@ local function planOrder(player, seen, counts, nav)
 	local balance = math.min(funds, cap)
 	local candidates, starter = {}, {}
 	local empty = next(counts) == nil
+	local incoming = services.incoming(player)
 	local unlocked, cheapest = false, math.huge
 	for name, product in pairs(services.prices.Products) do
 		local category = services.types[product.Type]
 		if category and player:GetAttribute(category.Attribute) == true then
 			unlocked = true
-			if seen[name] or empty then
+			if not incoming[name] and (seen[name] or empty) then
 				local cost = services.prices.ByName[name].BoxCost
 				cheapest = math.min(cheapest, cost)
 				if cost <= balance then
@@ -274,7 +378,7 @@ local function planOrder(player, seen, counts, nav)
 		return a < b
 	end)
 	local pack = services.prices.PackQuantity
-	local limit = math.min(services.maxTitles, math.floor(maxCartons * services.cartonCapacity / pack))
+	local limit = services.maxTitles(player)
 	local items = {}
 	for _, name in ipairs(candidates) do
 		if #items >= limit then break end
@@ -284,14 +388,16 @@ local function planOrder(player, seen, counts, nav)
 			balance -= cost
 		end
 	end
+	local vehicle, waiting = services.receiverVehicle(player, math.ceil(#items * pack / services.cartonCapacity))
+	if not vehicle then return {}, waiting end
 	return items
 end
 
 local function submitOrder(player, nav, state, active)
 	local items, reason = planOrder(player, state.seen, services.stock(player, true), nav)
 	if #items == 0 then return idle(nav, reason) end
-	local total, cartons = services.quote(player, nav.plot, items)
-	if not total then return idle(nav, "Clear delivery space") end
+	local total, cartons, waiting = services.quote(player, nav.plot, items)
+	if not total then return idle(nav, waiting or "Clear delivery space") end
 	if not active() or stockByPlayer[player] ~= state then return end
 	if total > spendLimit(nav) then return idle(nav, "Over spending limit") end
 	local accepted, message = services.order(player, items, function(cost)
@@ -365,7 +471,7 @@ function Receiver.reorder(nav, player)
 	end
 	local books = 0
 	for _, item in ipairs(planned) do books += item.Quantity end
-	local maxBooks = math.min(services.maxTitles * pack, maxCartons * services.cartonCapacity)
+	local maxBooks = services.maxTitles(player) * pack
 	local orderSize = math.clamp((books - pack) / math.max(1, maxBooks - pack), 0, 1)
 	local minutes = (10 + 5 * orderSize) * taskDurationMultiplier
 	nav.character:SetAttribute("ReceiverStatus", "Going to computer")

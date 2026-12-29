@@ -399,6 +399,14 @@ soundEvent.OnClientEvent:Connect(function(effectName, data)
 		playCleanEffect(data)
 		return
 	end
+	if effectName == "DeliveryDeparting" then
+		if data == "Japanese Bike" then
+			makeSound("BicycleBell", BOOK_PRODUCT_UI_SOUND_IDS.BicycleBell, 0.6, SoundService)
+		else
+			makeSound("DeliveryDoubleHorn", BOOK_PRODUCT_UI_SOUND_IDS.MiniTruckDoubleHorn, 0.5, SoundService)
+		end
+		return
+	end
 	local soundId = SOUND_IDS[effectName]
 	if not soundId then
 		return

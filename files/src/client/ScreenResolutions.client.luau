@@ -163,7 +163,11 @@ updateScale = function()
 	playerGui:SetAttribute("BookProductsThumbnailColumns", 3)
 	for guiObject, uiScale in pairs(scaleByGuiObject) do
 		if guiObject.Parent and uiScale.Parent == guiObject then
-			uiScale.Scale = if scaleTogether and guiObject:IsDescendantOf(computer) then 1 else scale
+			if guiObject.Name == "InventoryBar" then
+				uiScale.Scale = math.min(scale, (viewport.X - 16) / guiObject.Size.X.Offset)
+			else
+				uiScale.Scale = if scaleTogether and guiObject:IsDescendantOf(computer) then 1 else scale
+			end
 		else
 			scaleByGuiObject[guiObject] = nil
 		end

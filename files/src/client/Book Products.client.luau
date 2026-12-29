@@ -259,7 +259,7 @@ local isShowingCartFeedback = false
 local receiverLimitWarning = "Enter a whole yen amount of at least " .. YEN_SYMBOL .. "5,000."
 local function needsWarningSound(message)
 	return message == receiverLimitWarning
-		or message == "Please receive your current delivery before placing another order."
+		or message == "Another purchase is processing. Please try again."
 		or (type(message) == "string" and message:find("Not enough Yen", 1, true) == 1)
 end
 
@@ -676,6 +676,8 @@ local formatYen
 local showCartPage
 local showFullBookDetailsPage
 local cartItems = {}
+local currentPageRenderAction
+local cartOrderPending = false
 local deliveryOrders = {}
 local renderOrdersPage
 local showDeliveryServices
@@ -796,6 +798,7 @@ deliveryHistoryEvent.OnClientEvent:Connect(function(action, history)
 	end
 	if (action == "History" or action == "Reset") and type(history) == "table" then
 		deliveryOrders = history
+		if currentPageName == "Delivery Services" and not cartOrderPending then currentPageRenderAction() end
 		if currentPageName == "Orders" then
 			renderOrdersPage()
 		end
@@ -814,7 +817,6 @@ deliveryHistoryEvent.OnClientEvent:Connect(function(action, history)
 end)
 deliveryHistoryEvent:FireServer()
 local cartReturnPageName = "Categories"
-local currentPageRenderAction
 local function showBookOrderPage(item, category, parentProduct)
 	if showFullBookDetailsPage then
 		showFullBookDetailsPage(item, category, parentProduct)
@@ -1501,6 +1503,16 @@ local function rememberLatestCatalogPage()
 	end
 end
 
+local statusColors = {
+	Preparing = Color3.fromRGB(190, 35, 45),
+	Queued = Color3.fromRGB(155, 89, 20),
+	["In Transit"] = Color3.fromRGB(30, 85, 185),
+	Arrived = Color3.fromRGB(15, 126, 133),
+	Unloading = Color3.fromRGB(126, 70, 158),
+	["Needs to Sign"] = Color3.fromRGB(215, 170, 0),
+	Delivered = Color3.fromRGB(20, 120, 60),
+}
+
 local function createDeliveryDetailsCard(parent, name, layoutOrder)
 	local deliveryDetails = Instance.new("Frame")
 	deliveryDetails.Name = name
@@ -1588,14 +1600,6 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 		},
 	}
 
-	local statusColors = {
-		Preparing = Color3.fromRGB(190, 35, 45),
-		["In Transit"] = Color3.fromRGB(30, 85, 185),
-		Unloading = Color3.fromRGB(126, 70, 158),
-		["Needs to Sign"] = Color3.fromRGB(215, 170, 0),
-		Delivered = Color3.fromRGB(20, 120, 60),
-	}
-
 	-- The server appends new orders and removes the oldest from the front.
 	for index = 1, #deliveries do
 		local delivery = deliveries[#deliveries - index + 1]
@@ -1617,6 +1621,10 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 		local timeText = "—"
 		if delivery.DeliveredTime then
 			timeText = "Delivered at " .. delivery.DeliveredTime
+		elseif delivery.Status == "Queued" then
+			timeText = "Waiting for curb"
+		elseif delivery.Status == "Arrived" then
+			timeText = "Receive at vehicle"
 		elseif delivery.Status == "Unloading" then
 			timeText = "At your storefront"
 		elseif delivery.Status == "Needs to Sign" then
@@ -1643,7 +1651,6 @@ local function createDeliveryDetailsCard(parent, name, layoutOrder)
 	end
 end
 
-local cartOrderPending = false
 local function renderCartPage()
 	orderPanel.Visible = false
 	title.Text = "Cart"
@@ -2117,6 +2124,39 @@ local function typeName(product)
 	return product.Name
 end
 
+local function setupRobuxUnlock(robux, entry, isPending)
+	robux.Name = "RobuxUnlockButton"
+	robux.BorderSizePixel = 0
+	local layout = Instance.new("UIListLayout", robux)
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.Padding = UDim.new(0, 4)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	local text = Instance.new("TextLabel", robux)
+	text.BackgroundTransparency = 1
+	text.Size = UDim2.new(0, 0, 1, 0)
+	text.AutomaticSize = Enum.AutomaticSize.X
+	text.Font = Enum.Font.GothamBold
+	text.Text = "Unlock"
+	text.TextColor3 = Color3.new(1, 1, 1)
+	local icon = Instance.new("ImageLabel", robux)
+	icon.LayoutOrder = 1
+	icon.BackgroundTransparency = 1
+	icon.Image = "rbxasset://textures/ui/common/robux_small.png"
+	icon.ScaleType = Enum.ScaleType.Fit
+	robux.Activated:Connect(function()
+		if entry.ProductId == 0 then
+			showCartFeedback("Robux purchases are not available yet.", true)
+			return
+		end
+		if not isPending() and not player:GetAttribute(entry.Attribute) then
+			game:GetService("MarketplaceService"):PromptProductPurchase(player, entry.ProductId)
+		end
+	end)
+	return text, icon
+end
+
 local function makeLockedType(product, index, pageTitle, category, entry)
 	local row = Instance.new("Frame")
 	row.Name = "LockedBookType" .. index
@@ -2179,33 +2219,7 @@ local function makeLockedType(product, index, pageTitle, category, entry)
 	local robux, text, icon
 	if not free then
 		robux = makeButton("RobuxUnlockButton", "", PLUM)
-		local layout = Instance.new("UIListLayout", robux)
-		layout.FillDirection = Enum.FillDirection.Horizontal
-		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-		layout.VerticalAlignment = Enum.VerticalAlignment.Center
-		layout.Padding = UDim.new(0, 4)
-		layout.SortOrder = Enum.SortOrder.LayoutOrder
-		text = Instance.new("TextLabel", robux)
-		text.BackgroundTransparency = 1
-		text.Size = UDim2.new(0, 0, 1, 0)
-		text.AutomaticSize = Enum.AutomaticSize.X
-		text.Font = Enum.Font.GothamBold
-		text.Text = "Unlock"
-		text.TextColor3 = Color3.new(1, 1, 1)
-		icon = Instance.new("ImageLabel", robux)
-		icon.LayoutOrder = 1
-		icon.BackgroundTransparency = 1
-		icon.Image = "rbxasset://textures/ui/common/robux_small.png"
-		icon.ScaleType = Enum.ScaleType.Fit
-		robux.Activated:Connect(function()
-			if entry.ProductId == 0 then
-				showCartFeedback("Robux purchases are not available yet.", true)
-				return
-			end
-			if not pending and not player:GetAttribute(entry.Attribute) then
-				game:GetService("MarketplaceService"):PromptProductPurchase(player, entry.ProductId)
-			end
-		end)
+		text, icon = setupRobuxUnlock(robux, entry, function() return pending end)
 		local changed = player:GetAttributeChangedSignal(entry.Attribute):Connect(function()
 			if not pending and row.Parent and player:GetAttribute(entry.Attribute) then showProducts(category) end
 		end)
@@ -2814,8 +2828,8 @@ local function showStaffProfiles(hiring, returnToSection)
 				local descriptions = {
 					Cashier = "Handles payments at checkout and helps customers find books.",
 					Assistant = "Guides customers to books and returns books from tables to shelves.",
-					Stocker = "Stocks shelves from cartons and puts away books left on tables.",
-					Receiver = "Orders low-stock books, signs for deliveries, and helps stock shelves.",
+					Stocker = "Stocks shelves from your available book cartons.",
+					Receiver = "Takes cartons from the courier, signs for deliveries, and reorders books.",
 				}
 				local jobSection = Instance.new("Frame")
 				jobSection.Name = "JobDescriptionSection"
@@ -2846,7 +2860,8 @@ local function showStaffProfiles(hiring, returnToSection)
 			heading.Font = Enum.Font.GothamBold
 			heading.TextColor3 = orange
 			priorityRow(heading, 0, 22)
-			local hintText = if receiver then "Receiving means signing for deliveries. Stocking is a separate task."
+			local hintText = if receiver then "Receivers place cartons on the ground for Stockers."
+				elseif person.role == "Stocker" then "Stockers only stock shelves from received cartons."
 				else "Staff will do the other task when the first choice is unavailable."
 			local hint = note("Hint", hintText, priorityTop)
 			priorityRow(hint, 102, 28)
@@ -3685,8 +3700,48 @@ local function showExpandPlotPage()
 	applyTutorialInputLock()
 end
 
+do
+	local function refreshVehicles()
+		if currentPageName == "Delivery Services" and not cartOrderPending then currentPageRenderAction() end
+	end
+	for _, attribute in ipairs({"ArrivedVehicle", "DepartingVehicle"}) do
+		player:GetAttributeChangedSignal(attribute):Connect(refreshVehicles)
+	end
+	for _, service in ipairs(require(ReplicatedStorage:WaitForChild("DeliveryServices"))) do
+		if service.Attribute then player:GetAttributeChangedSignal(service.Attribute):Connect(refreshVehicles) end
+	end
+end
+
 showDeliveryServices = function(order)
 	local services = require(ReplicatedStorage:WaitForChild("DeliveryServices"))
+	local busy = {}
+	for _, record in ipairs(deliveryOrders) do
+		local stage = record.Status
+		if record.Method then
+			if stage == "Preparing" or stage == "Queued" then
+				busy[record.Method] = stage
+			elseif stage == "In Transit" then
+				busy[record.Method] = "On Its Way"
+			elseif stage == "Arrived" or stage == "Unloading" or stage == "Needs to Sign" then
+				busy[record.Method] = stage
+			end
+		end
+	end
+	local arrived = player:GetAttribute("ArrivedVehicle")
+	local leaving = player:GetAttribute("DepartingVehicle")
+	if arrived then busy[arrived] = "Arrived" end
+	if leaving then busy[leaving] = "Leaving" end
+	local colors = {
+		Available = GREEN,
+		Unavailable = MUTED_INK,
+		Preparing = statusColors.Preparing,
+		Queued = statusColors.Queued,
+		["On Its Way"] = statusColors["In Transit"],
+		Arrived = statusColors.Arrived,
+		Unloading = statusColors.Unloading,
+		["Needs to Sign"] = statusColors["Needs to Sign"],
+		Leaving = Color3.fromRGB(180, 87, 27),
+	}
 	local cartons, recommended
 	if order then
 		local capacity = order.remote:GetAttribute("BooksPerCarton")
@@ -3696,12 +3751,12 @@ showDeliveryServices = function(order)
 		end
 		cartons = math.ceil(order.books / capacity)
 		for _, service in ipairs(services) do
-			if cartons <= service.cartons then
+			if not busy[service.name] and cartons <= service.cartons and (not service.key or player:GetAttribute(service.Attribute)) then
 				recommended = service
 				break
 			end
 		end
-		if not recommended then
+		if cartons > services[#services].cartons then
 			showOrderWarning("Maximum " .. services[#services].cartons .. " cartons per delivery. Split your order.")
 			return
 		end
@@ -3716,95 +3771,134 @@ showDeliveryServices = function(order)
 			order.books, cartons, if cartons == 1 then "" else "s")
 	else
 		setNavigation("Plot", showPlotPage)
-		subtitle.Text = "Capacity and delivery time in game hours"
+		subtitle.Text = "One-time vehicle unlocks | No delivery fees | Times in game hours"
+	end
+	listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	local edges = {0, .115, .29, .39, .515, .595, .765, 1}
+	local function makeRow(name, index)
+		local row = Instance.new("Frame")
+		row.Name = name
+		row.LayoutOrder = index
+		row.Size = UDim2.new(1, -12, 0, if index == 0 then 34 else 86)
+		row.BackgroundColor3 = if index == 0 then PLUM elseif index % 2 == 1 then PAPER else CREAM
+		row.BorderSizePixel = 0
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+		row.Parent = list
+		return row
+	end
+	local function cell(row, column, value, color, size)
+		local label = Instance.new("TextLabel")
+		label.Name = "Column" .. column
+		label.Position = UDim2.new(edges[column], 3, 0, 3)
+		label.Size = UDim2.new(edges[column+1] - edges[column], -6, 1, -6)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamBold
+		label.TextColor3 = color
+		label.TextScaled = true
+		label.Text = value
+		Instance.new("UITextSizeConstraint", label).MaxTextSize = size or 15
+		label.Parent = row
+		return label
+	end
+	local white = Color3.new(1, 1, 1)
+	local header = makeRow("DeliveryHeader", 0)
+	for i, titleText in ipairs({"Vehicle", "Type", "Carton\nQty", "Delivery\nTime", "Fee", "Status", "Actions"}) do
+		cell(header, i, titleText, white, 14)
 	end
 	for index, service in ipairs(services) do
-		local row = Instance.new("Frame")
-		row.Name = service.name
-		row.LayoutOrder = index
-		row.Size = UDim2.new(1, -12, 0, if order then 126 else 88)
-		row.BackgroundColor3 = PAPER
-		row.BorderSizePixel = 0
-		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 12)
-		Instance.new("UIStroke", row).Color = Color3.fromRGB(226, 211, 194)
-		row.Parent = list
-		local function label(key, text, size, color)
-			local line = Instance.new("TextLabel")
-			line.Name = key
-			line.BackgroundTransparency = 1
-			line.Text = text
-			line.TextColor3 = color
-			line.Font = Enum.Font.GothamBold
-			line.TextScaled = true
-			Instance.new("UITextSizeConstraint", line).MaxTextSize = size
-			line.Parent = row
-			return line
-		end
-		local icon = label("VehicleIcon", service.icon, 32, PLUM)
-		icon.Position = UDim2.fromOffset(12, 14)
-		icon.Size = UDim2.fromOffset(60, 60)
-		icon.BackgroundTransparency = 0
-		icon.BackgroundColor3 = Color3.fromRGB(255, 235, 240)
-		Instance.new("UICorner", icon).CornerRadius = UDim.new(0, 12)
-		local vehicle = service.preview and ReplicatedStorage:FindFirstChild(service.preview)
-		if vehicle then
+		local row = makeRow(service.name, index)
+		local icon = cell(row, 1, service.icon, PLUM, 32)
+		local factory = service.preview and ReplicatedStorage:FindFirstChild(service.preview)
+		local furniture = workspace:FindFirstChild("Furnitures")
+		local bike = not service.preview and furniture and furniture:FindFirstChild("Japanese Bike")
+		local model = if factory then require(factory)(nil, nil, service) elseif bike then bike:Clone() else nil
+		if model and model:IsA("Model") then
+			local collider = model:FindFirstChild("BikeDisplayCollider")
+			if collider then collider:Destroy() end
 			local preview = Instance.new("ViewportFrame")
 			preview.BackgroundTransparency = 1
 			preview.Size = UDim2.fromScale(1, 1)
 			local camera = Instance.new("Camera")
 			camera.FieldOfView = 34
-			local truck = require(vehicle)(nil, nil, service)
-			local center = Vector3.new(0, truck:GetExtentsSize().Y / 2, 0)
-			camera.CFrame = CFrame.lookAt(center + Vector3.new(14, 8, -16), center)
+			local bounds, size = model:GetBoundingBox()
+			local function frameVehicle()
+				local pixels = preview.AbsoluteSize
+				local aspect = math.clamp(pixels.X / math.max(1, pixels.Y), .25, 1)
+				local distance = size.Magnitude * 1.8 / aspect
+				camera.CFrame = CFrame.lookAt(bounds.Position + Vector3.new(14, 8, -16).Unit * distance, bounds.Position)
+			end
+			preview:GetPropertyChangedSignal("AbsoluteSize"):Connect(frameVehicle)
 			camera.Parent = preview
 			preview.CurrentCamera = camera
-			truck.Parent = preview
+			model.Parent = preview
 			icon.Text = ""
 			preview.Parent = icon
+			frameVehicle()
 		end
-		local name = label("Vehicle", service.name, 18, INK)
-		name.Position = UDim2.fromOffset(86, 14)
-		name.Size = UDim2.new(0.6, -60, 0, 29)
-		name.TextXAlignment = Enum.TextXAlignment.Left
-		local capacity = label("Capacity", string.format("%d cartons  ·  %d hr", service.cartons, service.hours), 16, PLUM)
-		capacity.Position = UDim2.new(0.6, 30, 0, 14)
-		capacity.Size = UDim2.new(0.4, -46, 0, 29)
-		capacity.TextXAlignment = Enum.TextXAlignment.Right
-		for slot = 1, 15 do
-			local segment = Instance.new("Frame")
-			segment.Position = UDim2.new((slot-1)/15, 86 - (slot-1)*100/15, 0, 55)
-			segment.Size = UDim2.new(1/15, -100/15-3, 0, 12)
-			segment.BackgroundColor3 = if slot <= service.cartons then PLUM else Color3.fromRGB(239, 227, 222)
-			segment.BorderSizePixel = 0
-			Instance.new("UICorner", segment).CornerRadius = UDim.new(0, 3)
-			segment.Parent = row
-		end
-		if order then
-			local fits = cartons <= service.cartons
-			if service == recommended then
-				local badge = label("Recommended", "Recommended", 15, Color3.new(1, 1, 1))
-				badge.Position = UDim2.new(0, 14, 0, 80)
-				badge.Size = UDim2.new(0.45, -16, 0, 32)
-				badge.BackgroundColor3 = GREEN
-				badge.BackgroundTransparency = 0
-				Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 16)
-			end
+		cell(row, 2, service.name, INK)
+		cell(row, 3, tostring(service.cartons), PLUM, 18)
+		cell(row, 4, service.minutes .. " min", INK)
+		cell(row, 5, formatYen(0), INK)
+		local owned = not service.key or player:GetAttribute(service.Attribute) == true
+		local fits = not order or cartons <= service.cartons
+		local active = busy[service.name]
+		local available = owned and fits and not active
+		local status = active or (if available then "Available" else "Unavailable")
+		cell(row, 6, status, colors[status], 14)
+		local actions = cell(row, 7, "", PLUM)
+		local function action(text, color, offset)
 			local button = Instance.new("TextButton")
-			button.Name = if service == recommended then "RecommendedDeliveryButton" else "DeliveryButton"
-			button:SetAttribute("TutorialAllowedButton", service == recommended)
-			button.Position = UDim2.new(0.5, 0, 0, 78)
-			button.Size = UDim2.new(0.5, -14, 0, 36)
-			button.BackgroundColor3 = if fits then PLUM else MUTED_INK
-			button.TextColor3 = Color3.new(1, 1, 1)
+			button.Position = UDim2.new(0, 0, .5, offset - 17)
+			button.Size = UDim2.new(1, -4, 0, 34)
+			button.BackgroundColor3 = color
+			button.TextColor3 = white
 			button.Font = Enum.Font.GothamBold
 			button.TextScaled = true
-			button.Text = if fits then "Place order" else "Too small"
-			button.Interactable = fits
-			Instance.new("UITextSizeConstraint", button).MaxTextSize = 16
-			Instance.new("UICorner", button).CornerRadius = UDim.new(0, 9)
-			button.Parent = row
+			button.Text = text
+			Instance.new("UITextSizeConstraint", button).MaxTextSize = 14
+			Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+			button.Parent = actions
+			return button
+		end
+		if not owned then
+			local pending = false
+			if service.Yen then
+				local buy = action("Unlock " .. formatYen(service.Yen), GREEN, -19)
+				buy.Activated:Connect(function()
+					if pending or not buy.Interactable then return end
+					pending = true
+					buy.Interactable = false
+					buy.Text = "Unlocking..."
+					local ok, success, reason = pcall(function()
+						return ReplicatedStorage:WaitForChild("UnlockBookType", 10):InvokeServer(service.key)
+					end)
+					pending = false
+					if buy.Parent then
+						buy.Interactable = true
+						buy.Text = "Unlock " .. formatYen(service.Yen)
+						if not ok or not success then showOrderWarning(reason or "Unlock failed. Try again.") end
+					end
+				end)
+			end
+			local robux = action("", PLUM, if service.Yen then 19 else 0)
+			local text, symbol = setupRobuxUnlock(robux, service, function() return pending end)
+			local function resizeUnlock()
+				local scale = math.clamp(row.AbsoluteSize.X / computerScreenScale.Scale / 500, .78, 1)
+				text.TextSize = 10 * scale
+				symbol.Size = UDim2.fromOffset(16 * scale, 16 * scale)
+			end
+			resizeUnlock()
+			row:GetPropertyChangedSignal("AbsoluteSize"):Connect(resizeUnlock)
+		elseif not order then
+			actions.Text = if service.key then "Unlocked" else "Free"
+		else
+			local caption = if not fits then "Too small" elseif active then "Busy" else "Place order"
+			local button = action(caption, if available then PLUM else MUTED_INK, 0)
+			button.Name = if service == recommended then "RecommendedDeliveryButton" else "DeliveryButton"
+			button:SetAttribute("TutorialAllowedButton", service == recommended)
+			button.Interactable = available
 			button.Activated:Connect(function()
-				if not fits or cartOrderPending then return end
+				if not available or cartOrderPending then return end
 				cartOrderPending = true
 				button.Text = "Ordering..."
 				local ok, success, message = pcall(function()
@@ -3812,7 +3906,9 @@ showDeliveryServices = function(order)
 				end)
 				cartOrderPending = false
 				if not ok or not success then
-					button.Text = "Place order"
+					if currentPageName == "Delivery Services" then currentPageRenderAction() end
+					-- PlotClaimUi keeps this warning visible until the curb clears.
+					if ok and message == "Clear space beside the delivery vehicle." then return end
 					showOrderWarning(if ok then message or "Order failed." else "Order failed. Try again.")
 					return
 				end
@@ -3850,7 +3946,7 @@ showPlotPage = function()
 	layout.Parent = grid
 	makeHomeAppButton("HR", "👔", "HR", "Manage staff", 1, showHRPage).Parent = grid
 	makeHomeAppButton("ExpandPlot", "🗺️", "Expand Plot", "Claim more space", 2, showExpandPlotPage).Parent = grid
-	makeHomeAppButton("DeliveryServices", "🚚", "Delivery Services", "Compare vehicle capacities", 3, function() showDeliveryServices() end).Parent = grid
+	makeHomeAppButton("DeliveryServices", "🚚", "Delivery Services", "Compare and unlock vehicles", 3, function() showDeliveryServices() end).Parent = grid
 	applyTutorialInputLock()
 end
 

@@ -83,7 +83,7 @@ end)
 
 local Stocker = require(script.Parent:WaitForChild("Stocker"))
 local stocking = {}
-getOrCreateRemoteEvent("DiscardEmptyCarton").OnServerEvent:Connect(function(player, requestedBook)
+getOrCreateRemoteEvent("DiscardEmptyCarton").OnServerEvent:Connect(function(player, requestedBook, cartonTool, bookCount)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local land = Workspace:FindFirstChild("LandLayout")
@@ -99,10 +99,11 @@ getOrCreateRemoteEvent("DiscardEmptyCarton").OnServerEvent:Connect(function(play
 		bookInteractionSoundEvent:FireClient(player)
 		return
 	end
+	-- Reject a stale prompt if the player switched cartons or stocked another book.
+	if not tool or tool ~= cartonTool or not tool:GetAttribute("IsDeliveryCarton") then return end
 	for _, box in ipairs(plot:GetChildren()) do
 		if CartonCarry.holder(box) == character and CartonCarry.received(box, player.UserId)
-			and box:GetAttribute("InInventory") and box:GetAttribute("DeliveryBookCount") == 0
-			and not CartonCarry.loaded(box, player.UserId) then
+			and box:GetAttribute("InInventory") and box:GetAttribute("DeliveryBookCount") == bookCount then
 			CartonCarry.putDown(box)
 			-- Let the inventory change reach the delivery save listener before disconnecting it.
 			box.Parent = nil
