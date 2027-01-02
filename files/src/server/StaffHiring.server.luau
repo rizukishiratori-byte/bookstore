@@ -408,7 +408,8 @@ local function addStaffLabel(model, person)
 	tag.Parent = head
 end
 
-local shiftStarts = {Morning = 5, ["Mid-Shift"] = 13, ["Night Shift"] = 21}
+local SHIFT_HOURS = 12
+local shiftStarts = {Morning = 8, ["Night Shift"] = 20}
 local function clockHour()
 	return Lighting:GetAttribute("DayNightClockTime") or Lighting.ClockTime
 end
@@ -421,7 +422,7 @@ end
 local function onShift(person, hour)
 	if onDayOff(person) then return false end
 	local start = shiftStarts[person.shift]
-	return start ~= nil and (hour - start) % 24 < 8
+	return start ~= nil and (hour - start) % 24 < SHIFT_HOURS
 end
 
 local function accrue(session)
@@ -437,7 +438,7 @@ local function accrue(session)
 		if not start or onDayOff(person) or not model or model:GetAttribute("Leaving") or not model:GetAttribute("ClockedIn") then continue end
 		-- Measure overlap in hours since shift start, including a wrap into the next day.
 		local offset = (previous - start) % 24
-		local hours = math.clamp(8 - offset, 0, elapsed) + math.clamp(offset + elapsed - 24, 0, 8)
+		local hours = math.clamp(SHIFT_HOURS - offset, 0, elapsed) + math.clamp(offset + elapsed - 24, 0, SHIFT_HOURS)
 		if hours > 0 then
 			person.workMinutes = (person.workMinutes or 0) + hours * 60
 			session.revision += 1
@@ -984,6 +985,23 @@ local function draw(pool)
 	return table.remove(pool, random:NextInteger(1, #pool))
 end
 
+local MarketplaceService = game:GetService("MarketplaceService")
+local FREE_SLOTS = 8
+local MAX_SLOTS = 16
+local SLOT_PACK_PASS_ID = nil -- One pass unlocks all eight extra slots.
+
+local function refreshSlots(player, session)
+	local owned = false
+	if SLOT_PACK_PASS_ID then
+		local ok, result = pcall(MarketplaceService.UserOwnsGamePassAsync, MarketplaceService, player.UserId, SLOT_PACK_PASS_ID)
+		if not ok then return false end
+		owned = result
+	end
+	session.capacity = if owned then MAX_SLOTS else FREE_SLOTS
+	session.nextPass = SLOT_PACK_PASS_ID
+	return true
+end
+
 local function applicants(staff)
 	local used, names, pool, result = {}, {}, {}, {}
 	for _, person in ipairs(staff) do used[person.name] = true end
@@ -995,7 +1013,7 @@ local function applicants(staff)
 	end
 	for _, role in ipairs(roles) do pool[role] = table.clone(jobs[role].experience) end
 	local remaining = {}
-	for index = 1, math.min(10, #names) do
+	for index = 1, math.min(MAX_SLOTS, #names) do
 		if #remaining == 0 then remaining = table.clone(roles) end
 		local role = draw(remaining)
 		table.insert(result, {name = draw(names), role = role, background = draw(pool[role])})
@@ -1046,6 +1064,7 @@ local function mergeMinutes(staff, saved)
 	local result = {}
 	for _, entry in ipairs(staff) do
 		local person = table.clone(entry)
+		if person.shift == "Mid-Shift" then person.shift = "Morning" end
 		if person.role == "Bookseller" then person.role = "Assistant" end
 		local progress = saved[hireKey(person)]
 		if progress then
@@ -1188,7 +1207,8 @@ local function snapshot(player, session)
 	for _, person in ipairs(session.candidates) do
 		table.insert(candidates, profile(person, hired[person.name] == true))
 	end
-	return {staff = staff, candidates = candidates, temporary = session.temporary, placementFailed = not ok}
+	return {staff = staff, candidates = candidates, capacity = session.capacity or FREE_SLOTS,
+		nextPass = session.nextPass or 0, maxSlots = MAX_SLOTS, temporary = session.temporary, placementFailed = not ok}
 end
 
 -- Keep lifetime counters monotonic for delayed saves. Only expose the unpaid period.
@@ -1223,7 +1243,12 @@ local function handle(player, action, name, value)
 			task.defer(placeStaff, player)
 		end
 	end
-	if action == "List" then return snapshot(player, session) end
+	if action == "List" then
+		if name == "Hire" and not refreshSlots(player, session) then
+			return nil, "Could not verify staff passes. Reopen Hire to retry."
+		end
+		return snapshot(player, session)
+	end
 	if action == "Payroll" then
 		accrue(session)
 		local rows = {}
@@ -1268,6 +1293,9 @@ local function handle(player, action, name, value)
 	local shift
 	local firing = action == "Fire"
 	local hiring = action == "Hire"
+	if hiring and #session.staff >= (session.capacity or FREE_SLOTS) then
+		return nil, "All staff slots are filled."
+	end
 	local selected
 	local pool = if hiring then session.candidates else session.staff
 	for _, person in ipairs(pool) do
@@ -1337,7 +1365,7 @@ local function handle(player, action, name, value)
 				return updated
 			end
 		end
-		if not hiring then return nil end
+		if not hiring or #updated >= (session.capacity or FREE_SLOTS) then return nil end
 		table.insert(updated, hire)
 		return updated
 	end

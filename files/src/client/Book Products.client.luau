@@ -2146,7 +2146,13 @@ local function setupRobuxUnlock(robux, entry, isPending)
 	icon.Image = "rbxasset://textures/ui/common/robux_small.png"
 	icon.ScaleType = Enum.ScaleType.Fit
 	robux.Activated:Connect(function()
-		if entry.ProductId == 0 then
+		if entry.PassId and entry.PassId > 0 then
+			if not isPending() then
+				game:GetService("MarketplaceService"):PromptGamePassPurchase(player, entry.PassId)
+			end
+			return
+		end
+		if entry.PassId == 0 or entry.ProductId == 0 then
 			showCartFeedback("Robux purchases are not available yet.", true)
 			return
 		end
@@ -2519,15 +2525,17 @@ local function attendanceDisplay(state)
 end
 
 local function showStaffProfiles(hiring, returnToSection)
-	local shiftOrder = {"Morning", "Mid-Shift", "Night Shift", "Day Off"}
+	local shiftOrder = {"Morning", "Night Shift", "Day Off"}
 	local shiftTimes = {
-		Morning = "5 AM - 1 PM",
-		["Mid-Shift"] = "1 PM - 9 PM",
-		["Night Shift"] = "9 PM - 5 AM",
+		Morning = "8 AM - 8 PM",
+		["Night Shift"] = "8 PM - 8 AM",
 	}
+	local function shiftName(shift)
+		return if shift == "Morning" then "Morning Shift" else shift
+	end
 	local function shiftLabel(shift)
 		if not shiftTimes[shift] then return "Unassigned" end
-		return shift .. "\n" .. shiftTimes[shift]
+		return shiftName(shift) .. "\n" .. shiftTimes[shift]
 	end
 	local remote = ReplicatedStorage:FindFirstChild("BookstoreStaffHiring")
 	local status = Instance.new("TextLabel")
@@ -2567,6 +2575,42 @@ local function showStaffProfiles(hiring, returnToSection)
 			status.Text ..= "\nClear floor space for " .. unplaced .. " staff and reopen Staff."
 		end
 	end
+	local unlock = {PassId = 0}
+	local updates = {}
+	local full, pending = false, false
+	local slotCount, buySlots
+	if hiring then
+		local row = Instance.new("Frame")
+		row.Name = "StaffSlots"
+		row.BackgroundTransparency = 1
+		row.Size = UDim2.new(1, -12, 0, 38)
+		local layout = Instance.new("UIListLayout", row)
+		layout.FillDirection = Enum.FillDirection.Horizontal
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		layout.VerticalAlignment = Enum.VerticalAlignment.Center
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Padding = UDim.new(0, 10)
+		slotCount = Instance.new("TextLabel", row)
+		slotCount.BackgroundTransparency = 1
+		slotCount.Size = UDim2.fromOffset(110, 32)
+		slotCount.Font = Enum.Font.GothamMedium
+		slotCount.TextSize = 13
+		slotCount.TextColor3 = INK
+		slotCount.Text = ""
+		buySlots = Instance.new("TextButton", row)
+		buySlots.LayoutOrder = 1
+		buySlots.Size = UDim2.fromOffset(166, 34)
+		buySlots.BackgroundColor3 = PLUM
+		buySlots.Text = ""
+		buySlots.Visible = false
+		Instance.new("UICorner", buySlots).CornerRadius = UDim.new(0, 8)
+		local text, icon = setupRobuxUnlock(buySlots, unlock, function() return pending end)
+		text.Text = "Buy More 8 Slots"
+		text.TextSize = 14
+		icon.Size = UDim2.fromOffset(18, 18)
+		status.LayoutOrder = -1
+		row.Parent = list
+	end
 	local function request(action, name, value, page)
 		local ok, data, message = pcall(function()
 			return remote:InvokeServer(action, name, value)
@@ -2579,11 +2623,17 @@ local function showStaffProfiles(hiring, returnToSection)
 		end
 		placementFailed = data.placementFailed
 		if not page then refreshSummary(data.staff, data.candidates, data.temporary) end
+		if hiring and not page then
+			full = #data.staff >= data.capacity
+			buySlots.Visible = data.capacity < data.maxSlots
+			unlock.PassId = data.nextPass
+			slotCount.Text = #data.staff .. "/" .. data.capacity .. " slots used"
+			for _, update in ipairs(updates) do update() end
+		end
 		return data
 	end
 	local data = request("List", if hiring then "Hire" else "Staff")
 	if not data then return end
-	local pending = false
 	local punchLabels = {}
 	local function updatePunch(employee)
 		local line = punchLabels[employee.name]
@@ -2595,6 +2645,14 @@ local function showStaffProfiles(hiring, returnToSection)
 		line:SetAttribute("Attendance", employee.attendance)
 		line.Text = text
 		line.TextColor3 = color
+	end
+	if hiring then
+		local connection = game:GetService("MarketplaceService").PromptGamePassPurchaseFinished:Connect(function(buyer, id, purchased)
+			if buyer == player and purchased and id == unlock.PassId and status.Parent then
+				request("List", "Hire")
+			end
+		end)
+		status.Destroying:Once(function() connection:Disconnect() end)
 	end
 	local profiles = if hiring then data.candidates else data.staff
 	local roleColors = {
@@ -2795,7 +2853,7 @@ local function showStaffProfiles(hiring, returnToSection)
 				end
 			end
 			for index, key in ipairs(shiftOrder) do
-				local caption = if key == "Day Off" then "Give Day Off     24 game hours" else key .. "     " .. shiftTimes[key]
+				local caption = if key == "Day Off" then "Give Day Off     24 game hours" else shiftName(key) .. "     " .. shiftTimes[key]
 				local option = pickerButton(key, caption, blue, 0, 0)
 				local rowHeight = if hiring then 29 else 34
 				option.Position = UDim2.fromOffset(12, descriptionHeight + 34 + (index - 1) * (rowHeight + 4))
@@ -3076,13 +3134,14 @@ local function showStaffProfiles(hiring, returnToSection)
 			button.TextColor3 = Color3.new(1, 1, 1)
 			Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
 			local function updateButton()
-				button.Text = if person.hired then "Hired" else "Hire"
-				button.Interactable = not person.hired
-				button.BackgroundColor3 = if person.hired then MUTED_INK else GREEN
+				button.Text = if person.hired then "Hired" elseif full then "Slot Full" else "Hire"
+				button.Interactable = not full and not person.hired
+				button.BackgroundColor3 = if button.Interactable then GREEN else MUTED_INK
 			end
+			table.insert(updates, updateButton)
 			updateButton()
 			button.Activated:Connect(function()
-				if pending or person.hired then return end
+				if pending or full or person.hired then return end
 				pending = true
 				button.Text = "Hiring…"
 				local result = request("Hire", person.name)
